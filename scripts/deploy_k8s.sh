@@ -58,7 +58,7 @@ rm -f "$TMP_ING"
 kubectl wait --namespace ingress-nginx --for=condition=ready pod --selector=app.kubernetes.io/component=controller --timeout=180s
 
 kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge \
-  -p '{"data":{"allow-snippet-annotations":"false","server-tokens":"false"}}'
+  -p '{"data":{"allow-snippet-annotations":"false","server-tokens":"false","limit-req-status-code":"429","limit-conn-status-code":"429"}}'
 SNIPPETS=$(kubectl get cm ingress-nginx-controller -n ingress-nginx -o jsonpath='{.data.allow-snippet-annotations}')
 if [ "$SNIPPETS" != "false" ]; then
   echo "[-] allow-snippet-annotations atteso 'false', trovato '${SNIPPETS:-vuoto}'." >&2
@@ -140,6 +140,7 @@ TRAIN_SALT=$(openssl rand -hex 16)
 
 REDIS_PASS=$(openssl rand -hex 16)
 REDIS_REV_PASS=$(openssl rand -hex 16)
+REDIS_RL_PASS=$(openssl rand -hex 16)
 PROVISION_TOKEN=$(openssl rand -hex 32)
 MODEL_REPO_TOKEN=$(openssl rand -hex 32)
 
@@ -204,7 +205,8 @@ kubectl create configmap model-signing-public \
 
 kubectl create secret generic redis-secrets \
   --from-literal=REDIS_PASSWORD="$REDIS_PASS" \
-  --from-literal=REDIS_REVOCATION_PASSWORD="$REDIS_REV_PASS" >/dev/null
+  --from-literal=REDIS_REVOCATION_PASSWORD="$REDIS_REV_PASS" \
+  --from-literal=REDIS_RATELIMIT_PASSWORD="$REDIS_RL_PASS" >/dev/null
 
 PG_SSL_PARAMS="sslmode=verify-full&sslrootcert=/etc/pg-ca/ca.crt"
 
@@ -222,12 +224,14 @@ kubectl create secret generic iam-secrets \
 kubectl create secret generic clinical-secrets \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_clinical:${CLINICAL_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
   --from-literal=IAM_PROVISION_TOKEN="$PROVISION_TOKEN" \
-  --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${REDIS_REV_PASS}@redis-service:6379/0" >/dev/null
+  --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${REDIS_REV_PASS}@redis-service:6379/0" \
+  --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${REDIS_RL_PASS}@redis-service:6379/0" >/dev/null
 
 # manager-secrets NON possiede alcuna credenziale IAM (V1)
 kubectl create secret generic manager-secrets \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_manager:${MANAGER_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
-  --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${REDIS_REV_PASS}@redis-service:6379/0" >/dev/null
+  --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${REDIS_REV_PASS}@redis-service:6379/0" \
+  --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${REDIS_RL_PASS}@redis-service:6379/0" >/dev/null
 
 kubectl create secret generic ingest-secrets \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_ingest:${INGEST_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \

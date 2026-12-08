@@ -63,6 +63,7 @@ spec:
               maxmemory-policy noeviction
               user default on >${REDIS_PASSWORD} ~* &* +@all
               user revocation_ro on >${REDIS_REVOCATION_PASSWORD} -@all +ping +get +mget ~revoked:*
+              user ratelimit_rw on >${REDIS_RATELIMIT_PASSWORD} -@all +ping +incr +incrby +expire +multi +exec ~ratelimit:*
               EOF
               exec redis-server /data/redis.conf
           env:
@@ -76,6 +77,11 @@ spec:
                 secretKeyRef:
                   name: redis-secrets
                   key: REDIS_REVOCATION_PASSWORD
+            - name: REDIS_RATELIMIT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: redis-secrets
+                  key: REDIS_RATELIMIT_PASSWORD
           ports:
             - containerPort: 6379
               name: redis-tls

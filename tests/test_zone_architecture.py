@@ -23,7 +23,7 @@ from app.config import settings as ml_settings
 from saas_app import auth as saas_auth
 from saas_app import db as saas_db
 from saas_app import iam_client, model_repo
-from saas_app.auth import login_rate_limiter
+from saas_app.auth import login_rate_limiter, reset_rate_limiters
 from saas_app.config import SaasSettings, saas_settings
 from saas_app.main import create_app
 from saas_app.models import User
@@ -87,7 +87,7 @@ def isolated_db(tmp_path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(saas_settings, "IAM_PROVISION_TOKEN", "p" * 40)
     monkeypatch.setattr(saas_settings, "DATABASE_URL", f"sqlite:///{db_file}")
     saas_settings.validate_security_secrets(require_jwt=True)
-    login_rate_limiter.reset()
+    reset_rate_limiters()
 
     from alembic import command as alembic_command
     from alembic.config import Config as AlembicConfig

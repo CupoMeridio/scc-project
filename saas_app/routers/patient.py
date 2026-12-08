@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
-from saas_app.auth import Principal, require_roles
+from saas_app.auth import Principal, meal_rate_limiter, require_roles
 from saas_app.db import get_db
 from saas_app.schemas import (
     MealDeclareRequest,
@@ -47,4 +47,5 @@ def declare_meal(
     current_user: Principal = Depends(require_roles("patient")),
     db: Session = Depends(get_db),
 ) -> MealDeclareResponse:
+    meal_rate_limiter.check_and_record(str(current_user.id))
     return patient_service.declare_meal(db, current_user, payload, request)

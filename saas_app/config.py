@@ -61,6 +61,16 @@ class SaasSettings:
     REDIS_REVOCATION_URL: str = os.getenv("REDIS_REVOCATION_URL", "")
     REDIS_CA_CERT_PATH: str = os.getenv("REDIS_CA_CERT_PATH", "")
     REDIS_QUEUE_NAME: str = os.getenv("REDIS_QUEUE_NAME", "cgm:ingest:queue")
+    # Contatori di rate limit condivisi tra repliche: utente ACL `ratelimit_rw`, che può solo
+    # incrementare e far scadere chiavi `ratelimit:*` (clinical e manager non hanno REDIS_URL).
+    REDIS_RATELIMIT_URL: str = os.getenv("REDIS_RATELIMIT_URL", "")
+
+    # Rate limit per singolo utente autenticato (punto 10). Lo SLA è 5000 richieste/min in
+    # totale (~83/s): un utente può usarne al massimo 120/min (2/s, circa il 2.4%), molto sopra
+    # l'uso reale (ogni pagina fa 2-5 chiamate API). La dichiarazione del pasto chiama il
+    # modello: 6/min per paziente. Valore 0 = limite disattivato (solo per gli stress test).
+    USER_RATE_LIMIT_PER_MIN: int = int(os.getenv("USER_RATE_LIMIT_PER_MIN", "120"))
+    MEAL_RATE_LIMIT_PER_MIN: int = int(os.getenv("MEAL_RATE_LIMIT_PER_MIN", "6"))
 
     TLS_CERT_FILE: str = os.getenv("TLS_CERT_FILE", "")
     TLS_KEY_FILE: str = os.getenv("TLS_KEY_FILE", "")

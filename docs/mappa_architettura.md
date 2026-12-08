@@ -15,6 +15,7 @@ Data aggiornamento: 27 novembre 2026
 |---|---|---|---|
 | Zone IAM, Clinical, Manager, Ingest, Training e ML | Deployment separati e immagine SaaS condivisa selezionata con `SERVICE_MODE` | Fatto | `k8s/iam-deployment.yaml`, `k8s/clinical-deployment.yaml`, `k8s/manager-deployment.yaml`, `k8s/ingest-deployment.yaml`, `k8s/training-cronjob.yaml`, `k8s/deployment.yaml` |
 | NGINX Ingress come gateway HTTPS | Routing per path, HTTPS obbligatorio, backend HTTPS, nessuno snippet | Fatto | `k8s/ingress.yaml`; `make verify-netpol` |
+| Protezione dal DoS | Rate limit per IP sull'Ingress (API 10/s, login 20/min, risposta 429) e per utente nell'applicazione (120 richieste/min, 6 pasti/min) con contatori Redis condivisi tra repliche | Fatto | `k8s/ingress.yaml`, `saas_app/auth.py`, `k8s/redis.yaml`; eccezione temporanea nello stress test `fullpath` |
 | Verifica dell'identità e del ruolo | JWT Ed25519 verificati localmente da Clinical e Manager; cookie HttpOnly | Fatto | `saas_app/auth.py`, `saas_app/routers/auth.py`; test SaaS |
 | IAM raggiungibile solo dal load balancer | Manager non ha credenziali o rete verso IAM; Clinical usa solo provisioning dedicato | Fatto | `k8s/networkpolicy.yaml`; report NetworkPolicy |
 | Isolamento del database per ruolo | Sei ruoli PostgreSQL con privilegi dedicati e viste aggregate/pseudonimizzate | Fatto | `k8s/postgres-ha.yaml`; `make verify-db-roles`; `make test-pg` |

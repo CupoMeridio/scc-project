@@ -130,18 +130,37 @@ def publish_revoked_pwdv(user_id: int, old_pwdv: str) -> None:
         logger.warning("Impossibile pubblicare invalidazione pwdv su Redis: %s", exc)
 
 
-class LoginRateLimiter:
-    """Limitatore brute-force su /api/auth/login con contatore atomico Redis condiviso tra repliche."""
+class RateLimiter:
+    """
+    Limite a finestra fissa per chiave, con contatore atomico Redis condiviso tra repliche
+    (INCR + EXPIRE NX in transazione) e ripiego in memoria se Redis non è raggiungibile.
+    In ripiego ogni replica conta da sé: il limite effettivo diventa N volte quello nominale.
+    """
 
     _REDIS_RETRY_INTERVAL = 30.0
 
-    def __init__(self, max_attempts: int = 12, window_seconds: int = 60):
-        self.max_attempts = max_attempts
+    def __init__(
+        self,
+        prefix: str,
+        max_attempts: Union[int, Callable[[], int]],
+        window_seconds: int,
+        detail: str,
+        redis_url: Callable[[], str],
+    ):
+        self.prefix = prefix
+        self._max_attempts = max_attempts
         self.window_seconds = window_seconds
+        self.detail = detail
+        self._redis_url = redis_url
         self._hits: Dict[str, Deque[float]] = defaultdict(deque)
         self._lock = threading.Lock()
         self._redis: Optional[redis.Redis] = None
         self._last_redis_check: float = 0.0
+
+    @property
+    def max_attempts(self) -> int:
+        value = self._max_attempts
+        return int(value() if callable(value) else value)
 
     def _get_redis(self) -> Optional[redis.Redis]:
         now = time.monotonic()
@@ -155,30 +174,37 @@ class LoginRateLimiter:
         if now - self._last_redis_check < self._REDIS_RETRY_INTERVAL:
             return None
         self._last_redis_check = now
-        if saas_settings.REDIS_URL:
+        url = self._redis_url()
+        if url:
             try:
-                self._redis = redis.from_url(saas_settings.REDIS_URL, **_redis_kwargs())
+                self._redis = redis.from_url(url, **_redis_kwargs())
                 self._redis.ping()
                 return self._redis
             except Exception:
                 self._redis = None
         return None
 
+    def _reject(self) -> HTTPException:
+        return HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=self.detail,
+            headers={"Retry-After": str(self.window_seconds)},
+        )
+
     def check_and_record(self, client_key: str) -> None:
+        limit = self.max_attempts
+        if limit <= 0:
+            return
         r = self._get_redis()
         if r is not None:
             try:
-                redis_key = f"login_rate:{client_key}"
+                redis_key = f"{self.prefix}:{client_key}"
                 pipe = r.pipeline(transaction=True)
                 pipe.incr(redis_key)
                 pipe.expire(redis_key, self.window_seconds, nx=True)
                 results = pipe.execute()
-                count = int(results[0])
-                if count > self.max_attempts:
-                    raise HTTPException(
-                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                        detail="Troppi tentativi di accesso ravvicinati. Riprova tra un minuto.",
-                    )
+                if int(results[0]) > limit:
+                    raise self._reject()
                 return
             except HTTPException:
                 raise
@@ -190,11 +216,8 @@ class LoginRateLimiter:
             q = self._hits[client_key]
             while q and (now - q[0]) > self.window_seconds:
                 q.popleft()
-            if len(q) >= self.max_attempts:
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail="Troppi tentativi di accesso ravvicinati. Riprova tra un minuto.",
-                )
+            if len(q) >= limit:
+                raise self._reject()
             q.append(now)
 
     def reset(self) -> None:
@@ -203,13 +226,49 @@ class LoginRateLimiter:
         r = self._get_redis()
         if r is not None:
             try:
-                for key in r.scan_iter("login_rate:*"):
+                for key in r.scan_iter(f"{self.prefix}:*"):
                     r.delete(key)
             except Exception as exc:
                 logger.warning("Reset del rate limiter Redis non riuscito: %s", exc)
 
 
-login_rate_limiter = LoginRateLimiter()
+# Brute force sul login: 12 tentativi/min per IP e per username (contatore su Redis IAM).
+login_rate_limiter = RateLimiter(
+    prefix="login_rate",
+    max_attempts=12,
+    window_seconds=60,
+    detail="Troppi tentativi di accesso ravvicinati. Riprova tra un minuto.",
+    redis_url=lambda: saas_settings.REDIS_URL,
+)
+
+
+def _ratelimit_redis_url() -> str:
+    return saas_settings.REDIS_RATELIMIT_URL or saas_settings.REDIS_URL
+
+
+# Uso dell'API da parte del singolo utente autenticato (punto 10): la chiave è l'id utente,
+# quindi utenti diversi dietro lo stesso IP (NAT di un ambulatorio) non si bloccano a vicenda.
+user_rate_limiter = RateLimiter(
+    prefix="ratelimit:user",
+    max_attempts=lambda: saas_settings.USER_RATE_LIMIT_PER_MIN,
+    window_seconds=60,
+    detail="Troppe richieste ravvicinate da questo account. Riprova tra un minuto.",
+    redis_url=_ratelimit_redis_url,
+)
+
+# Dichiarazione del pasto: ogni richiesta chiama il servizio di previsione.
+meal_rate_limiter = RateLimiter(
+    prefix="ratelimit:meal",
+    max_attempts=lambda: saas_settings.MEAL_RATE_LIMIT_PER_MIN,
+    window_seconds=60,
+    detail="Troppe dichiarazioni di pasto ravvicinate. Riprova tra un minuto.",
+    redis_url=_ratelimit_redis_url,
+)
+
+
+def reset_rate_limiters() -> None:
+    for limiter in (login_rate_limiter, user_rate_limiter, meal_rate_limiter):
+        limiter.reset()
 
 
 def verify_password(plain_password: str, password_hash: str) -> bool:
@@ -394,8 +453,12 @@ def get_current_user(
             detail="Autenticazione richiesta (RF01).",
         )
     if saas_settings.SERVICE_MODE in ("clinical", "manager"):
-        return verify_stateless_principal(raw_token, request.url.path)
-    return verify_local_user_from_token(raw_token, request.url.path, db)
+        principal = verify_stateless_principal(raw_token, request.url.path)
+    else:
+        principal = verify_local_user_from_token(raw_token, request.url.path, db)
+    # Dopo l'autenticazione: la chiave è l'utente verificato, non un valore scelto dal client.
+    user_rate_limiter.check_and_record(str(principal.id))
+    return principal
 
 
 def require_roles(*allowed_roles: str) -> Callable[[Principal], Principal]:

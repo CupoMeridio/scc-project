@@ -108,6 +108,11 @@ spec:
                 secretKeyRef:
                   name: clinical-secrets
                   key: REDIS_REVOCATION_URL
+            - name: REDIS_RATELIMIT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: clinical-secrets
+                  key: REDIS_RATELIMIT_URL
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

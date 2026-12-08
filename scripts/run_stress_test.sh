@@ -9,6 +9,12 @@
 #     lancia `wrk` sul percorso end-to-end Ingress -> clinical -> ML -> PostgreSQL
 #     (/api/patient/meals) con cookie HttpOnly __Host-access_token.
 #   - Salva l'output grezzo in docs/audit_reports/wrk_<data>.txt (Decisione D8).
+#   - Rate limit (punto 10): lo SLA è un carico aggregato di molti utenti, mentre wrk usa un
+#     solo IP e un solo account. Nel target 'fullpath' lo script applica un'eccezione
+#     temporanea e dichiarata: alza i limiti per IP dell'Ingress API e disattiva quelli per
+#     utente su clinical, poi li ripristina all'uscita (anche su errore o Ctrl-C). L'eccezione
+#     è scritta nel report. Con STRESS_KEEP_LIMITS=1 il test gira con i limiti reali e mostra
+#     le risposte 429.
 
 set -euo pipefail
 export LC_ALL=C
@@ -24,8 +30,37 @@ IN_CLUSTER=0
 CM_NAME="wrk-lua-bench"
 POD_NAME="wrk-bench"
 TMP_LUA=""
+LIMITS_RELAXED=0
+ORIG_LIMIT_RPS=""
+ORIG_LIMIT_CONN=""
+API_INGRESS="diabetes-api-ingress"
+
+relax_rate_limits() {
+    ORIG_LIMIT_RPS=$(kubectl get ingress "$API_INGRESS" -o jsonpath='{.metadata.annotations.nginx\.ingress\.kubernetes\.io/limit-rps}')
+    ORIG_LIMIT_CONN=$(kubectl get ingress "$API_INGRESS" -o jsonpath='{.metadata.annotations.nginx\.ingress\.kubernetes\.io/limit-connections}')
+    LIMITS_RELAXED=1
+    echo "[!] Eccezione stress test: limiti per IP dell'Ingress e per utente su clinical sospesi fino alla fine del test."
+    kubectl annotate ingress "$API_INGRESS" --overwrite \
+      nginx.ingress.kubernetes.io/limit-rps=1000 \
+      nginx.ingress.kubernetes.io/limit-connections=1000 >/dev/null
+    kubectl set env deployment/diabetes-clinical-api USER_RATE_LIMIT_PER_MIN=0 MEAL_RATE_LIMIT_PER_MIN=0 >/dev/null
+    kubectl rollout status deployment/diabetes-clinical-api --timeout=180s >/dev/null
+    sleep 3  # ricarica della configurazione NGINX
+}
+
+restore_rate_limits() {
+    [ "$LIMITS_RELAXED" -eq 1 ] || return 0
+    LIMITS_RELAXED=0
+    kubectl annotate ingress "$API_INGRESS" --overwrite \
+      nginx.ingress.kubernetes.io/limit-rps="${ORIG_LIMIT_RPS:-10}" \
+      nginx.ingress.kubernetes.io/limit-connections="${ORIG_LIMIT_CONN:-20}" >/dev/null 2>&1 || true
+    kubectl set env deployment/diabetes-clinical-api USER_RATE_LIMIT_PER_MIN- MEAL_RATE_LIMIT_PER_MIN- >/dev/null 2>&1 || true
+    kubectl rollout status deployment/diabetes-clinical-api --timeout=180s >/dev/null 2>&1 || true
+    echo "[✓] Rate limit ripristinati (Ingress limit-rps=${ORIG_LIMIT_RPS:-10}, limiti per utente su clinical)."
+}
 
 cleanup() {
+    restore_rate_limits
     if [ -n "$HPA_PID" ]; then
         kill "$HPA_PID" >/dev/null 2>&1 || true
     fi
@@ -90,6 +125,9 @@ EOF
     LUA_SCRIPT="$TMP_LUA"
     WRK_URL="https://localhost/api/patient/meals"
     PREFLIGHT_URL=""
+    if [ "${STRESS_KEEP_LIMITS:-0}" != "1" ]; then
+        relax_rate_limits
+    fi
 else
     WRK_URL="$TARGET_HOST/predict"
     PREFLIGHT_URL="$TARGET_HOST/predict"
@@ -137,6 +175,11 @@ HPA_LOG=$(mktemp)
   echo "Date (UTC): $(date -u -Is)"
   echo "Command: wrk -t${THREADS} -c${CONNECTIONS} -d${DURATION} -s ${LUA_SCRIPT} --latency ${WRK_URL}"
   echo "Target mode: ${TARGET_HOST}"
+  if [ "$LIMITS_RELAXED" -eq 1 ]; then
+    echo "Rate limit: ECCEZIONE TEMPORANEA attiva (Ingress limit-rps 1000 al posto di ${ORIG_LIMIT_RPS}, limiti per utente su clinical disattivati); ripristinati a fine test."
+  else
+    echo "Rate limit: limiti reali attivi."
+  fi
   if command -v kubectl >/dev/null 2>&1; then
     echo "--- Deployments & Replicas (Pre-Run) ---"
     kubectl get deployment diabetes-forecasting-api diabetes-clinical-api -o wide 2>&1 || true

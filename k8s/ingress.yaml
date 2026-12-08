@@ -1,6 +1,16 @@
 # FILE: k8s/ingress.yaml
 # RUOLO: Gateway NGINX Ingress separato per zona con TLS end-to-end verso le API (/api/* -> HTTPS:443).
 # NOTE: Zero snippet-annotations (P3 / CVE-2021-25742), /api/cgm/ingest mai esposto sull'Ingress (D2).
+#
+# Rate limit per IP (punto 10), prima barriera contro il DoS, anche per chi non è autenticato.
+# Lo SLA è 5000 richieste/min in totale (~83/s): un IP ha 10 richieste/s sostenute con raffiche
+# fino a 50 (limit-burst-multiplier) e 20 connessioni, abbastanza per un ambulatorio con più
+# utenti dietro lo stesso NAT. Il limite per singolo utente è nell'applicazione (120/min,
+# 6 pasti/min), con la chiave sull'utente autenticato e non sull'IP. Le richieste oltre il
+# limite ricevono 429 (limit-req-status-code nella ConfigMap del controller).
+# In KinD tutto il traffico dall'host arriva dallo stesso IP del gateway Docker: in locale il
+# limite per IP vale per tutti insieme. Lo stress test fullpath usa un'eccezione temporanea
+# (scripts/run_stress_test.sh), registrata nel report.
 
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -11,9 +21,9 @@ metadata:
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
     nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
-    nginx.ingress.kubernetes.io/limit-rps: "1000"
+    nginx.ingress.kubernetes.io/limit-rps: "10"
     nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
-    nginx.ingress.kubernetes.io/limit-connections: "150"
+    nginx.ingress.kubernetes.io/limit-connections: "20"
     nginx.ingress.kubernetes.io/proxy-body-size: "1m"
     nginx.ingress.kubernetes.io/proxy-buffer-size: "16k"
     nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
@@ -80,9 +90,10 @@ metadata:
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/limit-rps: "1000"
+    # Portale statico: una pagina carica 10-15 file, quindi raffiche più ampie delle API.
+    nginx.ingress.kubernetes.io/limit-rps: "20"
     nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
-    nginx.ingress.kubernetes.io/limit-connections: "150"
+    nginx.ingress.kubernetes.io/limit-connections: "20"
     nginx.ingress.kubernetes.io/proxy-body-size: "1m"
     nginx.ingress.kubernetes.io/server-tokens: "false"
 spec:
@@ -101,3 +112,40 @@ spec:
                 name: diabetes-frontend-service
                 port:
                   number: 80
+---
+# Login: limite più stretto e separato, applicato prima che la richiesta arrivi al calcolo
+# bcrypt dello IAM. 20 tentativi/min per IP, senza raffiche oltre il limite. Lo IAM aggiunge
+# 12 tentativi/min per IP e per username, condivisi tra le repliche via Redis.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: diabetes-login-ingress
+  namespace: default
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
+    nginx.ingress.kubernetes.io/limit-rpm: "20"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "1"
+    nginx.ingress.kubernetes.io/limit-connections: "5"
+    nginx.ingress.kubernetes.io/proxy-body-size: "16k"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "10"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "10"
+    nginx.ingress.kubernetes.io/server-tokens: "false"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - localhost
+      secretName: diabetes-tls-cert
+  rules:
+    - http:
+        paths:
+          - path: /api/auth/login
+            pathType: Exact
+            backend:
+              service:
+                name: diabetes-iam-service
+                port:
+                  number: 443

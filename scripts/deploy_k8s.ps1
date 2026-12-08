@@ -74,7 +74,7 @@ if (Get-Command patch -ErrorAction SilentlyContinue) {
 }
 kubectl wait --namespace ingress-nginx --for=condition=ready pod --selector=app.kubernetes.io/component=controller --timeout=180s
 
-$patchJson = '{"data":{"allow-snippet-annotations":"false","server-tokens":"false"}}'
+$patchJson = '{"data":{"allow-snippet-annotations":"false","server-tokens":"false","limit-req-status-code":"429","limit-conn-status-code":"429"}}'
 kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge -p $patchJson
 $snippets = kubectl get cm ingress-nginx-controller -n ingress-nginx -o jsonpath='{.data.allow-snippet-annotations}'
 if ($snippets -ne "false") {
@@ -163,6 +163,7 @@ $trainerPw = New-RandomHex -Bytes 16
 $trainSalt = New-RandomHex -Bytes 16
 $redisPass = New-RandomHex -Bytes 16
 $redisRevPass = New-RandomHex -Bytes 16
+$redisRlPass = New-RandomHex -Bytes 16
 $provisionToken = New-RandomHex -Bytes 32
 $modelRepoToken = New-RandomHex -Bytes 32
 
@@ -193,7 +194,7 @@ kubectl create configmap iam-jwt-public "--from-literal=JWT_PUBLIC_KEY_PEM=$($ke
 kubectl create configmap model-signing-public "--from-literal=MODEL_SIGNING_PUBLIC_KEY_PEM=$($keysJson.mu)" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
 
 $pgSsl = "sslmode=verify-full&sslrootcert=/etc/pg-ca/ca.crt"
-kubectl create secret generic redis-secrets --from-literal=REDIS_PASSWORD="$redisPass" --from-literal=REDIS_REVOCATION_PASSWORD="$redisRevPass" | Out-Null
+kubectl create secret generic redis-secrets --from-literal=REDIS_PASSWORD="$redisPass" --from-literal=REDIS_REVOCATION_PASSWORD="$redisRevPass" --from-literal=REDIS_RATELIMIT_PASSWORD="$redisRlPass" | Out-Null
 kubectl create secret generic migrator-secrets `
     --from-literal=POSTGRES_PASSWORD="$pgPass" `
     --from-literal=MIGRATOR_DATABASE_URL="postgresql+psycopg://saas_migrator:${pgPass}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}" `
@@ -208,11 +209,13 @@ kubectl create secret generic iam-secrets `
 kubectl create secret generic clinical-secrets `
     --from-literal=DATABASE_URL="postgresql+psycopg://saas_clinical:${clinicalPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}" `
     --from-literal=IAM_PROVISION_TOKEN="$provisionToken" `
-    --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${redisRevPass}@redis-service:6379/0" | Out-Null
+    --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${redisRevPass}@redis-service:6379/0" `
+    --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${redisRlPass}@redis-service:6379/0" | Out-Null
 
 kubectl create secret generic manager-secrets `
     --from-literal=DATABASE_URL="postgresql+psycopg://saas_manager:${managerPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}" `
-    --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${redisRevPass}@redis-service:6379/0" | Out-Null
+    --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${redisRevPass}@redis-service:6379/0" `
+    --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${redisRlPass}@redis-service:6379/0" | Out-Null
 
 kubectl create secret generic ingest-secrets `
     --from-literal=DATABASE_URL="postgresql+psycopg://saas_ingest:${ingestPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}" `

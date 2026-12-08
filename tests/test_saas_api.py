@@ -32,10 +32,10 @@ def _ephemeral_ed25519_pems() -> tuple[str, str]:
 from app.main import app as ml_app
 from saas_app import db as saas_db
 from saas_app import repositories as saas_repo
-from saas_app.auth import hash_device_key, login_rate_limiter, verify_password
+from saas_app.auth import hash_device_key, login_rate_limiter, reset_rate_limiters, verify_password
 from saas_app.config import SaasSettings, saas_settings
 from saas_app.main import app as saas_app
-from saas_app.models import AuditLog, CgmReading, Device, MealPrediction, Patient
+from saas_app.models import AuditLog, CgmReading, Device, MealPrediction, Patient, User
 from saas_app.seed import seed_database
 from saas_app.services import doctor_service
 
@@ -60,7 +60,7 @@ def saas_env(tmp_path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(saas_settings, "DATABASE_URL", f"sqlite:///{db_file}")
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
     saas_settings.validate_security_secrets()
-    login_rate_limiter.reset()
+    reset_rate_limiters()
 
     from alembic import command as alembic_command
     from alembic.config import Config as AlembicConfig
@@ -154,7 +154,7 @@ def test_rbac_cookie_logout_revocation_and_rate_limit(saas_env):
     assert replay.get("/api/auth/me").status_code == 401
 
     # Rate limit su /api/auth/login
-    login_rate_limiter.reset()
+    reset_rate_limiters()
     for _ in range(12):
         r = anon.post("/api/auth/login", json={"username": "manager", "password": "wrongpassword"})
         assert r.status_code == 401
@@ -267,7 +267,7 @@ def test_register_patient_returns_server_generated_password_once(saas_env, caplo
 
     # La password scelta dal medico non è mai stata usata: il login funziona solo con quella temporanea.
     anon = TestClient(app)
-    login_rate_limiter.reset()
+    reset_rate_limiters()
     assert anon.post("/api/auth/login", json={"username": "patient_777", "password": "PasswordSceltaDalMedico1!"}).status_code == 401
     assert anon.post("/api/auth/login", json={"username": "patient_777", "password": temp_password}).status_code == 200
 
@@ -290,7 +290,7 @@ def test_register_patient_returns_server_generated_password_once(saas_env, caplo
 def test_login_account_rate_limit_isolated_from_ip(saas_env):
     """Il limite per account scatta anche cambiando IP ad ogni tentativo."""
     app, _, _, _ = saas_env
-    login_rate_limiter.reset()
+    reset_rate_limiters()
     client = TestClient(app)
     for i in range(12):
         r = client.post(
@@ -1462,3 +1462,49 @@ def test_ingest_and_worker_read_only_granted_columns(saas_env):
         assert column not in sql, f"colonna non concessa usata: {column}"
     with SessionLocal() as db:
         assert db.get(MealPrediction, meal_id).actual_glucose_30m_mmol == 6.4
+
+
+def test_per_user_and_meal_rate_limits(saas_env, monkeypatch):
+    """Punto 10: limite per utente autenticato (non per IP) e limite più stretto sui pasti."""
+    app, SessionLocal, _, _ = saas_env
+    with SessionLocal() as db:
+        db.query(User).filter(User.username == "patient_591").update({"must_change_password": False})
+        db.commit()
+    patient = _login_client(app, "patient_591", "TestPatient-2026!")
+    doctor = _login_client(app, "dr.bianchi", "TestDoctor-2026!")
+    reset_rate_limiters()
+
+    monkeypatch.setattr(saas_settings, "USER_RATE_LIMIT_PER_MIN", 5)
+    for _ in range(5):
+        assert patient.get("/api/patient/summary").status_code == 200
+    blocked = patient.get("/api/patient/summary")
+    assert blocked.status_code == 429
+    assert blocked.headers["Retry-After"] == "60"
+    # Stesso IP del test client, utente diverso: non è bloccato.
+    assert doctor.get("/api/doctor/patients").status_code == 200
+
+    # 0 disattiva il limite (usato solo dall'eccezione dello stress test).
+    monkeypatch.setattr(saas_settings, "USER_RATE_LIMIT_PER_MIN", 0)
+    assert patient.get("/api/patient/summary").status_code == 200
+
+    # Pasti: limite proprio, controllato prima di chiamare il servizio di previsione.
+    reset_rate_limiters()
+    monkeypatch.setattr(saas_settings, "MEAL_RATE_LIMIT_PER_MIN", 2)
+    for _ in range(2):
+        assert patient.post("/api/patient/meals", json={"carbs_g": 30.0}).status_code != 429
+    assert patient.post("/api/patient/meals", json={"carbs_g": 30.0}).status_code == 429
+    last = patient.get("/api/patient/summary")
+    assert last.status_code == 200, last.text
+
+
+def test_login_rate_limit_still_applies_per_ip_and_user(saas_env):
+    """Il refactoring del limitatore non cambia il limite anti brute-force del login."""
+    app, _, _, _ = saas_env
+    reset_rate_limiters()
+    client = TestClient(app)
+    codes = [
+        client.post("/api/auth/login", json={"username": "patient_591", "password": "wrong-password"}).status_code
+        for _ in range(13)
+    ]
+    assert codes[:12] == [401] * 12
+    assert codes[12] == 429
