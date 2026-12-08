@@ -246,7 +246,7 @@ def _ratelimit_redis_url() -> str:
     return saas_settings.REDIS_RATELIMIT_URL or saas_settings.REDIS_URL
 
 
-# Uso dell'API da parte del singolo utente autenticato (punto 10): la chiave è l'id utente,
+# Uso dell'API da parte del singolo utente autenticato: la chiave è l'id utente,
 # quindi utenti diversi dietro lo stesso IP (NAT di un ambulatorio) non si bloccano a vicenda.
 user_rate_limiter = RateLimiter(
     prefix="ratelimit:user",
@@ -303,6 +303,10 @@ _PASSWORD_CHANGE_ALLOWED_PATHS = frozenset({
     "/api/auth/me",
     "/api/auth/change-password",
     "/api/auth/logout",
+    # La verifica per l'Ingress controlla identità, stato e ruolo. Il cambio
+    # password obbligatorio lo impongono i servizi, che restituiscono il codice
+    # PASSWORD_CHANGE_REQUIRED letto dal frontend: un 403 dell'Ingress lo perderebbe.
+    "/api/auth/verify",
 })
 
 

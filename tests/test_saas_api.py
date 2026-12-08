@@ -1509,3 +1509,44 @@ def test_login_rate_limit_still_applies_per_ip_and_user(saas_env):
     ]
     assert codes[:12] == [401] * 12
     assert codes[12] == 429
+
+
+def test_gateway_verify_checks_identity_state_and_role(saas_env, monkeypatch):
+    """Punto 11: la verifica chiamata dall'Ingress (auth-url) per instradare in base al ruolo."""
+    app, SessionLocal, _, _ = saas_env
+    reset_rate_limiters()
+    anon = TestClient(app)
+    assert anon.get("/api/auth/verify", params={"role": "patient"}).status_code == 401
+    # Il paziente demo ha il cambio password obbligatorio: all'ingresso passa comunque,
+    # perché il blocco (con il codice letto dal frontend) lo impongono i servizi.
+    patient = _login_client(app, "patient_591", "TestPatient-2026!")
+    doctor = _login_client(app, "dr.bianchi", "TestDoctor-2026!")
+    manager = _login_client(app, "manager", "TestManager-2026!")
+
+    assert patient.get("/api/auth/verify", params={"role": "patient"}).status_code == 200
+    assert patient.get("/api/auth/verify", params={"role": "doctor"}).status_code == 403
+    assert patient.get("/api/auth/verify", params={"role": "manager"}).status_code == 403
+    assert doctor.get("/api/auth/verify", params={"role": "doctor"}).status_code == 200
+    assert doctor.get("/api/auth/verify", params={"role": "manager"}).status_code == 403
+    assert manager.get("/api/auth/verify", params={"role": "manager"}).status_code == 200
+    assert manager.get("/api/auth/verify", params={"role": "patient"}).status_code == 403
+    assert manager.get("/api/auth/verify", params={"role": "admin"}).status_code == 422
+
+    # Non conta nel rate limit per utente del punto 10.
+    monkeypatch.setattr(saas_settings, "USER_RATE_LIMIT_PER_MIN", 1)
+    for _ in range(5):
+        assert doctor.get("/api/auth/verify", params={"role": "doctor"}).status_code == 200
+    monkeypatch.setattr(saas_settings, "USER_RATE_LIMIT_PER_MIN", 120)
+
+    # Account disattivato: 401 subito, senza attendere la scadenza del token.
+    with SessionLocal() as db:
+        db.query(User).filter(User.username == "dr.bianchi").update({"is_active": False})
+        db.commit()
+    assert doctor.get("/api/auth/verify", params={"role": "doctor"}).status_code == 401
+
+    # Token revocato al logout: 401.
+    saved = manager.cookies.get(saas_settings.COOKIE_NAME)
+    assert manager.post("/api/auth/logout").status_code == 200
+    stale = TestClient(app)
+    stale.cookies.set(saas_settings.COOKIE_NAME, saved)
+    assert stale.get("/api/auth/verify", params={"role": "manager"}).status_code == 401

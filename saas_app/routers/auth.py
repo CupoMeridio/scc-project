@@ -5,7 +5,7 @@ RUOLO: Router HTTP per autenticazione EdDSA (cookie HttpOnly), revoca Redis/DB e
 
 import secrets
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
@@ -27,6 +27,7 @@ from saas_app.auth import (
     password_version,
     publish_revoked_jti,
     publish_revoked_pwdv,
+    verify_local_user_from_token,
     verify_password,
 )
 from saas_app.config import saas_settings
@@ -194,6 +195,44 @@ def logout(
         samesite="strict",
     )
     return {"status": "logged_out"}
+
+
+@router.get("/verify", include_in_schema=False)
+def verify_for_gateway(
+    role: Literal["patient", "doctor", "manager"],
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    Verifica di identità e ruolo richiesta dal load balancer (punto 11, cloud_mechanisms).
+
+    Ingress NGINX chiama questo endpoint (annotation `auth-url`) prima di inoltrare una
+    richiesta a /api/patient, /api/doctor o /api/manager, passando il cookie di sessione e
+    il ruolo richiesto da quel percorso:
+      200 -> sessione valida, account attivo e ruolo corretto: NGINX inoltra la richiesta;
+      401 -> nessuna sessione valida, token revocato o account disattivato;
+      403 -> sessione valida ma ruolo diverso: un paziente non raggiunge il servizio manager.
+    Non usa get_current_user, quindi non conta nel rate limit per utente: altrimenti ogni
+    richiesta peserebbe il doppio. I servizi rifanno comunque i propri controlli.
+    """
+    raw_token = _extract_raw_token(request)
+    if not raw_token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Autenticazione richiesta.")
+    try:
+        user = verify_local_user_from_token(raw_token, request.url.path, db)
+    except HTTPException as exc:
+        if exc.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN):
+            # Account disattivato compreso: per il gateway è una sessione non valida, così il
+            # frontend riporta l'utente al login.
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Sessione non valida o account non attivo.",
+            ) from exc
+        raise
+    if user.role != role:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Ruolo non autorizzato per questo servizio.")
+    # 200 (non 204): la cache dell'Ingress (auth-cache-duration) memorizza questo codice.
+    return {"status": "ok"}
 
 
 @router.get("/me", response_model=UserInfo)

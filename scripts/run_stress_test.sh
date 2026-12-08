@@ -15,6 +15,9 @@
 #     utente su clinical, poi li ripristina all'uscita (anche su errore o Ctrl-C). L'eccezione
 #     è scritta nel report. Con STRESS_KEEP_LIMITS=1 il test gira con i limiti reali e mostra
 #     le risposte 429.
+#   - Instradamento per ruolo (punto 11): con STRESS_NO_GATEWAY_AUTH=1 lo script toglie
+#     temporaneamente auth-url dall'Ingress del paziente, per misurare la latenza con e
+#     senza la verifica dello IAM sullo stesso cluster. Ripristinato all'uscita.
 
 set -euo pipefail
 export LC_ALL=C
@@ -33,7 +36,36 @@ TMP_LUA=""
 LIMITS_RELAXED=0
 ORIG_LIMIT_RPS=""
 ORIG_LIMIT_CONN=""
-API_INGRESS="diabetes-api-ingress"
+API_INGRESS="diabetes-patient-ingress"
+GATEWAY_AUTH_REMOVED=0
+ORIG_AUTH_URL=""
+ORIG_AUTH_CACHE_KEY=""
+ORIG_AUTH_CACHE_DURATION=""
+
+remove_gateway_auth() {
+    ORIG_AUTH_URL=$(kubectl get ingress "$API_INGRESS" -o jsonpath='{.metadata.annotations.nginx\.ingress\.kubernetes\.io/auth-url}')
+    ORIG_AUTH_CACHE_KEY=$(kubectl get ingress "$API_INGRESS" -o jsonpath='{.metadata.annotations.nginx\.ingress\.kubernetes\.io/auth-cache-key}')
+    ORIG_AUTH_CACHE_DURATION=$(kubectl get ingress "$API_INGRESS" -o jsonpath='{.metadata.annotations.nginx\.ingress\.kubernetes\.io/auth-cache-duration}')
+    GATEWAY_AUTH_REMOVED=1
+    echo "[!] Misura di confronto: verifica IAM all'ingresso (auth-url) sospesa fino alla fine del test."
+    kubectl annotate ingress "$API_INGRESS" \
+      nginx.ingress.kubernetes.io/auth-url- \
+      nginx.ingress.kubernetes.io/auth-method- \
+      nginx.ingress.kubernetes.io/auth-cache-key- \
+      nginx.ingress.kubernetes.io/auth-cache-duration- >/dev/null
+    sleep 3  # ricarica della configurazione NGINX
+}
+
+restore_gateway_auth() {
+    [ "$GATEWAY_AUTH_REMOVED" -eq 1 ] || return 0
+    GATEWAY_AUTH_REMOVED=0
+    kubectl annotate ingress "$API_INGRESS" --overwrite \
+      nginx.ingress.kubernetes.io/auth-url="$ORIG_AUTH_URL" \
+      nginx.ingress.kubernetes.io/auth-method="GET" \
+      nginx.ingress.kubernetes.io/auth-cache-key="$ORIG_AUTH_CACHE_KEY" \
+      nginx.ingress.kubernetes.io/auth-cache-duration="$ORIG_AUTH_CACHE_DURATION" >/dev/null 2>&1 || true
+    echo "[✓] Verifica IAM all'ingresso ripristinata su $API_INGRESS."
+}
 
 relax_rate_limits() {
     ORIG_LIMIT_RPS=$(kubectl get ingress "$API_INGRESS" -o jsonpath='{.metadata.annotations.nginx\.ingress\.kubernetes\.io/limit-rps}')
@@ -60,6 +92,7 @@ restore_rate_limits() {
 }
 
 cleanup() {
+    restore_gateway_auth
     restore_rate_limits
     if [ -n "$HPA_PID" ]; then
         kill "$HPA_PID" >/dev/null 2>&1 || true
@@ -128,6 +161,9 @@ EOF
     if [ "${STRESS_KEEP_LIMITS:-0}" != "1" ]; then
         relax_rate_limits
     fi
+    if [ "${STRESS_NO_GATEWAY_AUTH:-0}" = "1" ]; then
+        remove_gateway_auth
+    fi
 else
     WRK_URL="$TARGET_HOST/predict"
     PREFLIGHT_URL="$TARGET_HOST/predict"
@@ -179,6 +215,13 @@ HPA_LOG=$(mktemp)
     echo "Rate limit: ECCEZIONE TEMPORANEA attiva (Ingress limit-rps 1000 al posto di ${ORIG_LIMIT_RPS}, limiti per utente su clinical disattivati); ripristinati a fine test."
   else
     echo "Rate limit: limiti reali attivi."
+  fi
+  if [ "$TARGET_HOST" = "fullpath" ]; then
+    if [ "$GATEWAY_AUTH_REMOVED" -eq 1 ]; then
+      echo "Verifica IAM all'ingresso (auth-url): SOSPESA per la misura di confronto."
+    else
+      echo "Verifica IAM all'ingresso (auth-url): attiva, cache 30 s."
+    fi
   fi
   if command -v kubectl >/dev/null 2>&1; then
     echo "--- Deployments & Replicas (Pre-Run) ---"

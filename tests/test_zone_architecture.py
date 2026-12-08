@@ -631,3 +631,34 @@ def test_training_zone_splits_champion_eval_and_promotion_gate():
         risk_classes=np.empty((0,), dtype=np.int64),
     )
     assert empty.seq.shape == (0, 13, 2)
+
+
+def test_ingress_routes_each_role_through_iam_verification():
+    """Punto 11: ogni servizio di ruolo passa dalla verifica IAM all'Ingress; login e auth no."""
+    import yaml
+
+    path = Path(__file__).resolve().parent.parent / "k8s" / "ingress.yaml"
+    docs = [d for d in yaml.safe_load_all(path.read_text(encoding="utf-8")) if d]
+    expected_roles = {"/api/patient": "patient", "/api/doctor": "doctor", "/api/manager": "manager"}
+    seen = {}
+    for doc in docs:
+        ann = doc["metadata"].get("annotations", {})
+        assert not any("snippet" in key for key in ann), "nessuno snippet (D3)"
+        auth_url = ann.get("nginx.ingress.kubernetes.io/auth-url")
+        for rule in doc["spec"]["rules"]:
+            for p in rule["http"]["paths"]:
+                route = p["path"]
+                if route in expected_roles:
+                    role = expected_roles[route]
+                    assert auth_url == (
+                        "https://diabetes-iam-service.default.svc.cluster.local/api/auth/verify?role=" + role
+                    )
+                    assert ann["nginx.ingress.kubernetes.io/auth-cache-key"] == "$http_cookie|" + role
+                    assert ann["nginx.ingress.kubernetes.io/auth-cache-duration"] == "200 30s"
+                    assert ann["nginx.ingress.kubernetes.io/limit-rps"] == "10"
+                    # Un Ingress per ruolo: il ruolo nella verifica vale per tutti i suoi percorsi.
+                    assert {q["path"] for r in doc["spec"]["rules"] for q in r["http"]["paths"]} == {route}
+                    seen[route] = True
+                elif route.startswith("/api/auth") or route in ("/api/health", "/api/ready", "/"):
+                    assert auth_url is None, f"{route} deve restare raggiungibile senza sessione"
+    assert set(seen) == set(expected_roles)
