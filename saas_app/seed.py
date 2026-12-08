@@ -7,18 +7,32 @@ import csv
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from saas_app.auth import generate_device_key, hash_device_key, hash_password
-from saas_app.clinical import HOVORKA_PEAK_PER_GRAM, map_prediction_to_outcome
+from saas_app.clinical import (
+    FORECAST_STEPS,
+    HOVORKA_STEP_MIN,
+    MlPredictResponse,
+    build_exogenous_vector,
+    hovorka_cho_rate,
+    map_prediction_to_outcome,
+)
 from saas_app.config import saas_settings
+from saas_app.ml_client import MlServiceUnavailableError, call_ml_predict
 from saas_app.models import CgmReading, Device, DoctorProfile, Intervention, MealPrediction, Patient, User
 
 logger = logging.getLogger("saas-api.seed")
+
+PredictFn = Callable[[str, List[float], List[float]], MlPredictResponse]
+
+_G_HIST = [f"G(t-{k})" for k in range(12, 0, -1)] + ["G(t)"]
+# Residuo minimo di CHO(t+1) che indica un nuovo pasto: circa 0.5 g di carboidrati.
+_MEAL_RESIDUAL_MIN = 0.005
 
 DEMO_PATIENTS: List[Tuple[str, str, int, float]] = [
     # (patient_code, full_name, doctor_index 0|1, diet_carb_limit_g)
@@ -51,12 +65,62 @@ def _load_patient_csv_rows(data_dir: Path, patient_code: str, max_rows: int = 18
     return rows
 
 
+def _is_continuous(prev: dict, row: dict) -> bool:
+    """Due righe del CSV sono consecutive (5 min) se le finestre si sovrappongono esattamente."""
+    return (
+        abs(float(row["G(t-1)"]) - float(prev["G(t)"])) < 1e-4
+        and abs(float(row["CHO(t)"]) - float(prev["CHO(t+1)"])) < 1e-4
+    )
+
+
+def _segment_ids(rows: List[dict]) -> List[int]:
+    """Numera i tratti di righe consecutive: un buco del sensore apre un nuovo tratto."""
+    ids: List[int] = []
+    for i, row in enumerate(rows):
+        ids.append(0 if i == 0 else ids[-1] + (0 if _is_continuous(rows[i - 1], row) else 1))
+    return ids
+
+
+def detect_dataset_meals(rows: List[dict]) -> List[Tuple[int, float]]:
+    """
+    Ricava i pasti reali dal CSV OhioT1DM: ritorna (indice riga, grammi) con il pasto
+    all'istante t della riga, nella stessa convenzione di `build_exogenous_vector`.
+
+    Le colonne CHO sono la somma dei profili di Hovorka dei pasti (vedi clinical.py), quindi
+    un nuovo pasto è il residuo di CHO(t+1) non spiegato dai pasti già trovati, e i grammi
+    sono residuo / profilo di 1 g dopo 5 minuti. Si parte solo da una riga con CHO(t) = 0
+    (nessun pasto precedente ignoto) e si riparte da capo a ogni buco della serie.
+    """
+    unit = hovorka_cho_rate(1.0, HOVORKA_STEP_MIN)
+    meals: List[Tuple[int, float]] = []
+    active: List[Tuple[int, float]] = []
+    clean = False
+    for i, row in enumerate(rows):
+        if i > 0 and not _is_continuous(rows[i - 1], row):
+            clean, active = False, []
+        if not clean:
+            if float(row["CHO(t)"]) > 1e-6:
+                continue
+            clean, active = True, []
+        expected = sum(
+            hovorka_cho_rate(g, HOVORKA_STEP_MIN * (i - j + 1)) for j, g in active
+        )
+        residual = float(row["CHO(t+1)"]) - expected
+        if residual > _MEAL_RESIDUAL_MIN:
+            grams = round(residual / unit, 1)
+            active.append((i, grams))
+            if 1.0 <= grams <= 300.0:
+                meals.append((i, grams))
+    return meals
+
+
 def seed_database(
     db: Session,
     force_minimal: bool = False,
     patient_pw: str | None = None,
     doctor_pw: str | None = None,
     manager_pw: str | None = None,
+    predict: Optional[PredictFn] = None,
 ) -> Dict[str, str]:
     """
     Popola utenti demo, pazienti OhioT1DM, serie storiche e interventi se il DB è vuoto.
@@ -71,6 +135,7 @@ def seed_database(
             patient_pw=patient_pw,
             doctor_pw=doctor_pw,
             manager_pw=manager_pw,
+            predict=predict or call_ml_predict,
         )
     except IntegrityError:
         db.rollback()
@@ -84,6 +149,7 @@ def _seed_database_locked(
     patient_pw: str | None = None,
     doctor_pw: str | None = None,
     manager_pw: str | None = None,
+    predict: PredictFn = call_ml_predict,
 ) -> Dict[str, str]:
     existing_user = db.execute(select(User.id).limit(1)).first()
     if existing_user is not None:
@@ -134,10 +200,14 @@ def _seed_database_locked(
             "Montare la cartella come volume e impostare DATASET_DIR (vedi k8s/seed-demo-job.yaml).",
             data_dir,
         )
-    max_rows = 30 if force_minimal else 144  # ~12 ore ad alta risoluzione per ogni paziente
+    # ~48 ore per paziente: abbastanza righe da contenere più pasti reali del dataset.
+    max_rows = 30 if force_minimal else 576
 
     created_patients: List[Patient] = []
     device_keys: Dict[str, str] = {}
+    # Le previsioni dei pasti demo arrivano solo dal modello vero. Se il servizio ML non
+    # risponde, il seed prosegue senza pasti: nessuna previsione viene inventata.
+    ml_available = True
 
     for idx, (code, full_name, doc_idx, diet_limit) in enumerate(DEMO_PATIENTS):
         p_user = User(
@@ -179,23 +249,21 @@ def _seed_database_locked(
             # Distribuisce gli ultimi max_rows campioni ogni 5 min fino ad adesso,
             # più alcuni campioni su 20 e 90 giorni fa per supportare viste mese/anno.
             total = len(rows)
+            timestamps: List[datetime] = []
             for r_i, row in enumerate(rows):
                 g_val = float(row["G(t)"])
                 ins_val = float(row.get("I(t)", 1.0))
                 # Profilo I(t+1..t+6) della stessa riga, come lo comunica il dispositivo simulato.
                 ins_next = [round(float(row.get(f"I(t+{k})", ins_val)), 3) for k in range(1, 7)]
                 cho_val = float(row.get("CHO(t)", 0.0))
-                gt_next = float(row["G(t+6)"]) if "G(t+6)" in row else g_val
-                # Scostamento lieve realistico per visualizzare il confronto misurato vs predetto
-                bias = 0.55 if idx % 3 == 0 else (-0.45 if idx % 3 == 1 else 0.18)
-                pred_val = round(max(1.0, min(35.0, gt_next + bias)), 2)
 
-                # Ultimi 72 campioni (~6h) in tempo reale fino a now; precedenti distribuiti fino a -45 giorni
+                # Ultimi 72 campioni (~6h) in tempo reale fino a now; precedenti distribuiti fino a circa un anno fa (viste mese/anno)
                 if r_i >= total - 72:
                     ts = now - timedelta(minutes=5 * (total - 1 - r_i))
                 else:
                     days_back = int((total - 72 - r_i) * 0.65) + 1
                     ts = now - timedelta(days=days_back, minutes=(r_i % 12) * 5)
+                timestamps.append(ts)
 
                 readings_batch.append(
                     CgmReading(
@@ -208,27 +276,61 @@ def _seed_database_locked(
                     )
                 )
 
-                # Crea eventi pasto nei picchi CHO o ogni ~18 righe
-                if (cho_val > 0.35 or r_i % 24 == 10) and len(rows) > 6:
-                    carbs_g = round(max(15.0, min(110.0, cho_val / HOVORKA_PEAK_PER_GRAM if cho_val > 0.1 else 45.0 + (r_i % 3) * 15.0)), 1)
-                    risk_cls, outcome_code, outcome_msg, doc_flag = map_prediction_to_outcome(
-                        pred_val, carbs_g, diet_limit
+            # Pasti dimostrativi: solo i pasti reali del dataset, con la previsione del modello
+            # vero calcolata con lo stesso vettore esogeno usato quando il paziente dichiara un pasto.
+            meals = detect_dataset_meals(rows) if ml_available else []
+            segments = _segment_ids(rows)
+            for m_i, (r_i, carbs_g) in enumerate(meals):
+                row = rows[r_i]
+                previous = [
+                    (g, HOVORKA_STEP_MIN * (r_i - j))
+                    for j, g in meals[:m_i]
+                    if r_i - j > 0 and segments[j] == segments[r_i]
+                ]
+                insulin_profile = [float(row["I(t)"])] + [
+                    float(row[f"I(t+{k})"]) for k in range(1, FORECAST_STEPS + 1)
+                ]
+                exog = build_exogenous_vector(carbs_g, insulin_profile, previous)
+                # Controllo: il profilo CHO ricostruito deve coincidere con quello della riga.
+                cho_row = [float(row["CHO(t)"])] + [
+                    float(row[f"CHO(t+{k})"]) for k in range(1, FORECAST_STEPS + 1)
+                ]
+                if max(abs(a - b) for a, b in zip(exog[1::2], cho_row)) > 0.05:
+                    logger.info("Pasto della riga %d (paziente %s) scartato: profilo CHO non ricostruibile.", r_i, code)
+                    continue
+                glucose_history = [float(row[c]) for c in _G_HIST]
+                try:
+                    ml = predict(code, glucose_history, exog)
+                except MlServiceUnavailableError:
+                    logger.warning(
+                        "Servizio ML non raggiungibile: il seed prosegue senza pasti dimostrativi "
+                        "(nessuna previsione inventata)."
                     )
-                    db.add(
-                        MealPrediction(
-                            patient_id=patient.id,
-                            declared_at=ts,
-                            carbs_g=carbs_g,
-                            current_glucose_mmol=round(g_val, 2),
-                            forecasted_glucose_mmol=pred_val,
-                            actual_glucose_30m_mmol=round(gt_next, 2),
-                            risk_class=risk_cls,
-                            outcome_code=outcome_code,
-                            outcome_message=outcome_msg,
-                            doctor_flag=doc_flag,
-                            model_version="1.0.0",
-                        )
+                    ml_available = False
+                    break
+                risk_cls, outcome_code, outcome_msg, doc_flag = map_prediction_to_outcome(
+                    forecast_mmol=ml.forecasted_glucose_mmol_l,
+                    carbs_g=carbs_g,
+                    diet_limit_g=diet_limit,
+                    target_min_mmol=patient.target_min_mmol,
+                    target_max_mmol=patient.target_max_mmol,
+                )
+                db.add(
+                    MealPrediction(
+                        patient_id=patient.id,
+                        declared_at=timestamps[r_i],
+                        carbs_g=carbs_g,
+                        current_glucose_mmol=round(float(row["G(t)"]), 2),
+                        forecasted_glucose_mmol=ml.forecasted_glucose_mmol_l,
+                        # Valore misurato reale a +30 min (stessa riga del dataset).
+                        actual_glucose_30m_mmol=round(float(row["G(t+6)"]), 2),
+                        risk_class=risk_cls,
+                        outcome_code=outcome_code,
+                        outcome_message=outcome_msg,
+                        doctor_flag=doc_flag,
+                        model_version=ml.model_version,
                     )
+                )
         else:
             # Fallback sintetico deterministico per ambienti di test senza CSV
             for step in range(20):
@@ -244,21 +346,7 @@ def _seed_database_locked(
                         cho_rate=0.0,
                     )
                 )
-            db.add(
-                MealPrediction(
-                    patient_id=patient.id,
-                    declared_at=now - timedelta(hours=2),
-                    carbs_g=50.0,
-                    current_glucose_mmol=6.4,
-                    forecasted_glucose_mmol=7.1,
-                    actual_glucose_30m_mmol=6.9,
-                    risk_class=4,
-                    outcome_code="PROCEED_REGULAR",
-                    outcome_message="Valori nella norma.",
-                    doctor_flag=False,
-                    model_version="1.0.0",
-                )
-            )
+            # Nessun pasto nel fallback: senza dataset non ci sono pasti reali da riprodurre.
 
         db.add_all(readings_batch)
 

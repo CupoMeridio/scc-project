@@ -255,6 +255,10 @@ spec:
         - podSelector:
             matchLabels:
               app: diabetes-manager-api
+        # Job di seed demo (opt-in, one-shot): previsioni reali per i pasti dimostrativi.
+        - podSelector:
+            matchLabels:
+              app: diabetes-saas-seed
       ports:
         - protocol: TCP
           port: 8000
@@ -372,6 +376,14 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
+    # Previsioni dei pasti demo dal modello vero (seed.py): solo /predict del servizio ML.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: diabetes-forecasting-api
+      ports:
+        - protocol: TCP
+          port: 8000
 ---
 # Training Zone (CronJob): ingresso negato, uscita solo verso PG (vista pseudonimizzata),
 # Model Repository (publish) e kube-apiserver (rollout restart di diabetes-forecasting-api).

@@ -62,12 +62,22 @@ spec:
                   key: DEMO_MANAGER_PASSWORD
             - name: DATASET_DIR
               value: "/mnt/ohiot1dm"
+            # Le previsioni dei pasti demo vengono dal modello vero (punto 3): stessa URL e
+            # stessa CA interna del servizio clinico. Se il servizio ML non risponde, il seed
+            # crea account e letture ma nessun pasto.
+            - name: ML_SERVICE_URL
+              value: "https://diabetes-forecasting-service"
+            - name: ML_CA_CERT_PATH
+              value: "/etc/internal-ca/ca.crt"
           volumeMounts:
             - name: ohiot1dm-dataset
               mountPath: /mnt/ohiot1dm
               readOnly: true
             - name: pg-ca
               mountPath: /etc/pg-ca
+              readOnly: true
+            - name: internal-ca
+              mountPath: /etc/internal-ca
               readOnly: true
           securityContext:
             allowPrivilegeEscalation: false
@@ -87,6 +97,9 @@ spec:
           hostPath:
             path: /mnt/ohiot1dm
             type: Directory
+        - name: internal-ca
+          configMap:
+            name: internal-ca
         - name: pg-ca
           secret:
             secretName: diabetes-pg-ca

@@ -107,8 +107,6 @@ HOVORKA_STEP_MIN = 5.0       # passo di campionamento del dataset (min)
 # Oltre 6 ore il contributo di un pasto è trascurabile (< 0.1% del picco).
 HOVORKA_MEMORY_MIN = 360.0
 FORECAST_STEPS = 6           # orizzonte +30 min = 6 passi da 5 min
-# Valore CHO al picco (t = tmax) per 1 g di carboidrati: AG * step / (tmax * e).
-HOVORKA_PEAK_PER_GRAM = HOVORKA_AG * HOVORKA_STEP_MIN / (HOVORKA_TMAX_MIN * math.e)
 
 
 def hovorka_cho_rate(carbs_g: float, minutes_since_meal: float) -> float:

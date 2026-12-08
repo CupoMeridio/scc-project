@@ -1130,3 +1130,126 @@ def test_exogenous_carbs_include_previous_meals_tail():
     assert exog[1::2] == pytest.approx(_OHIO_540_ROW_829_CHO, abs=1e-4)
     # Pasti più vecchi della memoria del modello non contribuiscono.
     assert build_exogenous_vector(0.0, [1.0] * 7, [(80.0, 400.0)])[1::2] == [0.0] * 7
+
+
+def _write_fake_ohio_csv(path, meals, n_rows=40):
+    """CSV con lo schema OhioT1DM: CHO generato con il profilo di Hovorka dei pasti dati."""
+    import csv as _csv
+
+    from saas_app.clinical import hovorka_cho_rate
+
+    def g(j):
+        return round(6.0 + 0.05 * j, 4)
+
+    def ins(j):
+        return round(1.0 + 0.01 * j, 4)
+
+    def cho(j):
+        return round(sum(hovorka_cho_rate(grams, 5.0 * (j - m)) for m, grams in meals), 7)
+
+    header = [f"G(t-{k})" for k in range(12, 0, -1)] + ["G(t)", "I(t)", "CHO(t)"]
+    for k in range(1, 7):
+        header += [f"I(t+{k})", f"CHO(t+{k})"]
+    header += ["G(t+6)"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = _csv.writer(f)
+        w.writerow(header)
+        for i in range(n_rows):
+            row = [g(i - k) for k in range(12, 0, -1)] + [g(i), ins(i), cho(i)]
+            for k in range(1, 7):
+                row += [ins(i + k), cho(i + k)]
+            row += [g(i + 6)]
+            w.writerow(row)
+    return g
+
+
+def test_detect_dataset_meals_recovers_grams_and_time(tmp_path):
+    """Punto 3: i pasti demo sono quelli reali del CSV, ricavati dalla curva CHO (grammi e riga)."""
+    import csv as _csv
+
+    from saas_app.seed import detect_dataset_meals
+
+    path = tmp_path / "540" / "540-ws-testing(t+30).csv"
+    _write_fake_ohio_csv(path, meals=[(5, 40.0), (20, 30.0)])
+    with open(path, encoding="utf-8") as f:
+        rows = list(_csv.DictReader(f))
+    assert detect_dataset_meals(rows) == [(5, 40.0), (20, 30.0)]
+    # Righe senza pasti: nessun pasto inventato.
+    _write_fake_ohio_csv(path, meals=[])
+    with open(path, encoding="utf-8") as f:
+        assert detect_dataset_meals(list(_csv.DictReader(f))) == []
+
+
+def test_seed_demo_meals_use_real_model_predictions(tmp_path, monkeypatch):
+    """Punto 3: le previsioni dei pasti demo vengono dal modello, non da G(t+6) + bias."""
+    from saas_app.clinical import MlPredictResponse
+
+    g = _write_fake_ohio_csv(
+        tmp_path / "data" / "540" / "540-ws-testing(t+30).csv", meals=[(5, 40.0), (20, 30.0)]
+    )
+    monkeypatch.setattr(saas_settings, "DATASET_DIR", str(tmp_path / "data"))
+    calls = []
+
+    def fake_predict(patient_code, glucose_history, exogenous_inputs):
+        calls.append((patient_code, glucose_history, exogenous_inputs))
+        return MlPredictResponse(
+            patient_id=f"patient_{patient_code}",
+            current_glucose_mmol_l=glucose_history[-1],
+            forecasted_glucose_mmol_l=7.7,
+            risk_class=4,
+            model_version="9.9.9",
+        )
+
+    engine = saas_db.build_engine(f"sqlite:///{tmp_path / 'seed_meals.db'}")
+    saas_db.Base.metadata.create_all(bind=engine)
+    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    with SessionLocal() as db:
+        seed_database(
+            db,
+            patient_pw="TestPatient-2026!",
+            doctor_pw="TestDoctor-2026!",
+            manager_pw="TestManager-2026!",
+            predict=fake_predict,
+        )
+        patient = saas_repo.get_patient_by_code(db, "540")
+        meals = (
+            db.query(MealPrediction)
+            .filter(MealPrediction.patient_id == patient.id)
+            .order_by(MealPrediction.declared_at)
+            .all()
+        )
+        assert [m.carbs_g for m in meals] == [40.0, 30.0]
+        assert all(m.forecasted_glucose_mmol == 7.7 and m.model_version == "9.9.9" for m in meals)
+        assert [m.actual_glucose_30m_mmol for m in meals] == [round(g(11), 2), round(g(26), 2)]
+        # Solo il paziente con CSV ha pasti: per gli altri nessun pasto inventato.
+        assert db.query(MealPrediction).count() == 2
+
+    assert [c[0] for c in calls] == ["540", "540"]
+    # Il secondo pasto include la coda del primo, come nel CSV (CHO(t) > 0 alla riga 20).
+    assert calls[1][2][1] > 0.0
+
+
+def test_seed_without_ml_service_creates_no_meals(tmp_path, monkeypatch):
+    """Punto 3: se il modello non risponde il seed non inventa previsioni."""
+    from saas_app.ml_client import MlServiceUnavailableError
+
+    _write_fake_ohio_csv(tmp_path / "data" / "540" / "540-ws-testing(t+30).csv", meals=[(5, 40.0)])
+    monkeypatch.setattr(saas_settings, "DATASET_DIR", str(tmp_path / "data"))
+
+    def down(*_args):
+        raise MlServiceUnavailableError("down")
+
+    engine = saas_db.build_engine(f"sqlite:///{tmp_path / 'seed_noml.db'}")
+    saas_db.Base.metadata.create_all(bind=engine)
+    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    with SessionLocal() as db:
+        seed_database(
+            db,
+            patient_pw="TestPatient-2026!",
+            doctor_pw="TestDoctor-2026!",
+            manager_pw="TestManager-2026!",
+            predict=down,
+        )
+        assert db.query(MealPrediction).count() == 0
+        assert db.query(CgmReading).count() > 0
