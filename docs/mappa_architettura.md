@@ -22,7 +22,7 @@ Data aggiornamento: 27 novembre 2026
 | Zona training con dati pseudonimizzati | Trainer legge solo `v_training_cgm_series` tramite ruolo dedicato | Fatto | `k8s/training-cronjob.yaml`; `saas_app/repositories.py` |
 | Training Champion/Challenger | Split temporale, confronto ONNX, soglia di promozione e bootstrap 95% | Fatto | `model/retrain_pipeline.py`; job live mantenuto con Champion 1.0.0 e Challenger 1.0.1 non promosso |
 | Firma del manifesto modello | Manifesto Ed25519; chiave privata nel trainer e pubblica nel pod ML | Fatto | `common/model_signing.py`; test zone |
-| Repository del modello e fail-closed | Artefatti su PVC, pubblicazione autorizzata e verifica hash/firma prima dell'avvio | Fatto | `saas_app/model_repo.py`, `k8s/model-repo.yaml`, `app/main.py` |
+| Repository del modello e fail-closed | Versioni immutabili su PVC con puntatore alla versione attiva, pubblicazione autorizzata, verifica hash/firma prima dell'avvio e rollback dell'operatore (`make model-rollback`) | Fatto | `saas_app/model_repo.py`, `k8s/model-repo.yaml`, `app/main.py` |
 | HPA ML da 3 a 6 repliche | HPA Kubernetes con soglia CPU 70% | Fatto | `k8s/hpa.yaml`; benchmark live con 3 repliche iniziali |
 | HPA sugli altri servizi online | HPA presenti per IAM, Clinical, Manager, Ingest e Frontend | Fatto | `k8s/hpa.yaml`; richiede verifica sotto carico |
 | Alta disponibilità | PDB, anti-affinity, rolling update `maxUnavailable: 0` | Fatto | manifest Deployment/PDB; rollout live da verificare |

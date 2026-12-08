@@ -2,22 +2,38 @@
 FILE: saas_app/model_repo.py
 RUOLO: Servizio Data Zone "Model Repository" (attach/arch.pdf).
 
-Espone in sola lettura ai pod di predizione gli artefatti ONNX e i metadati SHA-256
-della versione Champion attiva, e accetta aggiornamenti autenticati (PUT /models/publish)
-solo dal CronJob della Training Zone (protetto da NetworkPolicy e token segreto).
+Conserva le versioni validate del modello con i loro checksum (part3, tabella dei
+componenti) e permette di ripristinare una versione precedente (cloud_mechanisms,
+"a previous version can be restored").
+
+Layout su PVC:
+    versions/<model_version>/   artefatti ONNX + metadati, immutabili dopo la pubblicazione
+    active.json                 versione servita ai pod di predizione (cambio atomico)
+    history.jsonl               registro di bootstrap, pubblicazioni, nuove firme e rollback
+
+Interfacce:
+- HTTP in sola lettura per i pod di predizione e il retraining (manifest, artefatti, elenco versioni);
+- PUT /models/publish autenticato, solo dal CronJob della Training Zone;
+- rollback solo da riga di comando dentro il pod (`kubectl exec`, vedi `make model-rollback`):
+  è un'azione dell'operatore con accesso al cluster, quindi non è esposta via HTTP.
 """
 
+import argparse
 import base64
+import fcntl
 import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
+import sys
 import tempfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from fastapi import FastAPI, Header, HTTPException, status
 from fastapi.responses import FileResponse
@@ -36,8 +52,16 @@ BASELINE_MODEL_DIR = Path(os.getenv("BASELINE_MODEL_DIR", "/app/baseline_model")
 MODEL_REPO_UPLOAD_TOKEN = os.getenv("MODEL_REPO_UPLOAD_TOKEN", "")
 MODEL_SIGNING_PUBLIC_KEY_PEM = os.getenv("MODEL_SIGNING_PUBLIC_KEY_PEM", "").replace("\\n", "\n")
 SAAS_ENV = os.getenv("SAAS_ENV", "production").lower()
+# Versioni conservate sul PVC. La versione attiva, la precedente e la baseline non vengono mai rimosse.
+MODEL_REPO_MAX_VERSIONS = max(3, int(os.getenv("MODEL_REPO_MAX_VERSIONS", "10")))
 
 ALLOWED_FILES = frozenset({"model.onnx", "model.onnx.data", "model_metadata.json"})
+# La versione diventa un nome di directory: niente separatori di percorso né nomi speciali.
+_VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$")
+
+
+class RepositoryError(Exception):
+    """Errore di stato del repository (versione assente, conflitto, artefatti non validi)."""
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -52,11 +76,57 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _current_dir() -> Path:
-    return MODEL_REPO_DIR / "current"
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
-def _verify_dir_integrity(model_dir: Path) -> Dict[str, object]:
+def _versions_dir() -> Path:
+    return MODEL_REPO_DIR / "versions"
+
+
+def _active_file() -> Path:
+    return MODEL_REPO_DIR / "active.json"
+
+
+def _history_file() -> Path:
+    return MODEL_REPO_DIR / "history.jsonl"
+
+
+def _signing_key() -> str:
+    return MODEL_SIGNING_PUBLIC_KEY_PEM or os.getenv("MODEL_SIGNING_PUBLIC_KEY_PEM", "").replace("\\n", "\n")
+
+
+def validate_version_name(version: object) -> str:
+    if not isinstance(version, str) or not _VERSION_RE.match(version):
+        raise RepositoryError(f"Nome di versione non valido: {version!r}")
+    return version
+
+
+def version_key(version: str) -> Tuple:
+    """Ordine numerico sulle prime tre componenti (1.0.10 > 1.0.9), poi sul suffisso."""
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)(.*)$", version)
+    if not m:
+        return (-1, -1, -1, version)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4))
+
+
+def _version_dir(version: str) -> Path:
+    return _versions_dir() / validate_version_name(version)
+
+
+@contextmanager
+def _repo_lock() -> Iterator[None]:
+    """Serializza pubblicazione e rollback (processo uvicorn e CLI dentro lo stesso pod)."""
+    MODEL_REPO_DIR.mkdir(parents=True, exist_ok=True)
+    with open(MODEL_REPO_DIR / ".lock", "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _verify_dir_integrity(model_dir: Path, require_signature: bool = False) -> Dict[str, object]:
     meta_path = model_dir / "model_metadata.json"
     onnx_path = model_dir / "model.onnx"
     if not meta_path.is_file() or not onnx_path.is_file():
@@ -73,31 +143,213 @@ def _verify_dir_integrity(model_dir: Path) -> Dict[str, object]:
         expected_data = integrity.get("model.onnx.data", "")
         if not expected_data or _sha256_file(data_path).lower() != str(expected_data).lower():
             raise ValueError("Hash SHA-256 non valido per model.onnx.data.")
+
+    if require_signature:
+        pub_pem = _signing_key()
+        if pub_pem and not verify_manifest_ed25519(metadata, pub_pem):
+            raise ValueError("Firma Ed25519 del manifest non valida o assente.")
     return metadata
+
+
+def _read_active() -> Dict[str, object]:
+    path = _active_file()
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def active_version() -> Optional[str]:
+    version = _read_active().get("model_version")
+    return str(version) if version else None
+
+
+def _write_active(version: str, previous: Optional[str], reason: str) -> None:
+    """Sposta il puntatore alla versione servita con una sola rinomina atomica."""
+    payload = {
+        "model_version": version,
+        "previous_version": previous,
+        "activated_at": _now(),
+        "reason": reason,
+    }
+    fd, tmp = tempfile.mkstemp(prefix=".active_", dir=str(MODEL_REPO_DIR))
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle)
+    os.replace(tmp, _active_file())
+
+
+def _append_history(action: str, **fields: object) -> None:
+    entry = {"at": _now(), "action": action, **fields}
+    with _history_file().open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry) + "\n")
+
+
+def read_history() -> List[Dict[str, object]]:
+    path = _history_file()
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _active_dir() -> Path:
+    version = active_version()
+    if not version:
+        raise RepositoryError("Nessuna versione attiva nel repository.")
+    return _version_dir(version)
+
+
+def stored_versions() -> List[str]:
+    root = _versions_dir()
+    if not root.is_dir():
+        return []
+    return sorted(
+        (d.name for d in root.iterdir() if d.is_dir() and _VERSION_RE.match(d.name)),
+        key=version_key,
+    )
+
+
+def _baseline_version() -> Optional[str]:
+    for entry in read_history():
+        if entry.get("action") == "bootstrap":
+            return str(entry.get("model_version"))
+    return None
+
+
+def _prune_old_versions() -> None:
+    """Mantiene al massimo MODEL_REPO_MAX_VERSIONS versioni, rimuovendo le più vecchie pubblicate."""
+    active = _read_active()
+    keep = {active.get("model_version"), active.get("previous_version"), _baseline_version()}
+    order = [str(e["model_version"]) for e in read_history() if e.get("action") in ("bootstrap", "publish")]
+    stored = set(stored_versions())
+    excess = len(stored) - MODEL_REPO_MAX_VERSIONS
+    for version in order:
+        if excess <= 0:
+            break
+        if version in stored and version not in keep:
+            shutil.rmtree(_version_dir(version), ignore_errors=True)
+            stored.discard(version)
+            excess -= 1
+            _append_history("prune", model_version=version)
+            logger.info("Versione %s rimossa per limite di conservazione.", version)
+
+
+def _install_version(staging: Path, version: str) -> None:
+    _versions_dir().mkdir(parents=True, exist_ok=True)
+    staging.rename(_version_dir(version))
 
 
 def bootstrap_repository() -> None:
     MODEL_REPO_DIR.mkdir(parents=True, exist_ok=True)
-    cur = _current_dir()
-    if (cur / "model.onnx").is_file() and (cur / "model_metadata.json").is_file():
-        _verify_dir_integrity(cur)
-        return
+    with _repo_lock():
+        version = active_version()
+        if version and (_versions_dir() / version).is_dir():
+            _verify_dir_integrity(_version_dir(version))
+            return
 
-    if not BASELINE_MODEL_DIR.is_dir():
-        raise RuntimeError(f"Directory baseline non trovata: {BASELINE_MODEL_DIR}")
+        # Primo avvio su PVC vuoto: la baseline dell'immagine diventa la prima versione.
+        if not BASELINE_MODEL_DIR.is_dir():
+            raise RuntimeError(f"Directory baseline non trovata: {BASELINE_MODEL_DIR}")
+        staging = Path(tempfile.mkdtemp(prefix=".bootstrap_", dir=str(MODEL_REPO_DIR)))
+        try:
+            for fname in ALLOWED_FILES:
+                src = BASELINE_MODEL_DIR / fname
+                if src.is_file():
+                    shutil.copy2(src, staging / fname)
+            meta = _verify_dir_integrity(staging)
+            version = validate_version_name(str(meta.get("model_version", "")))
+            if (_versions_dir() / version).is_dir():
+                shutil.rmtree(staging)
+                _verify_dir_integrity(_version_dir(version))
+            else:
+                _install_version(staging, version)
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        _write_active(version, None, "bootstrap")
+        _append_history("bootstrap", model_version=version, model_sha256=meta.get("model_sha256"))
+        logger.info("[✓] Model Repository inizializzato con la baseline %s.", version)
 
-    staging = MODEL_REPO_DIR / ".bootstrap_staging"
-    shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir(parents=True, exist_ok=True)
-    for fname in ALLOWED_FILES:
-        src = BASELINE_MODEL_DIR / fname
-        if src.is_file():
-            shutil.copy2(src, staging / fname)
-    _verify_dir_integrity(staging)
 
-    shutil.rmtree(cur, ignore_errors=True)
-    staging.rename(cur)
-    logger.info("[✓] Model Repository inizializzato con il modello baseline (%s).", cur)
+def _artifact_hashes(model_dir: Path) -> Dict[str, str]:
+    return {f: _sha256_file(model_dir / f) for f in ("model.onnx", "model.onnx.data") if (model_dir / f).is_file()}
+
+
+def publish_from_dir(staging: Path) -> Tuple[str, str]:
+    """
+    Registra gli artefatti già verificati in `staging` e li rende attivi.
+
+    Ritorna (versione, esito). Una versione esistente non viene sovrascritta (409), con
+    un'eccezione: se i pesi sono identici si aggiorna solo il manifest (nuova firma della
+    stessa baseline al deploy) e la versione attiva non cambia.
+    """
+    meta = _verify_dir_integrity(staging, require_signature=True)
+    version = validate_version_name(str(meta.get("model_version", "")))
+    with _repo_lock():
+        target = _versions_dir() / version
+        if target.is_dir():
+            if _artifact_hashes(target) != _artifact_hashes(staging):
+                raise RepositoryError(
+                    f"La versione {version} esiste già con pesi diversi: le versioni pubblicate sono immutabili."
+                )
+            os.replace(staging / "model_metadata.json", target / "model_metadata.json")
+            shutil.rmtree(staging, ignore_errors=True)
+            _append_history("resign", model_version=version, model_sha256=meta.get("model_sha256"))
+            logger.info("[✓] Manifest della versione %s aggiornato (stessi pesi).", version)
+            return version, "resigned"
+
+        previous = active_version()
+        _install_version(staging, version)
+        _write_active(version, previous, "publish")
+        _append_history("publish", model_version=version, previous_version=previous,
+                        model_sha256=meta.get("model_sha256"))
+        _prune_old_versions()
+    logger.info("[✓] Pubblicata e attivata la versione %s (precedente: %s).", version, previous)
+    return version, "published"
+
+
+def rollback(to_version: Optional[str] = None) -> Tuple[str, str]:
+    """
+    Riattiva una versione conservata (per default quella attiva prima dell'attuale).
+    Hash e firma vengono riverificati prima del cambio: una versione alterata sul PVC
+    non torna mai in servizio. Ritorna (versione precedente, versione ripristinata).
+    """
+    with _repo_lock():
+        active = _read_active()
+        current = active.get("model_version")
+        target = to_version or active.get("previous_version")
+        if not target:
+            raise RepositoryError("Nessuna versione precedente da ripristinare: indicare --to <versione>.")
+        target = validate_version_name(str(target))
+        if target == current:
+            raise RepositoryError(f"La versione {target} è già attiva.")
+        if not (_versions_dir() / target).is_dir():
+            raise RepositoryError(f"Versione {target} non presente nel repository.")
+        try:
+            _verify_dir_integrity(_version_dir(target), require_signature=True)
+        except ValueError as exc:
+            raise RepositoryError(f"Versione {target} non ripristinabile: {exc}") from exc
+        _write_active(target, str(current) if current else None, "rollback")
+        _append_history("rollback", model_version=target, previous_version=current)
+    logger.warning("[ROLLBACK] Versione attiva: %s (era %s).", target, current)
+    return str(current), target
+
+
+def list_versions() -> List[Dict[str, object]]:
+    active = active_version()
+    out: List[Dict[str, object]] = []
+    for version in stored_versions():
+        try:
+            meta = json.loads((_version_dir(version) / "model_metadata.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+        out.append({
+            "model_version": version,
+            "active": version == active,
+            "created_at": meta.get("created_at"),
+            "trained_until": meta.get("trained_until"),
+            "model_sha256": meta.get("model_sha256"),
+            "signed": bool(meta.get("manifest_signature")),
+        })
+    return out
 
 
 @asynccontextmanager
@@ -126,7 +378,7 @@ def health() -> dict:
 @app.get("/ready")
 def ready() -> dict:
     try:
-        meta = _verify_dir_integrity(_current_dir())
+        meta = _verify_dir_integrity(_active_dir())
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -138,33 +390,79 @@ def ready() -> dict:
     }
 
 
-@app.get("/models/current/manifest")
-def get_manifest() -> dict:
-    cur = _current_dir()
+def _manifest_for(model_dir: Path) -> dict:
     try:
-        meta = _verify_dir_integrity(cur)
+        meta = _verify_dir_integrity(model_dir)
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"Artefatti del repository non validi: {exc}",
         ) from exc
-    files: List[str] = [f for f in ("model_metadata.json", "model.onnx", "model.onnx.data") if (cur / f).is_file()]
+    files: List[str] = [f for f in ("model_metadata.json", "model.onnx", "model.onnx.data") if (model_dir / f).is_file()]
+    versions = stored_versions()
     return {
         "model_version": meta.get("model_version", "unknown"),
         "artifacts_integrity": meta.get("artifacts_integrity", {}),
         "files": files,
+        # Versione più alta mai conservata: il retraining numera il Challenger a partire da
+        # questa, così dopo un rollback non riusa il numero di una versione già pubblicata.
+        "latest_version": max(versions, key=version_key) if versions else None,
     }
 
 
-@app.get("/models/current/{filename}")
-def download_artifact(filename: str):
+def _resolve_version_dir(version: str) -> Path:
+    try:
+        model_dir = _version_dir(version)
+    except RepositoryError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Versione non trovata.") from exc
+    if not model_dir.is_dir():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Versione non trovata.")
+    return model_dir
+
+
+def _artifact_response(model_dir: Path, filename: str) -> FileResponse:
     if filename not in ALLOWED_FILES:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artefatto non trovato.")
-    target = _current_dir() / filename
+    target = model_dir / filename
     if not target.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artefatto non presente.")
     media_type = "application/json" if filename.endswith(".json") else "application/octet-stream"
     return FileResponse(path=str(target), media_type=media_type, filename=filename)
+
+
+@app.get("/models/current/manifest")
+def get_manifest() -> dict:
+    try:
+        model_dir = _active_dir()
+    except RepositoryError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    return _manifest_for(model_dir)
+
+
+@app.get("/models/current/{filename}")
+def download_artifact(filename: str):
+    try:
+        model_dir = _active_dir()
+    except RepositoryError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    return _artifact_response(model_dir, filename)
+
+
+@app.get("/models/versions")
+def get_versions() -> dict:
+    return {"active_version": active_version(), "versions": list_versions()}
+
+
+@app.get("/models/versions/{version}/manifest")
+def get_version_manifest(version: str) -> dict:
+    return _manifest_for(_resolve_version_dir(version))
+
+
+@app.get("/models/versions/{version}/{filename}")
+def download_version_artifact(version: str, filename: str):
+    # I pod scaricano per versione esplicita: un rollback o una pubblicazione a metà
+    # download non può mescolare file di versioni diverse.
+    return _artifact_response(_resolve_version_dir(version), filename)
 
 
 class PublishBundle(BaseModel):
@@ -187,37 +485,66 @@ def publish_model(
         onnx_bytes = base64.b64decode(bundle.onnx_b64, validate=True)
         data_bytes = base64.b64decode(bundle.data_b64, validate=True) if bundle.data_b64 else None
         meta = json.loads(meta_bytes.decode("utf-8"))
+        validate_version_name(meta.get("model_version"))
         integrity = meta.get("artifacts_integrity", {})
         if _sha256_bytes(onnx_bytes).lower() != str(integrity.get("model.onnx", "")).lower():
             raise ValueError("Checksum model.onnx non corrispondente.")
         if data_bytes is not None:
             if _sha256_bytes(data_bytes).lower() != str(integrity.get("model.onnx.data", "")).lower():
                 raise ValueError("Checksum model.onnx.data non corrispondente.")
-        pub_pem = MODEL_SIGNING_PUBLIC_KEY_PEM or os.getenv("MODEL_SIGNING_PUBLIC_KEY_PEM", "").replace("\\n", "\n")
+        pub_pem = _signing_key()
         if pub_pem and not verify_manifest_ed25519(meta, pub_pem):
             raise ValueError("Firma Ed25519 del manifest non valida o assente.")
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
     MODEL_REPO_DIR.mkdir(parents=True, exist_ok=True)
-    tmp_dir = Path(tempfile.mkdtemp(prefix=".publish_", dir=str(MODEL_REPO_DIR)))
+    staging = Path(tempfile.mkdtemp(prefix=".publish_", dir=str(MODEL_REPO_DIR)))
     try:
-        (tmp_dir / "model_metadata.json").write_bytes(meta_bytes)
-        (tmp_dir / "model.onnx").write_bytes(onnx_bytes)
+        (staging / "model_metadata.json").write_bytes(meta_bytes)
+        (staging / "model.onnx").write_bytes(onnx_bytes)
         if data_bytes is not None:
-            (tmp_dir / "model.onnx.data").write_bytes(data_bytes)
-        _verify_dir_integrity(tmp_dir)
-
-        cur = _current_dir()
-        old = MODEL_REPO_DIR / ".previous"
-        shutil.rmtree(old, ignore_errors=True)
-        if cur.exists():
-            cur.rename(old)
-        tmp_dir.rename(cur)
-        shutil.rmtree(old, ignore_errors=True)
+            (staging / "model.onnx.data").write_bytes(data_bytes)
+        version, outcome = publish_from_dir(staging)
+    except RepositoryError as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except Exception as exc:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        shutil.rmtree(staging, ignore_errors=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
 
-    logger.info("[✓] Pubblicata nuova versione modello nel repository: %s", meta.get("model_version"))
-    return {"status": "published", "model_version": meta.get("model_version", "unknown")}
+    return {"status": outcome, "model_version": version, "active_version": active_version()}
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """CLI dell'operatore: `python -m saas_app.model_repo versions|history|rollback [--to X]`."""
+    parser = argparse.ArgumentParser(description="Model Repository: versioni e rollback.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("versions", help="Elenca le versioni conservate e quella attiva.")
+    sub.add_parser("history", help="Mostra il registro di pubblicazioni e rollback.")
+    rb = sub.add_parser("rollback", help="Riattiva una versione precedente.")
+    rb.add_argument("--to", dest="to_version", default=None,
+                    help="Versione da riattivare (default: quella attiva prima dell'attuale).")
+    args = parser.parse_args(argv)
+
+    if args.command == "versions":
+        for v in list_versions():
+            mark = "*" if v["active"] else " "
+            signed = "firmata" if v["signed"] else "NON firmata"
+            print(f"{mark} {v['model_version']:<20} {signed:<12} creata {v['created_at']}  sha256 {v['model_sha256']}")
+        return 0
+    if args.command == "history":
+        for entry in read_history():
+            print(json.dumps(entry, ensure_ascii=False))
+        return 0
+    try:
+        previous, restored = rollback(args.to_version)
+    except RepositoryError as exc:
+        print(f"[ERRORE] {exc}", file=sys.stderr)
+        return 1
+    print(f"[✓] Rollback eseguito: {previous} -> {restored}. Riavviare i pod di predizione per caricarla.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

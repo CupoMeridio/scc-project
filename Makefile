@@ -3,7 +3,7 @@
 
 # .PHONY: Dichiara a Make che i nomi elencati NON sono file fisici su disco, ma "bersagli" (target) da eseguire sempre.
 # Senza .PHONY, la presenza di una directory omonima ai target ne impedirebbe la regolare esecuzione.
-.PHONY: help setup env env-cpu-minimal env-cpu-train env-cuda env-rocm env-auto train retrain test test-pg build scan cluster-up cluster-start cluster-stop deploy verify-netpol verify-db-roles verify-backup seed-demo test-endpoint simulate-cgm simulate-cgm-ingest stress-test cluster-down logs clean
+.PHONY: help setup env env-cpu-minimal env-cpu-train env-cuda env-rocm env-auto train retrain model-versions model-rollback test test-pg build scan cluster-up cluster-start cluster-stop deploy verify-netpol verify-db-roles verify-backup seed-demo test-endpoint simulate-cgm simulate-cgm-ingest stress-test cluster-down logs clean
 
 # VARIABILI:
 # ?= significa "assegna questo valore se la variabile non e gia stata definita esternamente".
@@ -35,6 +35,8 @@ help:
 	@echo "  make env-auto         - Rileva automaticamente la GPU presente e aggancia il venv corretto"
 	@echo "  make train            - Esegue l'addestramento offline e genera l'artefatto model.onnx"
 	@echo "  make retrain          - Avvia il Job Training Zone Champion/Challenger su Kubernetes"
+	@echo "  make model-versions   - Elenca le versioni del modello nel Model Repository e quella attiva"
+	@echo "  make model-rollback   - Ripristina la versione precedente (o MODEL_VERSION=x.y.z) e riavvia i pod ML"
 	@echo "  make test             - Esegue la suite di test automatizzati con pytest"
 	@echo "  make test-pg          - Esegue i test di sicurezza PostgreSQL 16 reali (ruoli, viste, trigger)"
 	@echo "  make build            - Compila le immagini Docker multi-stage non-root (Passo C)"
@@ -275,6 +277,30 @@ retrain:
 	    kubectl logs job/diabetes-model-trainer-manual; \
 	  } | tee "$$REPORT"; \
 	  echo "[✓] Report retraining salvato in $$REPORT"'
+
+# 10c. VERSIONI DEL MODELLO E ROLLBACK (Model Repository):
+# Il rollback è un'azione dell'operatore con accesso al cluster: gira dentro il pod del
+# repository, riverifica hash e firma della versione e sposta il puntatore della versione
+# attiva. Poi il rolling update dei pod di predizione carica la versione ripristinata.
+model-versions:
+	kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo versions
+
+model-rollback:
+	@bash -euo pipefail -c '\
+	  mkdir -p docs/audit_reports; \
+	  REPORT="docs/audit_reports/model_rollback_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
+	  { \
+	    echo "=== Model Rollback Report ==="; \
+	    echo "Date (UTC): $$(date -u -Is)"; \
+	    kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo rollback $(if $(MODEL_VERSION),--to $(MODEL_VERSION)); \
+	    kubectl rollout restart deployment/diabetes-forecasting-api; \
+	    kubectl rollout status deployment/diabetes-forecasting-api --timeout=180s; \
+	    echo "--- Versioni nel repository ---"; \
+	    kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo versions; \
+	    echo "--- Registro ---"; \
+	    kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo history; \
+	  } | tee "$$REPORT"; \
+	  echo "[✓] Report rollback salvato in $$REPORT"'
 
 # 11. OSSERVABILITÀ DEI LOG:
 logs:

@@ -5,6 +5,7 @@ RUOLO: Test delle zone isolate (V1 EdDSA/Redis revoca/2-step provisioning),
 """
 
 import base64
+import hashlib
 import io
 import json
 from datetime import datetime, timedelta, timezone
@@ -432,6 +433,95 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
         monkeypatch.setattr(ml_settings, "MODEL_PATH", orig_model_path)
         monkeypatch.setattr(ml_settings, "METADATA_PATH", orig_meta_path)
         assert ml_main.initialize_model_state() is True
+
+
+def _signed_bundle(priv_pem: str, version: str, onnx_bytes: bytes, base_meta: dict) -> dict:
+    """Bundle di pubblicazione firmato per una versione con pesi arbitrari (solo test del repository)."""
+    from common.model_signing import sign_manifest_ed25519
+
+    meta = dict(base_meta)
+    meta.pop("manifest_signature", None)
+    meta["model_version"] = version
+    meta["model_sha256"] = hashlib.sha256(onnx_bytes).hexdigest()
+    meta["artifacts_integrity"] = {"model.onnx": meta["model_sha256"]}
+    meta["manifest_signature"] = sign_manifest_ed25519(meta, priv_pem)
+    return {
+        "metadata_b64": base64.b64encode(json.dumps(meta).encode("utf-8")).decode("ascii"),
+        "onnx_b64": base64.b64encode(onnx_bytes).decode("ascii"),
+    }
+
+
+def test_model_repo_keeps_versions_and_restores_previous(tmp_path, monkeypatch: pytest.MonkeyPatch, capsys):
+    """Punto 8: versioni immutabili, puntatore attivo, rollback verificato, conservazione limitata."""
+    from common.model_signing import sign_manifest_ed25519
+
+    priv_pem, pub_pem = _generate_ed25519_pair()
+    repo_root = Path(__file__).resolve().parent.parent / "model"
+    storage_dir = tmp_path / "repo_storage"
+    monkeypatch.setattr(model_repo, "MODEL_REPO_DIR", storage_dir)
+    monkeypatch.setattr(model_repo, "BASELINE_MODEL_DIR", repo_root)
+    monkeypatch.setattr(model_repo, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
+    monkeypatch.setattr(model_repo, "MODEL_SIGNING_PUBLIC_KEY_PEM", pub_pem)
+    monkeypatch.setattr(model_repo, "SAAS_ENV", "test")
+    monkeypatch.setattr(model_repo, "MODEL_REPO_MAX_VERSIONS", 3)
+    headers = {"X-Repo-Token": "r" * 40}
+    base_meta = json.loads((repo_root / "model_metadata.json").read_text(encoding="utf-8"))
+
+    with TestClient(model_repo.app) as tc:
+        assert tc.get("/models/versions").json()["active_version"] == "1.0.0"
+
+        # Il deploy rifirma la baseline: stessi pesi, solo il manifest cambia; la versione attiva resta.
+        signed_base = dict(base_meta)
+        signed_base["manifest_signature"] = sign_manifest_ed25519(signed_base, priv_pem)
+        resign = tc.put("/models/publish", headers=headers, json={
+            "metadata_b64": base64.b64encode(json.dumps(signed_base).encode("utf-8")).decode("ascii"),
+            "onnx_b64": base64.b64encode((repo_root / "model.onnx").read_bytes()).decode("ascii"),
+            "data_b64": base64.b64encode((repo_root / "model.onnx.data").read_bytes()).decode("ascii"),
+        })
+        assert resign.status_code == 200 and resign.json()["status"] == "resigned"
+
+        # Pubblicazione di 1.0.1: diventa attiva, 1.0.0 resta conservata e scaricabile per versione.
+        assert tc.put("/models/publish", headers=headers,
+                      json=_signed_bundle(priv_pem, "1.0.1", b"weights-101", base_meta)).status_code == 200
+        manifest = tc.get("/models/current/manifest").json()
+        assert manifest["model_version"] == "1.0.1"
+        assert manifest["latest_version"] == "1.0.1"
+        assert tc.get("/models/current/model.onnx").content == b"weights-101"
+        assert tc.get("/models/versions/1.0.0/model.onnx").content == (repo_root / "model.onnx").read_bytes()
+        listed = {v["model_version"]: v for v in tc.get("/models/versions").json()["versions"]}
+        assert set(listed) == {"1.0.0", "1.0.1"} and listed["1.0.1"]["active"] and listed["1.0.0"]["signed"]
+
+        # Le versioni pubblicate sono immutabili; i nomi non possono uscire dalla directory.
+        conflict = tc.put("/models/publish", headers=headers,
+                          json=_signed_bundle(priv_pem, "1.0.1", b"other-weights", base_meta))
+        assert conflict.status_code == 409
+        assert tc.put("/models/publish", headers=headers,
+                      json=_signed_bundle(priv_pem, "../escape", b"x", base_meta)).status_code == 422
+        assert tc.get("/models/versions/..%2F..%2Fetc/model.onnx").status_code == 404
+        assert tc.get("/models/versions/9.9.9/model.onnx").status_code == 404
+
+        # Rollback dalla CLI dell'operatore: torna alla versione precedente.
+        assert model_repo.main(["rollback"]) == 0
+        assert "1.0.1 -> 1.0.0" in capsys.readouterr().out
+        manifest = tc.get("/models/current/manifest").json()
+        assert manifest["model_version"] == "1.0.0"
+        assert manifest["latest_version"] == "1.0.1"  # il retraining numererà da qui (1.0.2)
+        assert model_repo.main(["rollback", "--to", "1.0.0"]) == 1  # già attiva
+
+        # Una versione alterata sul PVC non torna in servizio.
+        (storage_dir / "versions" / "1.0.1" / "model.onnx").write_bytes(b"tampered")
+        assert model_repo.main(["rollback", "--to", "1.0.1"]) == 1
+        assert "non ripristinabile" in capsys.readouterr().err
+        assert model_repo.active_version() == "1.0.0"
+
+        # Conservazione: al massimo 3 versioni; attiva, precedente e baseline non si rimuovono.
+        for v in ("1.0.2", "1.0.3", "1.0.4"):
+            assert tc.put("/models/publish", headers=headers,
+                          json=_signed_bundle(priv_pem, v, f"w-{v}".encode(), base_meta)).status_code == 200
+        assert model_repo.stored_versions() == ["1.0.0", "1.0.3", "1.0.4"]
+        actions = [e["action"] for e in model_repo.read_history()]
+        assert actions[:4] == ["bootstrap", "resign", "publish", "rollback"]
+        assert actions.count("prune") == 2
 
 
 def test_backup_asymmetric_encryption_and_tamper_rejection(tmp_path):

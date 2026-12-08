@@ -23,6 +23,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import shutil
 import ssl
 import tempfile
@@ -471,17 +472,22 @@ def _model_ssl_context() -> Optional[ssl.SSLContext]:
     return ssl.create_default_context(cafile=ca_path) if ca_path else None
 
 
-def download_champion_artifacts(repo_url: str, target_dir: Path) -> None:
+def download_champion_artifacts(repo_url: str, target_dir: Path) -> Dict[str, Any]:
+    """Scarica la versione attiva (per versione esplicita) e ritorna il manifest del repository."""
     repo = repo_url.rstrip("/")
     ctx = _model_ssl_context()
     with urllib.request.urlopen(f"{repo}/models/current/manifest", context=ctx, timeout=10.0) as resp:  # nosec B310
         manifest = json.loads(resp.read().decode("utf-8"))
+    version = str(manifest.get("model_version", ""))
+    if not re.match(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$", version):
+        raise ValueError(f"Versione nel manifest non valida: {version!r}")
     target_dir.mkdir(parents=True, exist_ok=True)
     for fname in manifest.get("files", []):
         if fname not in {"model.onnx", "model.onnx.data", "model_metadata.json"}:
             continue
-        with urllib.request.urlopen(f"{repo}/models/current/{fname}", context=ctx, timeout=15.0) as art:  # nosec B310
+        with urllib.request.urlopen(f"{repo}/models/versions/{version}/{fname}", context=ctx, timeout=15.0) as art:  # nosec B310
             (target_dir / fname).write_bytes(art.read())
+    return manifest
 
 
 def publish_challenger_artifacts(repo_url: str, token: str, challenger_dir: Path) -> dict:
@@ -560,7 +566,7 @@ def run_retrain_job(
     try:
         champion_dir = work_dir / "champion"
         challenger_dir = work_dir / "challenger"
-        download_champion_artifacts(model_repo_url, champion_dir)
+        repo_manifest = download_champion_artifacts(model_repo_url, champion_dir)
         champ_meta_raw = json.loads((champion_dir / "model_metadata.json").read_text(encoding="utf-8"))
         trained_until = _parse_iso_utc(champ_meta_raw.get("trained_until"))
 
@@ -596,7 +602,10 @@ def run_retrain_job(
 
         max_ts = max(r.recorded_at for r in rows)
         chal_rmse, chal_mae, chal_acc, chal_meta, chal_pred = train_and_export_challenger(
-            train, val, test, challenger_dir, str(champ_meta.get("model_version", "1.0.0")),
+            train, val, test, challenger_dir,
+            # Dopo un rollback la versione attiva non è la più alta: si numera dalla più alta
+            # conservata, perché le versioni pubblicate sono immutabili e non si riusano.
+            str(repo_manifest.get("latest_version") or champ_meta.get("model_version", "1.0.0")),
             trained_until=max_ts, signing_private_pem=signing_private_pem, epochs=epochs,
         )
         logger.info(

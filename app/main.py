@@ -204,10 +204,17 @@ def _sync_model_from_repository() -> bool:
             logger.error("[FAIL-CLOSED] Manifest repository incompleto: %s", files)
             return False
 
+        # Download per versione esplicita: se nel frattempo il repository cambia versione
+        # attiva (pubblicazione o rollback), i file restano tutti della stessa versione.
+        version = str(manifest.get("model_version", ""))
+        if not re.match(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$", version):
+            logger.error("[FAIL-CLOSED] Versione nel manifest non valida: %r", version)
+            return False
+
         shutil.rmtree(staging_dir, ignore_errors=True)
         os.makedirs(staging_dir, exist_ok=True)
         for fname in files:
-            art_url = f"{repo_url}/models/current/{fname}"
+            art_url = f"{repo_url}/models/versions/{version}/{fname}"
             art_req = urllib.request.Request(art_url)
             with urllib.request.urlopen(art_req, context=ssl_ctx, timeout=10.0) as art_resp:  # nosec B310
                 data = art_resp.read()
