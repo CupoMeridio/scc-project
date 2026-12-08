@@ -81,6 +81,29 @@
           </div>
         </div>
 
+        <div class="card">
+          <div class="section-header">
+            <h3 class="mb-0">Segnalazioni da rivedere (RF09)</h3>
+            <button type="button" id="reviewAllFlagsBtn" class="btn btn-primary btn-sm hidden">Segna tutte come viste</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Data/Ora</th>
+                  <th>Carboidrati</th>
+                  <th>Glicemia Attuale</th>
+                  <th>Previsione +30m</th>
+                  <th>Esito</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="pendingFlagsTable"></tbody>
+            </table>
+          </div>
+          <div id="flagsMsg" class="banner hidden"></div>
+        </div>
+
         <div class="two-col">
           <div class="card">
             <h3>Aggiorna Dieta Prescritta (RF14)</h3>

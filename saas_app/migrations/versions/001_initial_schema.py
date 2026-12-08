@@ -100,6 +100,7 @@ def upgrade() -> None:
         sa.Column("outcome_code", sa.String(length=40), nullable=False),
         sa.Column("outcome_message", sa.Text(), nullable=False),
         sa.Column("doctor_flag", sa.Boolean(), nullable=False),
+        sa.Column("flag_reviewed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("model_version", sa.String(length=32), nullable=False),
     )
     op.create_index("ix_meals_patient_declared", "meals_predictions", ["patient_id", "declared_at"])

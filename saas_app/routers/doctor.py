@@ -17,6 +17,8 @@ from saas_app.schemas import (
     InterventionItem,
     RegisterPatientRequest,
     RegisterPatientResponse,
+    ReviewFlagsRequest,
+    ReviewFlagsResponse,
     UpdateDietRequest,
 )
 from saas_app.services import doctor_service
@@ -74,3 +76,15 @@ def create_intervention(
     db: Session = Depends(get_db),
 ) -> InterventionItem:
     return doctor_service.create_intervention(db, current_user, patient_id, payload, request)
+
+
+@router.post("/patients/{patient_id}/flags/review", response_model=ReviewFlagsResponse)
+def review_patient_flags(
+    patient_id: int,
+    payload: ReviewFlagsRequest,
+    request: Request,
+    current_user: Principal = Depends(require_roles("doctor")),
+    db: Session = Depends(get_db),
+) -> ReviewFlagsResponse:
+    """Segna come visti i flag del paziente (tutti quelli in attesa, oppure `meal_ids`)."""
+    return doctor_service.review_flags(db, current_user, patient_id, payload, request)

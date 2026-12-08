@@ -141,6 +141,8 @@ class MealPrediction(Base):
     outcome_code: Mapped[str] = mapped_column(String(40), nullable=False)
     outcome_message: Mapped[str] = mapped_column(Text, nullable=False)
     doctor_flag: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Quando il medico ha visto il flag nella revisione periodica (RF09). Nullo = da rivedere.
+    flag_reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     model_version: Mapped[str] = mapped_column(String(32), default="1.0.0", nullable=False)
 
 

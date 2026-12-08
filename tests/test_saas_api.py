@@ -1275,3 +1275,73 @@ def test_replay_and_heldout_rows_are_disjoint_with_gap():
     assert heldout[-1] == rows[-1]
     # 12 righe di storia + 6 di orizzonte: nessuna finestra held-out riusa campioni del replay.
     assert SPLIT_GAP_ROWS >= 12 + 6
+
+
+def test_doctor_reviews_flags_and_triage_uses_only_pending(saas_env):
+    """RF09: il medico segna i flag come visti; colore e conteggio usano solo quelli da rivedere."""
+    app, SessionLocal, _, _ = saas_env
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        p591 = db.query(Patient).filter(Patient.patient_code == "591").one()  # dr.bianchi
+        p540 = db.query(Patient).filter(Patient.patient_code == "540").one()  # dr.rossi
+
+        def flagged(patient, minutes_ago, code="RISK_OF_HYPERGLYCEMIA"):
+            meal = MealPrediction(
+                patient_id=patient.id,
+                declared_at=now - timedelta(minutes=minutes_ago),
+                carbs_g=90.0,
+                current_glucose_mmol=9.0,
+                forecasted_glucose_mmol=12.5,
+                risk_class=6,
+                outcome_code=code,
+                outcome_message="test",
+                doctor_flag=True,
+                model_version="1.0.0",
+            )
+            db.add(meal)
+            return meal
+
+        m1, m2 = flagged(p591, 30), flagged(p591, 20)
+        other = flagged(p540, 10)
+        db.commit()
+        ids = (m1.id, m2.id, other.id)
+        p591_id = p591.id
+
+    bianchi = _login_client(app, "dr.bianchi", "TestDoctor-2026!")
+    rossi = _login_client(app, "dr.rossi", "TestDoctor-2026!")
+
+    def listed():
+        return next(p for p in bianchi.get("/api/doctor/patients").json() if p["patient_id"] == p591_id)
+
+    assert listed()["active_flags_count"] == 2
+    assert listed()["status_color"] == "red"
+    detail = bianchi.get(f"/api/doctor/patients/{p591_id}").json()
+    assert [f["id"] for f in detail["pending_flags"]] == [ids[1], ids[0]]
+
+    # Un medico non può rivedere i flag di un paziente non suo (404, come per la lettura).
+    assert rossi.post(f"/api/doctor/patients/{p591_id}/flags/review", json={}).status_code == 404
+    # Il pasto di un altro paziente passato tra gli id non viene toccato.
+    res = bianchi.post(f"/api/doctor/patients/{p591_id}/flags/review", json={"meal_ids": [ids[0], ids[2]]})
+    assert res.status_code == 200
+    assert res.json() == {"reviewed": 1, "pending_flags_count": 1}
+    assert listed()["active_flags_count"] == 1
+
+    res = bianchi.post(f"/api/doctor/patients/{p591_id}/flags/review", json={})
+    assert res.json() == {"reviewed": 1, "pending_flags_count": 0}
+    assert listed()["active_flags_count"] == 0
+    assert listed()["status_color"] != "red"
+    assert bianchi.get(f"/api/doctor/patients/{p591_id}").json()["pending_flags"] == []
+    # Campi extra rifiutati.
+    assert bianchi.post(
+        f"/api/doctor/patients/{p591_id}/flags/review", json={"meal_ids": [ids[0]], "all": True}
+    ).status_code == 422
+
+    with SessionLocal() as db:
+        assert db.get(MealPrediction, ids[2]).flag_reviewed_at is None
+        assert db.get(MealPrediction, ids[0]).flag_reviewed_at is not None
+        assert db.query(AuditLog).filter(
+            AuditLog.action == "DOCTOR_REVIEW_FLAGS", AuditLog.target_patient_id == p591_id
+        ).count() == 2
+        assert db.query(AuditLog).filter(
+            AuditLog.action == "DOCTOR_ACCESS_DENIED", AuditLog.target_patient_id == p591_id
+        ).count() >= 1

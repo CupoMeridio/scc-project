@@ -26,6 +26,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("registerPatientForm").addEventListener("submit", onRegisterPatient);
   document.getElementById("dietForm").addEventListener("submit", onUpdateDiet);
   document.getElementById("interventionForm").addEventListener("submit", onCreateIntervention);
+  document.getElementById("reviewAllFlagsBtn").addEventListener("click", () => reviewFlags(null));
 
   await loadPatientsList(true);
 });
@@ -137,6 +138,8 @@ async function loadPatientDetail(patientId, range) {
     },
   });
 
+  renderPendingFlags(d.pending_flags);
+
   const ivBody = document.getElementById("interventionsTable");
   if (d.interventions.length === 0) {
     ivBody.innerHTML = '<tr><td colspan="4" class="muted">Nessun intervento registrato per questo paziente.</td></tr>';
@@ -154,6 +157,52 @@ async function loadPatientDetail(patientId, range) {
         </tr>`
       )
       .join("");
+  }
+}
+
+function renderPendingFlags(flags) {
+  const body = document.getElementById("pendingFlagsTable");
+  document.getElementById("reviewAllFlagsBtn").classList.toggle("hidden", flags.length === 0);
+  if (flags.length === 0) {
+    body.innerHTML = '<tr><td colspan="6" class="muted">Nessuna segnalazione da rivedere.</td></tr>';
+    return;
+  }
+  body.innerHTML = flags
+    .map((f) => {
+      const style = outcomeStyle(f.outcome_code);
+      const fmt = (v) => (v === null || v === undefined ? "n/d" : `${v.toFixed(2)} mmol/L`);
+      return `
+        <tr>
+          <td>${escapeHtml(formatDateTime(f.declared_at))}</td>
+          <td>${escapeHtml(String(f.carbs_g))} g</td>
+          <td>${escapeHtml(fmt(f.current_glucose_mmol))}</td>
+          <td>${escapeHtml(fmt(f.forecasted_glucose_mmol))}</td>
+          <td><span class="badge ${escapeHtml(style.badge)}">${escapeHtml(style.label)}</span></td>
+          <td><button type="button" class="btn btn-secondary btn-sm" data-meal-id="${Number(f.id)}">Vista</button></td>
+        </tr>`;
+    })
+    .join("");
+  body.querySelectorAll("button[data-meal-id]").forEach((btn) => {
+    btn.addEventListener("click", () => reviewFlags([Number(btn.dataset.mealId)]));
+  });
+}
+
+async function reviewFlags(mealIds) {
+  if (!selectedPatientId) return;
+  const msg = document.getElementById("flagsMsg");
+  try {
+    const res = await apiFetch(`/api/doctor/patients/${selectedPatientId}/flags/review`, {
+      method: "POST",
+      body: JSON.stringify(mealIds ? { meal_ids: mealIds } : {}),
+    });
+    msg.className = "banner banner-green";
+    msg.textContent = `Segnalazioni segnate come viste: ${res.reviewed}. Ancora da rivedere: ${res.pending_flags_count}.`;
+    msg.classList.remove("hidden");
+    await loadPatientsList(false);
+  } catch (err) {
+    msg.className = "banner banner-red";
+    msg.textContent = err.message;
+    msg.classList.remove("hidden");
   }
 }
 

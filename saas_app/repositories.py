@@ -6,7 +6,7 @@ RUOLO: Layer di accesso ai dati (Repository pattern) per isolare le query SQLAlc
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import delete, desc, func, select
+from sqlalchemy import delete, desc, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -144,16 +144,54 @@ def get_latest_meals_for_patients(db: Session, patient_ids: Sequence[int]) -> Di
 
 
 def count_flags_by_patient(db: Session, patient_ids: Sequence[int]) -> Dict[int, int]:
-    """Numero di pasti segnalati dal medico, per paziente, in una sola query."""
+    """Flag non ancora visti dal medico, per paziente, in una sola query (RF09)."""
     ids = list(patient_ids)
     if not ids:
         return {}
     rows = db.execute(
         select(MealPrediction.patient_id, func.count(MealPrediction.id))
-        .where(MealPrediction.patient_id.in_(ids), MealPrediction.doctor_flag.is_(True))
+        .where(
+            MealPrediction.patient_id.in_(ids),
+            MealPrediction.doctor_flag.is_(True),
+            MealPrediction.flag_reviewed_at.is_(None),
+        )
         .group_by(MealPrediction.patient_id)
     ).all()
     return {int(pid): int(cnt) for pid, cnt in rows}
+
+
+def list_pending_flags(db: Session, patient_id: int) -> Sequence[MealPrediction]:
+    """Pasti con flag non ancora visto dal medico, dal più recente."""
+    return db.execute(
+        select(MealPrediction)
+        .where(
+            MealPrediction.patient_id == patient_id,
+            MealPrediction.doctor_flag.is_(True),
+            MealPrediction.flag_reviewed_at.is_(None),
+        )
+        .order_by(desc(MealPrediction.declared_at))
+    ).scalars().all()
+
+
+def mark_flags_reviewed(
+    db: Session, patient_id: int, when: datetime, meal_ids: Optional[Sequence[int]] = None
+) -> int:
+    """
+    Segna come visti i flag in attesa del paziente (tutti, o solo `meal_ids`).
+    Il filtro su patient_id impedisce di toccare pasti di altri pazienti.
+    """
+    stmt = (
+        update(MealPrediction)
+        .where(
+            MealPrediction.patient_id == patient_id,
+            MealPrediction.doctor_flag.is_(True),
+            MealPrediction.flag_reviewed_at.is_(None),
+        )
+        .values(flag_reviewed_at=when)
+    )
+    if meal_ids is not None:
+        stmt = stmt.where(MealPrediction.id.in_(list(meal_ids)))
+    return int(db.execute(stmt).rowcount or 0)
 
 
 def list_interventions_for_patient(db: Session, patient_id: int) -> Sequence[Intervention]:

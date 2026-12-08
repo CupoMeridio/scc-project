@@ -174,18 +174,7 @@ def get_history(
         diet_carb_limit_g=patient.diet_carb_limit_g,
         readings=_cgm_points(readings, range_name),
         meals=[
-            MealHistoryItem(
-                id=m.id,
-                declared_at=m.declared_at,
-                carbs_g=m.carbs_g,
-                current_glucose_mmol=m.current_glucose_mmol,
-                forecasted_glucose_mmol=m.forecasted_glucose_mmol,
-                actual_glucose_30m_mmol=m.actual_glucose_30m_mmol,
-                risk_class=m.risk_class,
-                outcome_code=m.outcome_code,
-                outcome_message=m.outcome_message,
-                doctor_flag=m.doctor_flag,
-            )
+            MealHistoryItem.model_validate(m)
             for m in meals
         ],
     )

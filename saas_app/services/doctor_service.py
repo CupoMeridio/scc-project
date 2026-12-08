@@ -3,6 +3,7 @@ FILE: saas_app/services/doctor_service.py
 RUOLO: Logica di dominio del Servizio Diabetologo (UC04-UC07, RF09-RF15, RF21, RNF08).
 """
 
+from datetime import datetime, timezone
 from typing import List, Literal, Optional, Tuple
 
 from fastapi import HTTPException, Request, status
@@ -30,6 +31,8 @@ from saas_app.schemas import (
     PatientTrendSummary,
     RegisterPatientRequest,
     RegisterPatientResponse,
+    ReviewFlagsRequest,
+    ReviewFlagsResponse,
     UpdateDietRequest,
 )
 
@@ -53,17 +56,21 @@ def _require_assigned_patient(db: Session, doctor_user: Principal, patient_id: i
 
 
 def _compute_triage_status(
-    flags_count: int,
+    pending_flags: int,
     latest_meal: Optional[MealPrediction],
 ) -> Tuple[Literal["green", "orange", "red"], str]:
-    if flags_count > 0 or (
-        latest_meal is not None
-        and latest_meal.outcome_code in ("RISK_OF_HYPOGLYCEMIA", "RISK_OF_HYPERGLYCEMIA")
-    ):
-        return "red", f"{flags_count} segnalazioni di rischio (ipo/iperglicemia)"
+    """
+    Stato del paziente nella tabella del medico (RF09), calcolato solo sui flag non ancora
+    visti: un flag già rivisto non tiene il paziente in rosso.
+    """
+    if pending_flags > 0:
+        noun = "segnalazione" if pending_flags == 1 else "segnalazioni"
+        return "red", f"{pending_flags} {noun} di rischio (ipo/iperglicemia) da rivedere"
     if latest_meal is not None and latest_meal.outcome_code == "PROCEED_WITH_WARNING":
         return "orange", "Carboidrati sopra dieta o valori borderline"
-    return "green", "Valori nella norma"
+    if latest_meal is not None and latest_meal.outcome_code == "NO_RECENT_DATA":
+        return "orange", "Ultimo pasto senza dati recenti del sensore"
+    return "green", "Nessuna segnalazione da rivedere"
 
 
 def list_patients(db: Session, current_user: Principal, request: Request) -> List[DoctorPatientItem]:
@@ -116,6 +123,7 @@ def get_patient_detail(
     readings = repo.get_cgm_readings_since(db, patient.id, cutoff)
     meals = repo.get_meals_since(db, patient.id, cutoff)
     interventions = repo.list_interventions_for_patient(db, patient.id)
+    pending_flags = repo.list_pending_flags(db, patient.id)
 
     # I pasti senza dati del sensore (NO_RECENT_DATA) non hanno una previsione reale
     # e restano fuori dal calcolo del bias del modello (N5).
@@ -157,21 +165,8 @@ def get_patient_detail(
         target_max_mmol=patient.target_max_mmol,
         range=range_name,
         readings=[CgmPoint.model_validate(r) for r in readings],
-        meals=[
-            MealHistoryItem(
-                id=m.id,
-                declared_at=m.declared_at,
-                carbs_g=m.carbs_g,
-                current_glucose_mmol=m.current_glucose_mmol,
-                forecasted_glucose_mmol=m.forecasted_glucose_mmol,
-                actual_glucose_30m_mmol=m.actual_glucose_30m_mmol,
-                risk_class=m.risk_class,
-                outcome_code=m.outcome_code,
-                outcome_message=m.outcome_message,
-                doctor_flag=m.doctor_flag,
-            )
-            for m in meals
-        ],
+        meals=[MealHistoryItem.model_validate(m) for m in meals],
+        pending_flags=[MealHistoryItem.model_validate(m) for m in pending_flags],
         interventions=[
             InterventionItem(
                 id=iv.id,
@@ -191,6 +186,26 @@ def get_patient_detail(
             flagged_events_count=flagged,
         ),
     )
+
+
+def review_flags(
+    db: Session,
+    current_user: Principal,
+    patient_id: int,
+    payload: ReviewFlagsRequest,
+    request: Request,
+) -> ReviewFlagsResponse:
+    """Il medico segna come visti i flag del paziente nella revisione periodica (RF09)."""
+    request_id = getattr(request.state, "request_id", "unknown")
+    patient = _require_assigned_patient(db, current_user, patient_id, request_id)
+    reviewed = repo.mark_flags_reviewed(
+        db, patient.id, datetime.now(timezone.utc), payload.meal_ids
+    )
+    add_audit_event(db, current_user, "DOCTOR_REVIEW_FLAGS", request_id, patient.id)
+    # Revisione e audit committano insieme.
+    db.commit()
+    pending = repo.count_flags_by_patient(db, [patient.id]).get(patient.id, 0)
+    return ReviewFlagsResponse(reviewed=reviewed, pending_flags_count=pending)
 
 
 def register_patient(

@@ -85,6 +85,9 @@ class CgmPoint(BaseModel):
 
 
 class MealHistoryItem(BaseModel):
+    # from_attributes: un MealPrediction ORM si converte con MealHistoryItem.model_validate(meal).
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     declared_at: datetime
     carbs_g: float
@@ -96,6 +99,8 @@ class MealHistoryItem(BaseModel):
     outcome_code: str
     outcome_message: str
     doctor_flag: bool
+    # Nullo finché il medico non ha visto il flag (RF09).
+    flag_reviewed_at: Optional[datetime] = None
 
 
 class PatientSummaryResponse(BaseModel):
@@ -160,8 +165,24 @@ class DoctorPatientDetailResponse(BaseModel):
     range: Literal["week", "month", "year"]
     readings: List[CgmPoint]
     meals: List[MealHistoryItem]
+    # Flag non ancora visti dal medico, di qualsiasi periodo: la revisione non dipende
+    # dall'intervallo scelto per il grafico (RF09).
+    pending_flags: List[MealHistoryItem]
     interventions: List[InterventionItem]
     trends: PatientTrendSummary
+
+
+class ReviewFlagsRequest(BaseModel):
+    """Flag da segnare come visti: elenco di pasti, oppure nessun elenco per tutti quelli in attesa."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    meal_ids: Optional[List[int]] = Field(default=None, min_length=1, max_length=500)
+
+
+class ReviewFlagsResponse(BaseModel):
+    reviewed: int
+    pending_flags_count: int
 
 
 class RegisterPatientRequest(BaseModel):
