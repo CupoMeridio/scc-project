@@ -21,9 +21,11 @@ from saas_app.iam_client import (
     provision_patient_account_via_iam,
 )
 from saas_app.models import Intervention, MealPrediction, Patient, User
+from saas_app.trends import analyze_trends
 from saas_app.schemas import (
     CgmPoint,
     CreateInterventionRequest,
+    DeviationItem,
     DoctorPatientDetailResponse,
     DoctorPatientItem,
     InterventionItem,
@@ -33,6 +35,7 @@ from saas_app.schemas import (
     RegisterPatientResponse,
     ReviewFlagsRequest,
     ReviewFlagsResponse,
+    TrendItem,
     UpdateDietRequest,
 )
 
@@ -146,8 +149,9 @@ def get_patient_detail(
     else:
         bias_label = "Previsioni allineate ai valori misurati"
 
-    above_diet = sum(1 for m in meals if m.carbs_g > patient.diet_carb_limit_g)
-    above_diet_pct = (above_diet / len(meals) * 100.0) if meals else 0.0
+    analysis = analyze_trends(
+        meals, patient.diet_carb_limit_g, patient.target_min_mmol, patient.target_max_mmol
+    )
     days_span = {"week": 7.0, "month": 30.0, "year": 365.0}[range_name]
     regularity = len(meals) / days_span
     flagged = sum(1 for m in meals if m.doctor_flag)
@@ -167,6 +171,7 @@ def get_patient_detail(
         readings=[CgmPoint.model_validate(r) for r in readings],
         meals=[MealHistoryItem.model_validate(m) for m in meals],
         pending_flags=[MealHistoryItem.model_validate(m) for m in pending_flags],
+        deviations=[DeviationItem.model_validate(d) for d in analysis.deviations],
         interventions=[
             InterventionItem(
                 id=iv.id,
@@ -181,9 +186,17 @@ def get_patient_detail(
         trends=PatientTrendSummary(
             mean_prediction_error_mmol=round(mean_err, 2) if mean_err is not None else None,
             model_bias_label=bias_label,
-            above_diet_meals_pct=round(above_diet_pct, 1),
+            above_diet_meals_pct=analysis.above_diet_meals_pct,
+            below_diet_meals_pct=analysis.below_diet_meals_pct,
             meal_regularity_per_day=round(regularity, 2),
             flagged_events_count=flagged,
+            evaluated_predictions=len(analysis.deviations),
+            significant_deviations_count=analysis.significant_deviations_count,
+            overestimation_count=analysis.overestimation_count,
+            underestimation_count=analysis.underestimation_count,
+            isolated_episodes_count=analysis.isolated_episodes_count,
+            clustered_episodes_count=analysis.clustered_episodes_count,
+            detected_trends=[TrendItem.model_validate(t) for t in analysis.detected],
         ),
     )
 

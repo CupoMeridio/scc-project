@@ -1345,3 +1345,58 @@ def test_doctor_reviews_flags_and_triage_uses_only_pending(saas_env):
         assert db.query(AuditLog).filter(
             AuditLog.action == "DOCTOR_ACCESS_DENIED", AuditLog.target_patient_id == p591_id
         ).count() >= 1
+
+
+def test_doctor_detail_reports_deviations_and_trends(saas_env):
+    """RF11/RF12: il dettaglio paziente espone le deviazioni previsto/misurato e i trend rilevati."""
+    app, SessionLocal, _, _ = saas_env
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        p591 = db.query(Patient).filter(Patient.patient_code == "591").one()
+        p591_id = p591.id
+        db.query(MealPrediction).filter(MealPrediction.patient_id == p591_id).delete()
+        limit = p591.diet_carb_limit_g
+        # Tre sottostime ampie (previsto 6, misurato 8.5) e una previsione corretta, tutte sopra dieta.
+        for hours_ago, forecast, actual in ((60, 6.0, 8.5), (40, 6.0, 8.5), (20, 6.0, 8.5), (5, 7.0, 7.2)):
+            db.add(MealPrediction(
+                patient_id=p591_id,
+                declared_at=now - timedelta(hours=hours_ago),
+                carbs_g=limit + 20,
+                current_glucose_mmol=6.5,
+                forecasted_glucose_mmol=forecast,
+                actual_glucose_30m_mmol=actual,
+                risk_class=4,
+                outcome_code="PROCEED_WITH_WARNING",
+                outcome_message="test",
+                doctor_flag=False,
+                model_version="1.0.0",
+            ))
+        # Un pasto senza dati recenti non entra nel confronto.
+        db.add(MealPrediction(
+            patient_id=p591_id,
+            declared_at=now - timedelta(hours=1),
+            carbs_g=10.0,
+            current_glucose_mmol=None,
+            forecasted_glucose_mmol=None,
+            risk_class=None,
+            outcome_code="NO_RECENT_DATA",
+            outcome_message="test",
+            doctor_flag=False,
+            model_version="1.0.0",
+        ))
+        db.commit()
+
+    bianchi = _login_client(app, "dr.bianchi", "TestDoctor-2026!")
+    detail = bianchi.get(f"/api/doctor/patients/{p591_id}?range=week").json()
+
+    devs = detail["deviations"]
+    assert len(devs) == 4
+    assert [d["significant"] for d in devs] == [True, True, True, False]
+    assert devs[0]["deviation_mmol"] == -2.5
+    trends = detail["trends"]
+    assert trends["evaluated_predictions"] == 4
+    assert trends["significant_deviations_count"] == 3
+    assert trends["underestimation_count"] == 3
+    codes = {t["code"] for t in trends["detected_trends"]}
+    assert {"RECURRING_UNDERESTIMATION", "FREQUENT_ABOVE_DIET"} <= codes
+    assert "NONE" not in codes

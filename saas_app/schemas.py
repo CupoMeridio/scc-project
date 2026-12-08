@@ -145,13 +145,45 @@ class InterventionItem(BaseModel):
     new_diet_carb_limit_g: Optional[float] = None
 
 
+class DeviationItem(BaseModel):
+    """RF11: confronto puntuale tra previsione e glicemia misurata a +30 minuti."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    meal_id: int
+    declared_at: datetime
+    target_at: datetime
+    forecasted_glucose_mmol: float
+    actual_glucose_30m_mmol: float
+    deviation_mmol: float  # previsto - misurato: positivo = sovrastima
+    significant: bool
+
+
+class TrendItem(BaseModel):
+    """RF12: trend rilevato nel periodo."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    code: str
+    label: str
+    severity: Literal["info", "warning"]
+
+
 class PatientTrendSummary(BaseModel):
     # Nullo finché non esiste almeno una coppia previsione/reale (P9): non si inventa 0.0.
     mean_prediction_error_mmol: Optional[float] = None
     model_bias_label: str
     above_diet_meals_pct: float
+    below_diet_meals_pct: float
     meal_regularity_per_day: float
     flagged_events_count: int
+    evaluated_predictions: int
+    significant_deviations_count: int
+    overestimation_count: int
+    underestimation_count: int
+    isolated_episodes_count: int
+    clustered_episodes_count: int
+    detected_trends: List[TrendItem]
 
 
 class DoctorPatientDetailResponse(BaseModel):
@@ -168,6 +200,7 @@ class DoctorPatientDetailResponse(BaseModel):
     # Flag non ancora visti dal medico, di qualsiasi periodo: la revisione non dipende
     # dall'intervallo scelto per il grafico (RF09).
     pending_flags: List[MealHistoryItem]
+    deviations: List[DeviationItem]
     interventions: List[InterventionItem]
     trends: PatientTrendSummary
 

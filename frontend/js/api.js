@@ -100,27 +100,50 @@ function formatDateTime(iso) {
   });
 }
 
+const FORECAST_HORIZON_MS = 30 * 60 * 1000;
+
+/** Indice del punto campionato più vicino a `timeMs`, oppure -1 se fuori dall'intervallo del grafico. */
+function nearestReadingIndex(times, timeMs) {
+  if (times.length === 0 || timeMs < times[0] || timeMs > times[times.length - 1]) return -1;
+  let bestIdx = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < times.length; i++) {
+    const dist = Math.abs(times[i] - timeMs);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
 /**
  * Allinea le previsioni a +30 min dei pasti (dato reale del modello, RF10) ai punti del
- * grafico CGM campionati: ogni pasto è posizionato sull'indice temporale più vicino.
+ * grafico CGM campionati. Ogni previsione è posizionata all'istante a cui si riferisce,
+ * cioè 30 minuti dopo il pasto, così si confronta con la glicemia misurata in quel momento (RF11).
  */
 function alignMealForecasts(sampledReadings, meals) {
   const points = new Array(sampledReadings.length).fill(null);
-  if (sampledReadings.length === 0) return points;
   const times = sampledReadings.map((r) => new Date(r.recorded_at).getTime());
   for (const meal of meals || []) {
     if (meal.forecasted_glucose_mmol === null || meal.forecasted_glucose_mmol === undefined) continue;
-    const declared = new Date(meal.declared_at).getTime();
-    let bestIdx = -1;
-    let bestDist = Infinity;
-    for (let i = 0; i < times.length; i++) {
-      const dist = Math.abs(times[i] - declared);
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestIdx = i;
-      }
-    }
-    if (bestIdx >= 0) points[bestIdx] = meal.forecasted_glucose_mmol;
+    const idx = nearestReadingIndex(times, new Date(meal.declared_at).getTime() + FORECAST_HORIZON_MS);
+    if (idx >= 0) points[idx] = meal.forecasted_glucose_mmol;
+  }
+  return points;
+}
+
+/**
+ * RF11: posiziona le deviazioni significative (previsto vs misurato) sui punti del grafico,
+ * all'istante a cui si riferisce la previsione.
+ */
+function alignSignificantDeviations(sampledReadings, deviations) {
+  const points = new Array(sampledReadings.length).fill(null);
+  const times = sampledReadings.map((r) => new Date(r.recorded_at).getTime());
+  for (const dev of deviations || []) {
+    if (!dev.significant) continue;
+    const idx = nearestReadingIndex(times, new Date(dev.target_at).getTime());
+    if (idx >= 0) points[idx] = dev.forecasted_glucose_mmol;
   }
   return points;
 }

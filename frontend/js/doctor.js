@@ -83,15 +83,21 @@ async function loadPatientDetail(patientId, range) {
   document.getElementById("dietMinMmol").value = d.target_min_mmol;
   document.getElementById("dietMaxMmol").value = d.target_max_mmol;
 
-  const meanErr = d.trends.mean_prediction_error_mmol;
+  const t = d.trends;
+  const meanErr = t.mean_prediction_error_mmol;
   const hasMeanErr = meanErr !== null && meanErr !== undefined;
+  const hasWarning = t.detected_trends.some((x) => x.severity === "warning");
   const trendBox = document.getElementById("trendAlert");
   trendBox.classList.remove("hidden");
-  trendBox.className = `banner ${(hasMeanErr && Math.abs(meanErr) > 0.35) || d.trends.flagged_events_count > 0 ? "banner-orange" : "banner-green"}`;
+  trendBox.className = `banner ${hasWarning || (hasMeanErr && Math.abs(meanErr) > 0.35) ? "banner-orange" : "banner-green"}`;
   trendBox.innerHTML =
-    `<strong>Analisi Trend (RF12):</strong> ${escapeHtml(d.trends.model_bias_label)} ` +
-    `(errore medio ${hasMeanErr ? `${meanErr >= 0 ? "+" : ""}${meanErr.toFixed(2)}` : "n/d"} mmol/L) — ` +
-    `Segnalazioni ipo/iper nel periodo: <strong>${d.trends.flagged_events_count}</strong>.`;
+    `<strong>Trend del periodo (RF12):</strong><ul class="trend-list">` +
+    t.detected_trends.map((x) => `<li>${escapeHtml(x.label)}</li>`).join("") +
+    `</ul>` +
+    `<strong>Modello:</strong> ${escapeHtml(t.model_bias_label)} ` +
+    `(errore medio ${hasMeanErr ? `${meanErr >= 0 ? "+" : ""}${meanErr.toFixed(2)}` : "n/d"} mmol/L, ` +
+    `deviazioni significative ${t.significant_deviations_count} su ${t.evaluated_predictions} previsioni verificabili) — ` +
+    `Segnalazioni ipo/iper nel periodo: <strong>${t.flagged_events_count}</strong>.`;
 
   const raw = d.readings;
   const step = Math.max(1, Math.floor(raw.length / 80));
@@ -100,6 +106,7 @@ async function loadPatientDetail(patientId, range) {
   // Le previsioni a +30 min sono i valori reali prodotti dal modello alla dichiarazione
   // del pasto (RF10), non un campo inventato per singola lettura.
   const predicted = alignMealForecasts(sampled, d.meals);
+  const significant = alignSignificantDeviations(sampled, d.deviations);
 
   const ctx = document.getElementById("doctorChart").getContext("2d");
   if (doctorChart) doctorChart.destroy();
@@ -123,6 +130,15 @@ async function loadPatientDetail(patientId, range) {
           pointRadius: 2,
         },
         {
+          label: "Deviazione significativa (RF11)",
+          data: significant,
+          borderColor: "#dc2626",
+          backgroundColor: "#dc2626",
+          showLine: false,
+          pointRadius: 6,
+          pointStyle: "rectRot",
+        },
+        {
           label: "Soglia Target Max",
           data: sampled.map(() => d.target_max_mmol),
           borderColor: "#dc2626",
@@ -139,6 +155,7 @@ async function loadPatientDetail(patientId, range) {
   });
 
   renderPendingFlags(d.pending_flags);
+  renderDeviations(d.deviations);
 
   const ivBody = document.getElementById("interventionsTable");
   if (d.interventions.length === 0) {
@@ -158,6 +175,32 @@ async function loadPatientDetail(patientId, range) {
       )
       .join("");
   }
+}
+
+function renderDeviations(deviations) {
+  const body = document.getElementById("deviationsTable");
+  if (deviations.length === 0) {
+    body.innerHTML = '<tr><td colspan="5" class="muted">Nessuna previsione con valore misurato nel periodo.</td></tr>';
+    return;
+  }
+  // Più recenti in alto; le deviazioni significative sono evidenziate (RF11).
+  body.innerHTML = [...deviations]
+    .reverse()
+    .map((v) => {
+      const sign = v.deviation_mmol >= 0 ? "+" : "";
+      const badge = v.significant
+        ? `<span class="badge badge-red">${v.deviation_mmol >= 0 ? "Sovrastima" : "Sottostima"} significativa</span>`
+        : '<span class="badge badge-green">Nella tolleranza</span>';
+      return `
+        <tr class="${v.significant ? "row-alert" : ""}">
+          <td>${escapeHtml(formatDateTime(v.target_at))}</td>
+          <td>${escapeHtml(v.forecasted_glucose_mmol.toFixed(2))} mmol/L</td>
+          <td>${escapeHtml(v.actual_glucose_30m_mmol.toFixed(2))} mmol/L</td>
+          <td>${escapeHtml(sign + v.deviation_mmol.toFixed(2))} mmol/L</td>
+          <td>${badge}</td>
+        </tr>`;
+    })
+    .join("");
 }
 
 function renderPendingFlags(flags) {

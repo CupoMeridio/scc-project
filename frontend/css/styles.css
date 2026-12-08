@@ -337,6 +337,17 @@ th {
   color: var(--red-fg);
 }
 
+/* RF11: riga con deviazione significativa tra previsto e misurato */
+tr.row-alert td {
+  background: var(--red-bg);
+}
+
+/* RF12: elenco dei trend rilevati nel banner del medico */
+.trend-list {
+  margin: 6px 0 8px 18px;
+  padding: 0;
+}
+
 .login-shell {
   min-height: 100vh;
   display: flex;
