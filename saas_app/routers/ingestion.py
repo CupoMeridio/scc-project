@@ -62,7 +62,7 @@ def ingest_cgm_sample(
     key_hash = hash_device_key(x_device_key)
     from saas_app import repositories as repo
 
-    device = repo.get_device_by_key_hash(db, key_hash)
+    device = repo.get_active_device_by_key_hash(db, key_hash)
     if device is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Dispositivo non registrato o revocato.")
 

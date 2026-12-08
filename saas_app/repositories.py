@@ -3,6 +3,7 @@ FILE: saas_app/repositories.py
 RUOLO: Layer di accesso ai dati (Repository pattern) per isolare le query SQLAlchemy dai router.
 """
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -23,6 +24,26 @@ from saas_app.models import (
     User,
     ensure_utc,
 )
+
+
+@dataclass(frozen=True)
+class PatientRef:
+    """
+    Solo gli identificativi del paziente. Ingest e worker hanno SELECT unicamente su
+    (id, patient_code) di `patients`: non possono leggere nome, email, dieta o target,
+    e non usano mai la riga ORM completa, che li caricherebbe.
+    """
+
+    id: int
+    patient_code: str
+
+
+@dataclass(frozen=True)
+class DeviceRef:
+    """Dispositivo attivo con il paziente a cui è associato (solo identificativi)."""
+
+    id: int
+    patient: PatientRef
 
 
 def get_user_by_username(db: Session, username: str) -> Optional[User]:
@@ -202,10 +223,24 @@ def list_interventions_for_patient(db: Session, patient_id: int) -> Sequence[Int
     ).scalars().all()
 
 
-def get_device_by_key_hash(db: Session, key_hash: str) -> Optional[Device]:
-    return db.execute(
-        select(Device).where(Device.key_hash == key_hash, Device.revoked_at.is_(None))
-    ).scalar_one_or_none()
+def get_patient_ref_by_code(db: Session, patient_code: str) -> Optional[PatientRef]:
+    """Lookup del worker: legge solo le colonne concesse a saas_worker."""
+    row = db.execute(
+        select(Patient.id, Patient.patient_code).where(Patient.patient_code == patient_code)
+    ).first()
+    return PatientRef(id=row.id, patient_code=row.patient_code) if row else None
+
+
+def get_active_device_by_key_hash(db: Session, key_hash: str) -> Optional[DeviceRef]:
+    """Lookup dell'ingest: legge solo le colonne concesse a saas_ingest su devices e patients."""
+    row = db.execute(
+        select(Device.id, Patient.id.label("patient_id"), Patient.patient_code)
+        .join(Patient, Patient.id == Device.patient_id)
+        .where(Device.key_hash == key_hash, Device.revoked_at.is_(None))
+    ).first()
+    if row is None:
+        return None
+    return DeviceRef(id=row.id, patient=PatientRef(id=row.patient_id, patient_code=row.patient_code))
 
 
 def get_device_by_patient_id(db: Session, patient_id: int) -> Optional[Device]:
@@ -279,23 +314,30 @@ def backfill_meal_ground_truth(
     tolerance = timedelta(minutes=saas_settings.CGM_STEP_MINUTES / 2.0)
     window_lo = reading_time - timedelta(minutes=30) - tolerance
     window_hi = reading_time - timedelta(minutes=30) + tolerance
+    # Solo le colonne concesse a saas_worker su meals_predictions: niente carboidrati,
+    # previsioni o messaggi clinici, che al worker non servono.
     candidates = db.execute(
-        select(MealPrediction).where(
+        select(MealPrediction.id, MealPrediction.declared_at).where(
             MealPrediction.patient_id == patient_id,
             MealPrediction.actual_glucose_30m_mmol.is_(None),
             MealPrediction.outcome_code != "NO_RECENT_DATA",
             MealPrediction.declared_at >= window_lo,
             MealPrediction.declared_at <= window_hi,
         )
-    ).scalars().all()
+    ).all()
 
-    updated = 0
-    for meal in candidates:
-        target = ensure_utc(meal.declared_at) + timedelta(minutes=30)
-        if abs(reading_time - target) <= tolerance:
-            meal.actual_glucose_30m_mmol = glucose_mmol
-            updated += 1
-    return updated
+    ids = [
+        row.id for row in candidates
+        if abs(reading_time - (ensure_utc(row.declared_at) + timedelta(minutes=30))) <= tolerance
+    ]
+    if ids:
+        db.execute(
+            update(MealPrediction)
+            .where(MealPrediction.id.in_(ids))
+            .values(actual_glucose_30m_mmol=glucose_mmol)
+            .execution_options(synchronize_session=False)
+        )
+    return len(ids)
 
 
 def revoke_jti(db: Session, jti: str, expires_at: datetime) -> None:

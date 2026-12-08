@@ -294,21 +294,25 @@ def upgrade() -> None:
         "GRANT USAGE, SELECT ON SEQUENCE audit_logs_id_seq TO saas_manager;",
     ])
 
-    # 4. DMZ Internal Ingest (saas_ingest): SOLO dispositivi, pazienti non-PII (id/patient_code/targets) e audit.
+    # 4. DMZ Internal Ingest (saas_ingest): solo le colonne per riconoscere il dispositivo e il
+    #    paziente associato. Nessun accesso a nome, email, dieta o target del paziente.
     _grant_if_exists("saas_ingest", [
         "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM saas_ingest;",
-        "GRANT SELECT ON devices TO saas_ingest;",
-        "GRANT SELECT ON patients TO saas_ingest;",
+        "GRANT SELECT (id, patient_id, key_hash, revoked_at) ON devices TO saas_ingest;",
+        "GRANT SELECT (id, patient_code) ON patients TO saas_ingest;",
         "GRANT SELECT (id), INSERT ON audit_logs TO saas_ingest;",
         "GRANT USAGE, SELECT ON SEQUENCE audit_logs_id_seq TO saas_ingest;",
     ])
 
     # 5. Ingestion Worker (saas_worker): letture CGM + backfill verità a terra + cleanup token scaduti.
+    #    Del paziente legge solo id e codice; dei pasti solo le colonne che servono a trovare
+    #    quelli da chiudere a +30 min (niente carboidrati, previsioni o messaggi clinici).
     _grant_if_exists("saas_worker", [
         "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM saas_worker;",
-        "GRANT SELECT ON patients TO saas_worker;",
+        "GRANT SELECT (id, patient_code) ON patients TO saas_worker;",
         "GRANT SELECT, INSERT ON cgm_readings TO saas_worker;",
-        "GRANT SELECT, UPDATE (actual_glucose_30m_mmol) ON meals_predictions TO saas_worker;",
+        "GRANT SELECT (id, patient_id, declared_at, outcome_code, actual_glucose_30m_mmol), "
+        "UPDATE (actual_glucose_30m_mmol) ON meals_predictions TO saas_worker;",
         "GRANT SELECT (id, expires_at), DELETE ON revoked_tokens TO saas_worker;",
         "GRANT USAGE, SELECT ON SEQUENCE cgm_readings_id_seq TO saas_worker;",
     ])

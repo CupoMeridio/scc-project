@@ -9,8 +9,8 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from saas_app import repositories as repo
+from saas_app.repositories import PatientRef
 from saas_app.config import saas_settings
-from saas_app.models import Patient
 from saas_app.queue_client import enqueue_cgm_sample
 from saas_app.schemas import CgmIngestRequest, CgmIngestResponse
 
@@ -36,7 +36,7 @@ def _validate_timestamp(ts: datetime) -> datetime:
 
 
 def enqueue_or_ingest_sample(
-    db: Session, payload: CgmIngestRequest, patient: Patient
+    db: Session, payload: CgmIngestRequest, patient: PatientRef
 ) -> CgmIngestResponse:
     ts = payload.recorded_at or datetime.now(timezone.utc)
     ts = _validate_timestamp(ts)
@@ -64,7 +64,7 @@ def enqueue_or_ingest_sample(
 
 
 def persist_sample(
-    db: Session, payload: CgmIngestRequest, patient: Patient, ts: datetime | None = None
+    db: Session, payload: CgmIngestRequest, patient: PatientRef, ts: datetime | None = None
 ) -> CgmIngestResponse:
     effective_ts = ts or payload.recorded_at or datetime.now(timezone.utc)
     effective_ts = _validate_timestamp(effective_ts)

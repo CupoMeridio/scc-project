@@ -71,10 +71,18 @@ expect_deny saas_iam "$PG_IAM" "SELECT email FROM patients LIMIT 1;"
 expect_deny saas_iam "$PG_IAM" "SELECT count(*) FROM cgm_readings;"
 
 expect_ok saas_ingest "$PG_ING" "SELECT count(*) FROM devices;"
+expect_ok saas_ingest "$PG_ING" "SELECT count(patient_code) FROM patients;"
+expect_deny saas_ingest "$PG_ING" "SELECT full_name FROM patients LIMIT 1;"
+expect_deny saas_ingest "$PG_ING" "SELECT email FROM patients LIMIT 1;"
+expect_deny saas_ingest "$PG_ING" "SELECT diet_carb_limit_g FROM patients LIMIT 1;"
 expect_deny saas_ingest "$PG_ING" "SELECT count(*) FROM users;"
 expect_deny saas_ingest "$PG_ING" "SELECT count(*) FROM cgm_readings;"
 
 expect_ok saas_worker "$PG_WRK" "SELECT count(*) FROM cgm_readings;"
+expect_ok saas_worker "$PG_WRK" "SELECT count(patient_code) FROM patients;"
+expect_deny saas_worker "$PG_WRK" "SELECT full_name FROM patients LIMIT 1;"
+expect_deny saas_worker "$PG_WRK" "SELECT email FROM patients LIMIT 1;"
+expect_deny saas_worker "$PG_WRK" "SELECT carbs_g FROM meals_predictions LIMIT 1;"
 expect_deny saas_worker "$PG_WRK" "SELECT count(*) FROM users;"
 expect_deny saas_worker "$PG_WRK" "SELECT count(*) FROM devices;"
 

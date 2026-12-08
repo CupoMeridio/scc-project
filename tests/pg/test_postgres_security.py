@@ -188,14 +188,33 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
     wrk_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_worker", role_pws["saas_worker"], dbname))
     try:
         with ing_engine.connect() as conn:
-            assert conn.execute(text("SELECT count(*) FROM devices")).scalar_one() >= 1
+            # La query reale del lookup dispositivo (repositories.get_active_device_by_key_hash).
+            assert conn.execute(text(
+                "SELECT d.id, p.id, p.patient_code FROM devices d JOIN patients p ON p.id = d.patient_id "
+                "WHERE d.revoked_at IS NULL"
+            )).first() is not None
         _assert_denied(ing_engine, "SELECT count(*) FROM users")
         _assert_denied(ing_engine, "SELECT count(*) FROM cgm_readings")
+        # Minimo privilegio per colonna: niente dati anagrafici né prescrizioni del paziente.
+        for column in ("full_name", "email", "diet_carb_limit_g", "target_min_mmol", "doctor_id", "user_id"):
+            _assert_denied(ing_engine, f"SELECT {column} FROM patients LIMIT 1")
+        _assert_denied(ing_engine, "SELECT * FROM patients LIMIT 1")
+        _assert_denied(ing_engine, "SELECT created_at FROM devices LIMIT 1")
 
         with wrk_engine.connect() as conn:
             assert conn.execute(text("SELECT count(*) FROM cgm_readings")).scalar_one() >= 1
+            assert conn.execute(text("SELECT id, patient_code FROM patients LIMIT 1")).first() is not None
+            conn.execute(text(
+                "SELECT id, declared_at FROM meals_predictions "
+                "WHERE actual_glucose_30m_mmol IS NULL AND outcome_code <> 'NO_RECENT_DATA' LIMIT 1"
+            ))
         _assert_denied(wrk_engine, "SELECT count(*) FROM users")
         _assert_denied(wrk_engine, "SELECT count(*) FROM devices")
+        for column in ("full_name", "email", "diet_carb_limit_g", "target_max_mmol"):
+            _assert_denied(wrk_engine, f"SELECT {column} FROM patients LIMIT 1")
+        for column in ("carbs_g", "forecasted_glucose_mmol", "outcome_message"):
+            _assert_denied(wrk_engine, f"SELECT {column} FROM meals_predictions LIMIT 1")
+        _assert_denied(wrk_engine, "UPDATE meals_predictions SET carbs_g = 0 WHERE id = -1")
     finally:
         ing_engine.dispose()
         wrk_engine.dispose()

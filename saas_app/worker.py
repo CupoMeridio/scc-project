@@ -71,7 +71,7 @@ def process_raw_message(raw_payload: str) -> None:
     data, _attempt = decode_envelope(raw_payload)
     req = CgmIngestRequest.model_validate(data)
     with SessionLocal() as db:
-        patient = repo.get_patient_by_code(db, req.patient_code)
+        patient = repo.get_patient_ref_by_code(db, req.patient_code)
         if patient is None:
             raise ValueError(f"Paziente '{req.patient_code}' non trovato per l'evento in coda.")
         # persist_sample salva la lettura e, nella stessa transazione, assegna la verità a

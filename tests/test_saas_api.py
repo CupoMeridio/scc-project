@@ -1400,3 +1400,65 @@ def test_doctor_detail_reports_deviations_and_trends(saas_env):
     codes = {t["code"] for t in trends["detected_trends"]}
     assert {"RECURRING_UNDERESTIMATION", "FREQUENT_ABOVE_DIET"} <= codes
     assert "NONE" not in codes
+
+
+def test_ingest_and_worker_read_only_granted_columns(saas_env):
+    """Punto 9: i percorsi di ingest e worker non leggono dati anagrafici o clinici non necessari."""
+    from sqlalchemy import event
+
+    from saas_app.schemas import CgmIngestRequest
+    from saas_app.services.ingestion_service import persist_sample
+
+    _, SessionLocal, _, _ = saas_env
+    device_key = "column-privilege-test-key-0123456789"
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        p591 = db.query(Patient).filter(Patient.patient_code == "591").one()
+        db.add(Device(patient_id=p591.id, key_hash=hash_device_key(device_key)))
+        meal = MealPrediction(
+            patient_id=p591.id,
+            declared_at=now - timedelta(minutes=30),
+            carbs_g=40.0,
+            current_glucose_mmol=6.0,
+            forecasted_glucose_mmol=8.0,
+            risk_class=4,
+            outcome_code="PROCEED_REGULAR",
+            outcome_message="ok",
+            doctor_flag=False,
+            model_version="1.0.0",
+        )
+        db.add(meal)
+        db.commit()
+        meal_id = meal.id
+
+    statements: list[str] = []
+
+    def _capture(_conn, _cursor, statement, *_args):
+        statements.append(statement.lower())
+
+    engine = SessionLocal.kw["bind"]
+    event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        with SessionLocal() as db:
+            device = saas_repo.get_active_device_by_key_hash(db, hash_device_key(device_key))  # ingest
+            assert device is not None and device.patient.patient_code == "591"
+            patient = saas_repo.get_patient_ref_by_code(db, "591")  # worker
+            assert patient == device.patient
+            res = persist_sample(
+                db,
+                CgmIngestRequest(patient_code="591", glucose_mmol=6.4, insulin_next_u=[0.0] * 6, recorded_at=now),
+                patient,
+            )
+            assert res.status == "ingested"
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture)
+
+    sql = "\n".join(statements)
+    assert sql
+    for column in (
+        "full_name", "email", "diet_carb_limit_g", "target_min_mmol", "target_max_mmol", "doctor_id",
+        "carbs_g", "forecasted_glucose_mmol", "current_glucose_mmol", "outcome_message", "doctor_flag",
+    ):
+        assert column not in sql, f"colonna non concessa usata: {column}"
+    with SessionLocal() as db:
+        assert db.get(MealPrediction, meal_id).actual_glucose_30m_mmol == 6.4
