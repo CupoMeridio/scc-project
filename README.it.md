@@ -14,22 +14,13 @@
 
 > **[Consulta la traccia ufficiale del progetto](docs/traccia.pdf)** per i requisiti accademici e i vincoli di consegna completi.
 
-### Le Tre Opzioni della Traccia Ufficiale:
-1. **Opzione 1:** Monitoraggio predittivo e allerta precoce per pazienti con Diabete di Tipo 1 (*Time Series Forecasting* & *Clinical Risk Classification*). *(Nota SaMD: come chiarito dal docente, il dosaggio farmacologico di insulina è responsabilità esclusiva del medico; il sistema SaaS agisce da Early Warning System predicendo la glicemia a 30 minuti $G(t+6)$ e classificando il rischio su 7 fasce cliniche sul dataset reale OhioT1DM).*
-2. **Opzione 2:** Discriminazione tra soggetti sani e pazienti affetti da Parkinson (*Classificazione*).
-3. **Opzione 3:** Discriminazione tra soggetti sani e pazienti affetti da Alzheimer (*Classificazione*).
+### Traccia assegnata: Opzione 1 — Diabete di Tipo 1
 
-> [!IMPORTANT]
-> **Nota Architetturale: Approccio Modulare e Dominio di Riferimento Provvisorio**<br>
-> Poiché i dataset definitivi non sono stati ancora rilasciati e l'assegnazione finale potrebbe essere libera o guidata, in questa **Fase di Costruzione dell'Infrastruttura** è stata adottata l'**Opzione 1 (Diabete di Tipo 1)** come **caso d'uso prototipale di riferimento**.
->
-> **Motivazione dell'Opzione 1 per il Collaudo Iniziale:**
-> - Impone vincoli architetturali più stringenti: la natura sequenziale dei dati (*Time Series*) e la criticità clinica consentono di testare la validazione temporale (13 passi di glucosio + 14 esogeni), il runtime ONNX e i **Safety Guardrails** fisiologici applicativi (Clamp [1.0, 35.0] mmol/L e 7 classi di rischio).
-> - L'SLA dell'Opzione 1 (servizio attivo 7 giorni su 7, 6:00-22:00) è il più restrittivo e include pienamente le finestre operative delle Opzioni 2 e 3 (attive solo dal lunedì al venerdì, 8:00-18:00).
->
-> **Garanzia di Portabilità Domain-Agnostic (Plug-and-Play):**<br>
-> L'infrastruttura Cloud (cluster KinD multi-nodo, Dockerfile multi-stage non-root, Ingress NGINX con Rate Limiting, politiche di sicurezza Kubernetes, stress test `wrk` e script di deployment e validazione automatizzati pronti per l'integrazione CI/CD) è **completamente disaccoppiata dal tipo di modello**. 
-> Qualora venga confermata l'Opzione 1 oppure assegnata l'Opzione 2 (Parkinson) o 3 (Alzheimer), l'**infrastruttura rimarrà identica al 100%**: risulterà sufficiente sostituire l'artefatto compilato `model/model.onnx` e aggiornare lo schema Pydantic per le nuove feature.
+La traccia chiede la *previsione dell'assunzione di insulina per pazienti con diabete di Tipo 1* (previsione di serie temporali). Il progetto la realizza sul dataset reale OhioT1DM con un'interpretazione deliberata, dettata dalla sicurezza clinica:
+
+- **Cosa prevede il modello:** la glicemia a 30 minuti, $G(t+6)$, e la sua classe di rischio clinico (7 fasce). L'insulina è un input: quella somministrata finora e quella programmata nei prossimi 30 minuti ($I(t+1..t+6)$, dal profilo insulinico del paziente).
+- **Cosa non fa:** non suggerisce mai una dose di insulina. Come chiarito dal docente, il dosaggio farmacologico è responsabilità esclusiva del medico, quindi il SaaS agisce da sistema di allerta precoce per ipoglicemie e iperglicemie imminenti.
+- **Cosa inserisce il paziente:** solo i carboidrati del pasto; le letture di glicemia arrivano dal sensore CGM, simulato nella demo rileggendo il dataset.
 
 ### Mappa dell'Architettura: Separazione a Zone e Minimo Privilegio (`attach/arch.pdf`)
 
@@ -275,22 +266,20 @@ Di default (`-TargetHost internal`), lo script apre un `kubectl port-forward` ve
 
 ## 4. Service Level Agreement (SLA) & Dimensionamento
 
-La traccia definisce finestre operative differenti a seconda del progetto scelto:
-- **Uptime Operativo:**
-  - *Opzione 1 (Diabete):* Dalle 6:00 alle 22:00, **7 giorni su 7**.
-  - *Opzioni 2 e 3 (Parkinson / Alzheimer):* Dalle 8:00 alle 18:00, **Lunedì - Venerdì**.
+La traccia definisce i seguenti livelli di servizio per l'Opzione 1:
+- **Uptime Operativo:** dalle 6:00 alle 22:00, **7 giorni su 7** (16 ore al giorno).
 - **Bacino Utenti:** Circa **50.000 pazienti / clienti registrati**.
 - **Carico di Picco:** Fino a **5.000 richieste al minuto** (come definito dalla traccia; non significa 5.000 richieste simultanee).
 - **Throughput Target:** $\frac{5000 \text{ req}}{60 \text{ s}} \approx \mathbf{83.33 \text{ RPS}}$ (Richieste al Secondo).
 - **Tempo di Risposta (Latenza):** $\le \mathbf{1.0 \text{ secondo}}$ per singola risposta.
-- **Disponibilità richiesta:** $\ge \mathbf{99.5\%}$ del tempo operativo, da valutare su un periodo adeguato.
+- **Disponibilità richiesta:** $\ge \mathbf{99.5\%}$ del tempo operativo. Su un mese di 30 giorni operativi (480 ore) il margine di indisponibilità è di circa **2,4 ore**; misurato sul singolo giorno (16 ore) sarebbe di soli 4,8 minuti, già superati da un'unica interruzione di 30 minuti. La disponibilità si valuta quindi su base mensile, l'unica finestra coerente con l'interruzione massima di 30 minuti.
 - **Tolleranza Guasti (Outage):** Durata massima interruzione 30 minuti, tempo medio di ripristino (MTTR) $\le \mathbf{3 \text{ minuti}}$.
 
 ### Decisioni Ingegneristiche Chiave:
 1. **FastAPI + Uvicorn + ONNX Runtime:**
    L'esportazione del grafo da PyTorch a formato standard ONNX consente l'esecuzione ad alte prestazioni su CPU tramite ONNX Runtime C++, riducendo sensibilmente l'overhead di memoria ed eliminando il peso del runtime di addestramento PyTorch in produzione, garantendo tempi di elaborazione ampiamente conformi all'SLA (< 1.0 s).
 2. **Repliche e Resilienza Pod Kubernetes:**
-   La distribuzione di 3 repliche pod su 2 nodi worker tramite `podAntiAffinity` (preferred) massimizza la ridondanza applicativa. L'adozione del PodDisruptionBudget (PDB con `minAvailable: 2`) e della strategia di `RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`) garantisce l'alta disponibilità continua e l'aggiornamento a zero-downtime, rispettando l'obiettivo di uptime del 99.5%.
+   La distribuzione di 3 repliche pod su 2 nodi worker tramite `podAntiAffinity` (preferred) massimizza la ridondanza applicativa. Il PodDisruptionBudget (`minAvailable: 2`) protegge dalle interruzioni volontarie come lo svuotamento di un nodo (non dalla cancellazione o dal crash di un pod), e il `RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`) sostituisce un'istanza alla volta. Sono pensati per rispettare l'obiettivo del 99,5%; il comportamento sotto carico durante failover e aggiornamenti non è ancora stato misurato (vedi [Mappa di corrispondenza architettura](docs/mappa_architettura.md)).
 3. **NGINX Ingress come Perimetro di Sicurezza & Terminazione TLS:**
    Configurato come gateway perimetrale con Rate Limiting per IP dimensionato sullo SLA di 83.33 RPS (API: 10 RPS con burst 5x e 20 connessioni per IP; portale statico: 20 RPS; `/api/auth/login`: 20 richieste/min per IP senza burst), risposte `429` (`limit-req-status-code`) e limiti per singolo utente nell'applicazione (120 richieste/min per account autenticato, 6 dichiarazioni di pasto/min per paziente, 12 tentativi di login/min per IP e per username, contatori condivisi tra repliche su Redis con l'utente ACL `ratelimit_rw`). Lo stress test `fullpath` applica un'eccezione temporanea registrata nel report (`STRESS_KEEP_LIMITS=1` mantiene i limiti reali), terminazione TLS su porta 443 con certificato e chiave generati on-the-fly con SAN (`DNS:localhost, IP:127.0.0.1`), redirect HTTP→HTTPS obbligatorio (`ssl-redirect: "true"` e `force-ssl-redirect: "true"`) e nessuna annotazione snippet personalizzata (`allow-snippet-annotations=false`, D3). I verbi di scrittura non ammessi (`PUT`/`DELETE`) ricevono `405` da `frontend/nginx.conf` su `/` e dal routing FastAPI su `/api/*`.
 

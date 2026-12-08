@@ -14,22 +14,13 @@
 
 > **[Consult the official project assignment PDF](docs/traccia.pdf)** for complete academic criteria and submission guidelines.
 
-### The Three Official Assignment Options:
-1. **Option 1:** Predictive monitoring and early warning for Type 1 Diabetes patients (*Time Series Forecasting* & *Clinical Risk Classification*). *(SaMD note: as clarified by the instructor, pharmacological insulin dosing is strictly the physician's responsibility; the SaaS platform acts as an Early Warning System predicting 30-minute future glucose $G(t+6)$ and classifying risk into 7 clinical bands using the real OhioT1DM dataset).*
-2. **Option 2:** Discriminating healthy subjects from Parkinson's disease patients (*Classification*).
-3. **Option 3:** Discriminating healthy subjects from Alzheimer's disease patients (*Classification*).
+### Assigned Track: Option 1 — Type 1 Diabetes
 
-> [!IMPORTANT]
-> **Architectural Note: Modular Strategy & Reference Scaffolding Prototype**<br>
-> Because final datasets will be released by course instructors after the Midterm break and final track assignment may be designated or elected, **Option 1 (Type 1 Diabetes)** has been implemented during this **Infrastructure Construction Phase** as the **reference benchmarking prototype**.
->
-> **Rationale for Option 1 in Initial Prototyping:**
-> - It establishes the most demanding architectural constraints: continuous sequential inputs (*Time Series*) and clinical criticality enable rigorous verification of temporal validation (13 glucose timesteps + 14 exogenous inputs), ONNX Runtime execution, and application-level **Physiological Safety Guardrails** (clamp [1.0, 35.0] mmol/L and 7 clinical risk classes).
-> - The SLA for Option 1 (active 7 days a week, 6:00 AM – 10:00 PM) is the most restrictive and strictly encompasses the business-hour SLAs of Options 2 and 3 (Monday–Friday, 8:00 AM – 6:00 PM).
->
-> **Domain-Agnostic Guarantee (100% Plug-and-Play):**<br>
-> The Cloud infrastructure (multi-node KinD cluster, non-root multi-stage Dockerfile pinned by digest, Ingress NGINX with rate-limiting, Kubernetes security contexts, `wrk` SLA automated stress testing, and automated deployment & validation scripts ready for CI/CD integration) is **completely decoupled from model internals**.
-> Whether Option 1 is confirmed or Option 2 (Parkinson) or Option 3 (Alzheimer) is assigned, the **cloud infrastructure remains 100% identical**: replacing `model/model.onnx` and adjusting Pydantic schema validation for the new tabular features will serve the new medical domain immediately.
+The assignment asks for *forecasting the insulin intake for patients affected by Type 1 diabetes* (time series forecasting). This project implements that track on the real OhioT1DM dataset with one deliberate, safety-driven interpretation:
+
+- **What the model predicts:** glucose 30 minutes ahead, $G(t+6)$, and its clinical risk class (7 bands). Insulin is used as an input: the insulin delivered so far and the insulin scheduled for the next 30 minutes ($I(t+1..t+6)$, from the patient's insulin profile).
+- **What it does not do:** it never suggests an insulin dose. As clarified by the instructor, pharmacological insulin dosing is strictly the physician's responsibility, so the SaaS acts as an Early Warning System for imminent hypo- and hyperglycaemia.
+- **What the patient enters:** only the carbohydrates of a meal; glucose readings come from the CGM sensor, simulated in this demo by replaying the dataset.
 
 ### System Architecture: Zone Separation & Least Privilege (`attach/arch.pdf`)
 
@@ -275,22 +266,20 @@ By default (`-TargetHost internal`), the script opens a `kubectl port-forward` t
 
 ## 4. Service Level Agreement (SLA) & Capacity Planning
 
-The official assignment specifies operational availability windows based on project domain:
-- **Operating Uptime:**
-  - *Option 1 (Diabetes):* 6:00 AM to 10:00 PM daily, **7 days a week**.
-  - *Options 2 & 3 (Parkinson / Alzheimer):* 8:00 AM to 6:00 PM daily, **Monday – Friday**.
+The official assignment specifies the following service levels for Option 1:
+- **Operating Uptime:** 6:00 AM to 10:00 PM daily, **7 days a week** (16 hours/day).
 - **Customer Base:** Approximately **50,000 registered patients/users**.
 - **Peak Load:** Up to **5,000 requests per minute** (as defined by the assignment; this does not mean 5,000 simultaneous requests).
 - **Target Throughput:** $\frac{5000 \text{ req}}{60 \text{ s}} \approx \mathbf{83.33 \text{ RPS}}$ (Requests Per Second).
 - **Response Time (Latency):** $\le \mathbf{1.0 \text{ second}}$ per request.
-- **Required Availability:** $\ge \mathbf{99.5\%}$ of operating time, to be assessed over an appropriate period.
+- **Required Availability:** $\ge \mathbf{99.5\%}$ of operating time. Over a month of 30 operating days (480 hours) this leaves an error budget of about **2.4 hours**; measured per single day (16 hours) it would be only 4.8 minutes, which a single 30-minute outage would already exceed. Availability is therefore assessed on a monthly window, which is the only one consistent with the 30-minute maximum outage.
 - **Outage Tolerance:** Maximum single outage 30 minutes, average recovery time (MTTR) $\le \mathbf{3 \text{ minutes}}$.
 
 ### Key Engineering Decisions:
 1. **FastAPI + Uvicorn + ONNX Runtime:**
    Exporting the neural graph from PyTorch to standard ONNX enables high-performance execution on CPU via ONNX Runtime C++, substantially reducing runtime memory overhead compared to bundling the full PyTorch training framework in production and ensuring response times well within the SLA target (< 1.0 s).
 2. **Kubernetes Multi-Node Pod Resilience:**
-   Distributing 3 pod replicas across 2 worker nodes using `podAntiAffinity` (preferred) enhances application fault tolerance. Combining PodDisruptionBudget (PDB with `minAvailable: 2`) and zero-downtime RollingUpdate (`maxSurge: 1`, `maxUnavailable: 0`) guarantees continuous availability and satisfies the 99.5% uptime requirement.
+   Distributing 3 pod replicas across 2 worker nodes using `podAntiAffinity` (preferred) enhances application fault tolerance. The PodDisruptionBudget (`minAvailable: 2`) protects against voluntary disruptions such as node drains (not against a pod being deleted or crashing), and RollingUpdate (`maxSurge: 1`, `maxUnavailable: 0`) replaces one instance at a time. These are designed to meet the 99.5% target; failover and rolling-update behaviour under load have not been measured yet (see [Architecture Alignment Map](docs/mappa_architettura.md)).
 3. **NGINX Ingress Perimeter Security & TLS Termination:**
    Acts as an edge reverse proxy providing per-IP Rate Limiting sized on the 83.33 RPS SLA (API: 10 RPS with 5x burst and 20 connections per IP; static portal: 20 RPS; `/api/auth/login`: 20 requests/min per IP with no burst), `429` responses (`limit-req-status-code`), and per-user limits in the application (120 requests/min per authenticated account, 6 meal declarations/min per patient, 12 login attempts/min per IP and per username, counters shared across replicas on Redis through the `ratelimit_rw` ACL user). The `fullpath` stress test applies a temporary, reported exception (`STRESS_KEEP_LIMITS=1` keeps the real limits), TLS termination on port 443 with self-signed certificate and SAN (`DNS:localhost, IP:127.0.0.1`), mandatory HTTPS redirect (`ssl-redirect: "true"` and `force-ssl-redirect: "true"`), and no custom NGINX snippet annotations (`allow-snippet-annotations=false`, D3). Write methods (`PUT`/`DELETE`) are rejected (`405`) by `frontend/nginx.conf` on `/` and FastAPI routing on `/api/*`.
 

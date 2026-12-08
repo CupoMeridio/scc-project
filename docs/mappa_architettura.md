@@ -1,6 +1,6 @@
 # Mappa di corrispondenza progettazione / implementazione
 
-Data aggiornamento: 27 novembre 2026
+Data aggiornamento: 8 dicembre 2026
 
 ## Criteri di stato
 
@@ -21,6 +21,8 @@ Data aggiornamento: 27 novembre 2026
 | Isolamento del database per ruolo | Sei ruoli PostgreSQL con privilegi dedicati e viste aggregate/pseudonimizzate | Fatto | `k8s/postgres-ha.yaml`; `make verify-db-roles`; `make test-pg` |
 | Vista aggregata manager | Il manager legge solo le viste materializzate `v_manager_*`, rigenerate ogni 5 minuti dal worker tramite la funzione `refresh_manager_views()` (SECURITY DEFINER, eseguibile solo da `saas_worker`); la dashboard mostra quando sono state generate | Fatto | migrazione Alembic, `saas_app/worker.py`, `saas_app/services/manager_service.py`; `make test-pg` |
 | Zona training con dati pseudonimizzati | Trainer legge solo `v_training_cgm_series` tramite ruolo dedicato | Fatto | `k8s/training-cronjob.yaml`; `saas_app/repositories.py` |
+| Export dei dati di training dalla zona dati (§3.5) | Il trainer legge direttamente la vista pseudonimizzata su PostgreSQL (modello pull), invece di ricevere una copia esportata periodicamente e alla registrazione di un nuovo paziente | Divergenza | Il trainer ha quindi un percorso di rete e un ruolo verso il database, limitati alla sola vista |
+| Aggiornamento del modello nei pod ML | Dopo la promozione il trainer chiede a Kubernetes un rollout restart di `diabetes-forecasting-api` (ServiceAccount con solo `get`/`patch` su quel Deployment); il rolling update sostituisce un pod alla volta | Divergenza | Il PDF prevede che i pod ML ricarichino da soli la nuova versione; oggi la zona training ha un permesso, minimo, sull'orchestratore |
 | Training Champion/Challenger | Split temporale, confronto ONNX, soglia di promozione e bootstrap 95% | Fatto | `model/retrain_pipeline.py`; job live mantenuto con Champion 1.0.0 e Challenger 1.0.1 non promosso |
 | Firma del manifesto modello | Manifesto Ed25519; chiave privata nel trainer e pubblica nel pod ML | Fatto | `common/model_signing.py`; test zone |
 | Repository del modello e fail-closed | Versioni immutabili su PVC con puntatore alla versione attiva, pubblicazione autorizzata, verifica hash/firma prima dell'avvio e rollback dell'operatore (`make model-rollback`) | Fatto | `saas_app/model_repo.py`, `k8s/model-repo.yaml`, `app/main.py` |
@@ -30,16 +32,22 @@ Data aggiornamento: 27 novembre 2026
 | Coda CGM | Redis interno con worker dedicato e ack/retry/DLQ | Parziale | `saas_app/worker.py`, `saas_app/queue_client.py`; Redis non ancora HA |
 | Autenticazione dispositivi CGM | Chiavi casuali conservate solo come hash; limite di frequenza | Fatto | `saas_app/models.py`, `saas_app/routers/ingestion.py`, `saas_app/auth.py` |
 | Ingestione sensori | Mantiene D2: endpoint interno, non esposto dall'Ingress | Fatto | `k8s/ingress.yaml`, `k8s/networkpolicy.yaml` |
+| Componente di ingestione nella DMZ che si limita ad accodare | Il servizio di ingestione accoda su Redis, ma per riconoscere il dispositivo legge la tabella `devices` su PostgreSQL (ruolo `saas_ingest`, sole colonne necessarie) e, senza Redis configurato, scrive direttamente nel database | Divergenza | Il PDF vuole la DMZ senza accesso al database; versione ridotta possibile: la DMZ accoda anche l'hash della chiave e il worker verifica il dispositivo prima di salvare |
 | Cifratura backup | X25519 + HKDF-SHA256 + AES-256-GCM; chiave privata fuori dal cluster | Fatto | `saas_app/backup_crypto.py`; `make verify-backup` |
 | Riproducibilità del deploy | Ogni esecuzione di `make deploy` o `deploy_k8s.ps1` elimina e ricrea il cluster, senza riutilizzare dati, PVC, Secret o password DB | Fatto | `scripts/deploy_k8s.sh`, `scripts/deploy_k8s.ps1`; perdita completa dello stato applicativo prevista |
 | TLS interno | TLS su tutti e 7 i servizi interni (CA `internal-ca`), backend Ingress HTTPS (`backend-protocol: HTTPS`) e PostgreSQL `sslmode=verify-full` | Fatto | `scripts/deploy_k8s.sh`, `k8s/ingress.yaml`, `k8s/postgres-ha.yaml`, `k8s/redis.yaml` |
-| Audit append-only | Trigger SQL impedisce UPDATE, DELETE e TRUNCATE | Fatto | migrazione Alembic; `make test-pg`; `make verify-db-roles` |
+| Audit append-only | Trigger SQL impedisce UPDATE, DELETE e TRUNCATE | Fatto | migrazione Alembic; `make test-pg`; `make verify-db-roles`; protegge dai servizi applicativi, non dall'amministratore del database, che può rimuovere il trigger (in produzione: catena di hash e copia dei log fuori dal database) |
+| Firewall esterno e firewall interno | Ingress NGINX come unico punto d'ingresso (TLS, rate limit, verifica IAM) e NetworkPolicy `default-deny` con allowlist per zona come filtro interno a livello di rete (L3/L4), più TLS su tutti i servizi interni | Parziale | Non ci sono due firewall distinti come nel PDF: il secondo è realizzato con NetworkPolicy, senza controllo applicativo (L7) tra le zone interne |
 | Controllo freschezza CGM | Dati assenti, troppo vecchi o non consecutivi producono `NO_RECENT_DATA` | Fatto | `saas_app/services/patient_service.py` |
 | Monitoraggio SLA | `/metrics` per pod ML e dashboard Manager | Parziale | manca alerting automatico; nessun monitor esterno persistente |
+| Failover e aggiornamenti senza interruzione | Repliche multiple, anti-affinity, PDB e rolling update `maxUnavailable: 0`; PostgreSQL con standby (CloudNativePG) | Da verificare su infrastruttura | Non ancora misurati sotto carico: kill di un pod applicativo, del primary PostgreSQL e di un nodo, e rolling update con `wrk` in parallelo. Il PDB protegge solo dalle interruzioni volontarie (drain), non dal crash o dalla cancellazione di un pod |
 | Storage time series separato | PostgreSQL operativo unico con indice temporale e ruoli separati | Non realizzabile su KinD / miglioramento dichiarato | La separazione fisica può essere introdotta in produzione con partizionamento o TimescaleDB |
 | Ingestione pubblica da Internet | Mantenuta solo interna perché D2 è esplicita e la demo usa simulatori | Divergenza motivata | Evita esposizione inutile di un dispositivo medico privo di mTLS hardware |
-| Storage dati cifrato a riposo | Backup cifrati; cifratura del volume dati non verificabile nella demo KinD | Parziale / da produzione | Dichiarata come differenza rispetto al PDF |
-| Coda ad alta disponibilità | Redis attualmente mono-replica | Da verificare / miglioramento futuro | Stato adeguato solo alla risorsa del portatile; Sentinel può essere valutato dopo le prove SLA |
+| Storage dati cifrato a riposo | Backup cifrati (X25519 + AES-256-GCM); il volume di PostgreSQL non è cifrato, perché KinD usa storage locale sul disco dell'host | Parziale / da produzione | Dichiarata come differenza rispetto al PDF; in produzione si usa uno storage class con cifratura del volume |
+| Coda ad alta disponibilità | Redis attualmente mono-replica | Da verificare / miglioramento futuro | Stato adeguato solo alla risorsa del portatile; Sentinel può essere valutato dopo le prove SLA. È un single point of failure: oltre alla coda ospita la revoca dei token (controllo fail-closed) e i contatori di rate limit |
+| Load balancer ridondato | Un solo controller Ingress NGINX su KinD | Non realizzabile su KinD | In KinD il controller è legato alle porte del nodo di controllo; in produzione si usano più repliche dietro un load balancer esterno |
+| Accesso degli amministratori ai dati | Ruoli applicativi separati e backup cifrati con chiave fuori dal cluster; chi ha accesso amministrativo al cluster (`kubectl exec`, superuser PostgreSQL) può però leggere i dati | Limite dichiarato | Il PDF elenca «nessun accesso diretto degli amministratori» tra le contromisure; nella demo a utente singolo su KinD non è garantibile |
+| Multi-tenancy (più centri diabetologici) | Un solo centro: nessuna entità tenant nel modello dati | Limite dichiarato | Il dimensionamento per 50.000 clienti è architetturale; l'isolamento tra centri non è implementato |
 | SLA monitor completo | `/metrics` ML + test ripetuti su servizio ML (3 run fisse + HPA 3→6) e percorso completo Ingress→Clinical→ML→PG (`POST /api/patient/meals`) | Parziale | Manca alerting automatico esterno; prove `wrk` complete in `docs/audit_reports/` (`103.24 RPS`, p99 `883.76 ms` end-to-end; `1674.59 RPS` media ML) |
 | Test browser | Verifica end-to-end via curl/TestClient eseguita (`V1` con `IAM=0`, cambio password, cookie `__Host-scc_session`) | Da verificare | Rendering HTML/JS/Chart.js e flusso interattivo da aprire nel browser |
 
@@ -56,8 +64,15 @@ Data aggiornamento: 27 novembre 2026
 
 ## Scelte divergenti deliberate dal PDF
 
-1. Il load balancer non interroga l'IAM ad ogni richiesta: il routing avviene per path nell'Ingress e la firma JWT viene verificata localmente nei servizi con scadenza breve e revoca JTI.
+1. Il load balancer interroga l'IAM tramite `auth-url`, ma con una cache di 30 secondi per cookie e ruolo invece che a ogni singola richiesta: la disattivazione di un account ha effetto entro 30 secondi. I servizi riverificano comunque localmente la firma del JWT, la scadenza breve e la revoca.
 2. Non viene creato un secondo cluster PostgreSQL in KinD: la separazione è applicata tramite privilegi dedicati, viste e NetworkPolicy. Il PDF è da considerare una raffigurazione target per una produzione su larga scala.
-3. Il training usa un modello pull verso la zona dedicata anziché un endpoint push di export.
-4. L'ingestione CGM resta interna, secondo la decisione D2, con chiavi per dispositivo e port-forward solo per simulazione.
+3. Il training usa un modello pull (il trainer legge la vista pseudonimizzata) anziché ricevere un export dalla zona dati, e l'aggiornamento dei pod ML passa da un rollout restart chiesto dal trainer anziché da un ricaricamento autonomo dei pod.
+4. L'ingestione CGM resta interna, secondo la decisione D2, con chiavi per dispositivo e port-forward solo per simulazione: il sensore è simulato rileggendo il dataset dentro il cluster, quindi non serve esporre l'endpoint a Internet. Il componente di ingestione legge ancora la tabella dei dispositivi (vedi tabella).
 5. Componenti aggiuntivi come Redis Sentinel, cert-manager, service mesh e monitor esterno non vengono introdotti prima della verifica delle risorse disponibili sul portatile.
+6. Il modello prevede la glicemia a 30 minuti e non l'assunzione di insulina indicata dalla traccia: il dosaggio è responsabilità del medico, come chiarito dal docente, e l'insulina programmata entra nel modello come input.
+
+## Verifiche ancora da eseguire sul cluster
+
+- Rate limit dell'Ingress e risposta 429; verifica IAM al load balancer (`auth-url`), compresa la latenza con e senza (`STRESS_NO_GATEWAY_AUTH=1`).
+- Versioni del modello e rollback (`make model-versions`, `make model-rollback`), privilegi per colonna e vista materializzata del manager (`make verify-db-roles`).
+- Failover sotto carico e rolling update senza interruzioni (vedi tabella).
