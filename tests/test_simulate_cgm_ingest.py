@@ -108,3 +108,20 @@ def test_ingest_403_prints_port_forward_hint(fake_server, capsys):
     err = capsys.readouterr().err
     assert "403" in err
     assert "port-forward" in err
+
+
+def test_simulator_replays_only_first_half_of_testing_csv(tmp_path):
+    """Punto 4: il simulatore rilegge solo la parte di replay; la parte held-out resta fuori."""
+    header = [f"G(t-{k})" for k in range(12, 0, -1)] + ["G(t)", "I(t)", "CHO(t)"]
+    for k in range(1, 7):
+        header += [f"I(t+{k})", f"CHO(t+{k})"]
+    header += ["G(t+6)", "RiskClass(t+6)"]
+    csv_path = tmp_path / "591-ws-testing(t+30).csv"
+    lines = [",".join(header)]
+    for i in range(60):
+        lines.append(",".join(["6.0"] * 13 + ["1.0", "0.0"] + ["1.0", "0.0"] * 6 + [str(6.0 + i), "4"]))
+    csv_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    records = sim.load_patient_records(csv_path)
+    assert len(records) == 30
+    assert records[-1]["ground_truth_glucose"] == 6.0 + 29

@@ -25,6 +25,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from common.dataset_split import replay_rows  # noqa: E402
+
 # Fattore di conversione standard glicemico (1 mmol/L = 18.018 mg/dL) allineato all'API
 MMOL_TO_MGDL: float = 18.018
 
@@ -90,13 +92,15 @@ def load_patient_records(
     """
     Legge il file CSV del paziente ed estrae le sequenze temporali del sensore CGM,
     i valori esogeni (insulina e pasti) e i target reali annotati nel dataset.
+    Usa solo la parte di replay del CSV (common/dataset_split.py): la parte held-out
+    resta fuori dal cluster come benchmark.
     """
     if not csv_path.exists():
         raise FileNotFoundError(f"File CSV paziente non trovato: {csv_path}")
 
     records: List[Dict[str, Any]] = []
     with open(csv_path, mode="r", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
+        reader = replay_rows(list(csv.DictReader(f)))
         for idx, row in enumerate(reader):
             if max_steps > 0 and idx >= max_steps:
                 break
@@ -520,8 +524,10 @@ def main() -> None:
         "--split",
         type=str,
         default="testing",
-        choices=["testing", "training"],
-        help="Dataset split da utilizzare (default: testing)"
+        # Solo testing: il Champion è addestrato sui CSV di training, quindi rileggerli nel
+        # cluster li farebbe passare per dati nuovi nel confronto Champion/Challenger (punto 4).
+        choices=["testing"],
+        help="Dataset split da rileggere: solo la parte di replay del CSV di testing"
     )
     parser.add_argument(
         "--endpoint",

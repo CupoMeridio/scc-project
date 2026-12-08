@@ -91,6 +91,15 @@ Il dataset clinico **non** è distribuito con questo repository e **non** è inc
 * **Dove collocarlo (in locale):** nella radice del repository, con questa struttura: `Diabetes/GlucoseClassification/<codice_paziente>/<codice_paziente>-ws-testing(t+30).csv` (e `-ws-training(t+30).csv`). Questo percorso viene letto direttamente da `make train` e `make simulate-cgm`.
 * **Come raggiunge il Seed Job (nel cluster):** [`k8s/kind-config.yaml`](k8s/kind-config.yaml) dichiara `extraMounts`, che mappa la cartella locale `Diabetes/GlucoseClassification/` su `/mnt/ohiot1dm` in ogni nodo KinD. Il Job di seed demo ([`k8s/seed-demo-job.yaml`](k8s/seed-demo-job.yaml)) monta quel percorso in sola lettura e lo legge tramite la variabile d'ambiente `DATASET_DIR`. I volumi `hostPath` ignorano `fsGroup`: i file CSV devono essere leggibili da tutti (es. `chmod -R a+r Diabetes`).
 * **Senza la cartella locale:** `make train` non può essere eseguito e `make seed-demo` crea comunque gli account demo ma registra un avviso e non carica alcuna serie storica CGM.
+* **Cosa è simulato e come si usano gli split (nessun addestramento sul test set):**
+
+  | Dati | Usati da | Entrano nel cluster? |
+  |---|---|---|
+  | CSV `*-ws-training` (primo 80% / ultimo 20%) | `make train`: training e validazione del Champion | No |
+  | `*-ws-testing`, prima metà (**replay**) | Job di seed e `simulate_cgm_patient.py`: la rileggono come sensore CGM e microinfusore di ogni paziente; il CronJob di retraining la vede poi come dati nuovi dei pazienti | Sì |
+  | `*-ws-testing`, seconda metà dopo 18 righe di distacco (**held-out**) | `make train`: `heldout_test_metrics`, il benchmark per il Champion e per ogni modello riaddestrato | Mai |
+
+  La divisione è definita in un solo punto, [`common/dataset_split.py`](common/dataset_split.py). Sensore e microinfusore sono simulati; i pasti del seed sono i pasti reali del dataset e le loro previsioni vengono dal modello in esercizio.
 
 ---
 

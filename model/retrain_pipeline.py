@@ -7,6 +7,12 @@ RUOLO: Pipeline di retraining nella Training Zone con regola Champion vs Challen
 - Separa i dati tramite `trained_until` del Champion: il test set valuta SOLO finestre
   successive a `trained_until` (dati mai visti dal Champion; nella demo sono simulati),
   mentre il Challenger può addestrarsi su storico + porzione iniziale dei nuovi dati.
+- Cosa è simulato (punto 4, common/dataset_split.py): nel cluster entrano solo le righe di
+  replay, cioè la prima metà di ogni CSV `*-ws-testing`, rilette dal seed e dal simulatore
+  di sensore e microinfusore. Il Champion non le ha mai viste (è addestrato sui CSV di
+  training), quindi per il retraining sono dati nuovi. La seconda metà di ogni CSV di
+  testing (held-out) non entra mai nel cluster: nessun Challenger si addestra sul benchmark
+  usato da `train_lstm.py` per `heldout_test_metrics`.
 - Applica bootstrap appaiato sulle finestre di test (IC 95%) prima di promuovere:
     RMSE_gain_CI_lo >= MIN_RMSE_IMPROVEMENT AND Acc_diff_CI_lo >= -MAX_ACC_REGRESSION.
 - Firma il manifest JSON con chiave privata Ed25519 (presente SOLO nella Training Zone).

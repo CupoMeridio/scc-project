@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from common.dataset_split import replay_rows
 from saas_app.auth import generate_device_key, hash_device_key, hash_password
 from saas_app.clinical import (
     FORECAST_STEPS,
@@ -52,17 +53,16 @@ DEMO_PATIENTS: List[Tuple[str, str, int, float]] = [
 
 
 def _load_patient_csv_rows(data_dir: Path, patient_code: str, max_rows: int = 180) -> List[dict]:
+    """
+    Legge al massimo `max_rows` righe dalla sola parte di replay del CSV di testing
+    (common/dataset_split.py): la parte held-out non entra mai nel cluster.
+    """
     csv_path = data_dir / patient_code / f"{patient_code}-ws-testing(t+30).csv"
     if not csv_path.exists():
         return []
-    rows: List[dict] = []
     with open(csv_path, "r", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        for idx, row in enumerate(reader):
-            if idx >= max_rows:
-                break
-            rows.append(row)
-    return rows
+        rows = replay_rows(list(csv.DictReader(f)))
+    return rows[:max_rows]
 
 
 def _is_continuous(prev: dict, row: dict) -> bool:

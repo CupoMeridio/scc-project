@@ -88,7 +88,7 @@ env-auto:
 
 # 2. ADDESTRAMENTO OFFLINE: Esegue lo script Python per allenare la LSTM ed esportare model.onnx
 train:
-	$(PYTHON) model/train_lstm.py
+	PYTHONPATH=. $(PYTHON) model/train_lstm.py
 
 # 3. TEST AUTOMATIZZATI: Esegue pytest con flag -v (verbose: stampa il nome di ogni singolo test e l'esito)
 test:

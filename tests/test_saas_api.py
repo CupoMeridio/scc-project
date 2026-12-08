@@ -1185,8 +1185,9 @@ def test_seed_demo_meals_use_real_model_predictions(tmp_path, monkeypatch):
     """Punto 3: le previsioni dei pasti demo vengono dal modello, non da G(t+6) + bias."""
     from saas_app.clinical import MlPredictResponse
 
+    # 80 righe: il seed legge solo le prime 40 (replay), che contengono entrambi i pasti.
     g = _write_fake_ohio_csv(
-        tmp_path / "data" / "540" / "540-ws-testing(t+30).csv", meals=[(5, 40.0), (20, 30.0)]
+        tmp_path / "data" / "540" / "540-ws-testing(t+30).csv", meals=[(5, 40.0), (20, 30.0)], n_rows=80
     )
     monkeypatch.setattr(saas_settings, "DATASET_DIR", str(tmp_path / "data"))
     calls = []
@@ -1224,6 +1225,8 @@ def test_seed_demo_meals_use_real_model_predictions(tmp_path, monkeypatch):
         assert [m.actual_glucose_30m_mmol for m in meals] == [round(g(11), 2), round(g(26), 2)]
         # Solo il paziente con CSV ha pasti: per gli altri nessun pasto inventato.
         assert db.query(MealPrediction).count() == 2
+        # Punto 4: nel DB entra solo la metà di replay del CSV di testing.
+        assert db.query(CgmReading).filter(CgmReading.patient_id == patient.id).count() == 40
 
     assert [c[0] for c in calls] == ["540", "540"]
     # Il secondo pasto include la coda del primo, come nel CSV (CHO(t) > 0 alla riga 20).
@@ -1253,3 +1256,16 @@ def test_seed_without_ml_service_creates_no_meals(tmp_path, monkeypatch):
         )
         assert db.query(MealPrediction).count() == 0
         assert db.query(CgmReading).count() > 0
+
+
+def test_replay_and_heldout_rows_are_disjoint_with_gap():
+    """Punto 4: la parte di replay (nel cluster) e quella held-out (benchmark) non si toccano."""
+    from common.dataset_split import SPLIT_GAP_ROWS, heldout_rows, replay_rows
+
+    rows = list(range(2734))  # righe del CSV di testing del paziente 540
+    replay, heldout = replay_rows(rows), heldout_rows(rows)
+    assert replay == rows[:1367]
+    assert heldout[0] - replay[-1] == SPLIT_GAP_ROWS + 1
+    assert heldout[-1] == rows[-1]
+    # 12 righe di storia + 6 di orizzonte: nessuna finestra held-out riusa campioni del replay.
+    assert SPLIT_GAP_ROWS >= 12 + 6

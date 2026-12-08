@@ -83,6 +83,7 @@ DISCARDED_SIGNALS = ["ST(t)", "EA(t)", "HR(t)"]
 # - Classe 6: [10.0, 13.9) -> Iperglicemia Elevata (necessità di monitoraggio)
 # - Classe 7: [13.9, +inf) -> Iperglicemia Grave (rischio chetoacidosi diabetica - DKA)
 from common import CLASS_BINS
+from common.dataset_split import heldout_start
 
 BINS = CLASS_BINS
 
@@ -398,7 +399,14 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
     df_val = pd.concat(val_frames, ignore_index=True)
     
     # Caricamento del test set ufficiale (fornito dal professore nei file *-testing)
-    df_test = pd.concat(load_patient_csvs(data_dir, "testing"), ignore_index=True)
+    test_patient_frames = load_patient_csvs(data_dir, "testing")
+    df_test = pd.concat(test_patient_frames, ignore_index=True)
+    # Parte held-out (punto 4, common/dataset_split.py): la seconda metà di ogni CSV di testing
+    # non entra mai nel cluster, quindi nessun Challenger riaddestrato la vede. È il benchmark
+    # su cui confrontare il Champion con qualsiasi modello riaddestrato.
+    df_heldout = pd.concat(
+        [df.iloc[heldout_start(len(df)):] for df in test_patient_frames], ignore_index=True
+    )
     
     print(f"Campioni estratti -> Training: {len(df_train)} | Validazione: {len(df_val)} | Test: {len(df_test)}")
     
@@ -406,6 +414,7 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
     S_train, E_train, y_train, g_now_train, cls_train = extract_features_and_targets(df_train)
     S_val, E_val, y_val, g_now_val, cls_val = extract_features_and_targets(df_val)
     S_test, E_test, y_test, g_now_test, cls_test = extract_features_and_targets(df_test)
+    S_ho, E_ho, y_ho, g_now_ho, cls_ho = extract_features_and_targets(df_heldout)
     
     # -------------------------------------------------------------------------
     # FASE 2: Normalizzazione Statistica (StandardScaler)
@@ -436,6 +445,7 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
     S_train_n, E_train_n = normalize_inputs(S_train, E_train)
     S_val_n, E_val_n = normalize_inputs(S_val, E_val)
     S_test_n, E_test_n = normalize_inputs(S_test, E_test)
+    S_ho_n, E_ho_n = normalize_inputs(S_ho, E_ho)
     
     # -------------------------------------------------------------------------
     # FASE 3: Addestramento della Rete Neurale con PyTorch
@@ -519,6 +529,13 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
     print(f" Modello LSTM -> RMSE: {test_rmse:.3f} mmol/L ({test_rmse * 18.018:.1f} mg/dL) | Acc Classi: {test_acc * 100:.1f}%")
     print(f" Baseline Persistenza -> RMSE: {baseline_rmse:.3f} mmol/L ({baseline_rmse * 18.018:.1f} mg/dL) | Acc Classi: {baseline_acc * 100:.1f}%")
     print("=" * 75)
+
+    ho_rmse, ho_mae, ho_acc, _ = evaluate_model(model, S_ho_n, E_ho_n, y_ho, g_now_ho, cls_ho)
+    ho_baseline_rmse = float(np.sqrt(np.mean(y_ho ** 2)))
+    ho_baseline_acc = float(np.mean(to_class(g_now_ho) == cls_ho))
+    print(f" Held-out (seconda metà del testing, mai nel cluster, {len(y_ho)} finestre) -> "
+          f"RMSE: {ho_rmse:.3f} mmol/L ({ho_rmse * 18.018:.1f} mg/dL) | Acc Classi: {ho_acc * 100:.1f}%")
+    print("=" * 75)
     
     # -------------------------------------------------------------------------
     # FASE 5: Esportazione in Formato ONNX (Open Neural Network Exchange)
@@ -579,6 +596,16 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
             "test_risk_class_accuracy": round(test_acc, 4),
             "baseline_persistence_rmse_mmol_l": round(baseline_rmse, 4),
             "baseline_persistence_accuracy": round(baseline_acc, 4)
+        },
+        # Benchmark held-out: confrontabile con ogni modello riaddestrato nel cluster.
+        "heldout_test_metrics": {
+            "test_rmse_mmol_l": round(ho_rmse, 4),
+            "test_rmse_mg_dl": round(ho_rmse * 18.018, 2),
+            "test_mae_mmol_l": round(ho_mae, 4),
+            "test_risk_class_accuracy": round(ho_acc, 4),
+            "baseline_persistence_rmse_mmol_l": round(ho_baseline_rmse, 4),
+            "baseline_persistence_accuracy": round(ho_baseline_acc, 4),
+            "windows": int(len(y_ho)),
         },
         "scaler": scaler_metadata,
         "risk_classes": CLASS_DESCRIPTIONS,
