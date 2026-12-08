@@ -208,7 +208,7 @@ HPA_LOG=$(mktemp)
 
 {
   echo "=== wrk Stress Test Report (D8/V2) ==="
-  echo "Date (UTC): $(date -u -Is)"
+  echo "Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "Command: wrk -t${THREADS} -c${CONNECTIONS} -d${DURATION} -s ${LUA_SCRIPT} --latency ${WRK_URL}"
   echo "Target mode: ${TARGET_HOST}"
   if [ "$LIMITS_RELAXED" -eq 1 ]; then

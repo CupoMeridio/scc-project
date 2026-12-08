@@ -14,7 +14,7 @@ say() { printf '%s\n' "$*" | tee -a "$REPORT"; }
 
 {
   echo "=== PostgreSQL Least-Privilege Roles & Append-Only Trigger Report (V3) ==="
-  echo "Date (UTC): $(date -u -Is)"
+  echo "Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "Command: $0"
   kubectl get cluster diabetes-pg -n "$NAMESPACE" 2>&1 || true
 } > "$REPORT"

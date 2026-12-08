@@ -56,7 +56,7 @@ The official project assignment defines 8 sequential tasks. The table below maps
 | **Task A** | Train an ML model offline | `make train` | `.\venv\Scripts\python.exe model/train_lstm.py` | [`model/train_lstm.py`](model/train_lstm.py) |
 | **Task B** | Save final model & build Web App for inference | `make test` | `.\venv\Scripts\pytest.exe tests/ -v` | [`app/main.py`](app/main.py), [`app/schemas.py`](app/schemas.py) |
 | **Task C** | Containerize the Web App and serve on Docker Desktop | `make build` | `docker build -t diabetes-api:1.0.0 -f docker/Dockerfile .` | [`docker/Dockerfile`](docker/Dockerfile), [`docker/Dockerfile.saas`](docker/Dockerfile.saas), [`docker/Dockerfile.frontend`](docker/Dockerfile.frontend) |
-| **Task D & E** | Scan and patch CVE vulnerabilities using Docker Scout | `make scan` | `docker scout cves diabetes-api:1.0.0` | [`docker/Dockerfile`](docker/Dockerfile) |
+| **Task D & E** | Scan and patch CVE vulnerabilities using Docker Scout | `make scan` | `docker scout cves diabetes-api:1.0.0` (requires `docker login`) | [`docs/report_sicurezza_immagini.md`](docs/report_sicurezza_immagini.md) |
 | **Task F** | Create a Kubernetes cluster with 1 control node and 2+ workers | `make cluster-up` | `.\scripts\deploy_k8s.ps1` | [`k8s/kind-config.yaml`](k8s/kind-config.yaml) |
 | **Task G** | Benchmark `wrk` and automated SLA verification on Linux/macOS | `make stress-test` | `.\scripts\run_stress_test.ps1` | [`scripts/run_stress_test.sh`](scripts/run_stress_test.sh), [`scripts/test_predict.lua`](scripts/test_predict.lua) |
 | **Task H** | Deploy the final Web App on the Kubernetes cluster | `make deploy` | `.\scripts\deploy_k8s.ps1` | [`k8s/deployment.yaml`](k8s/deployment.yaml), [`k8s/ingress.yaml`](k8s/ingress.yaml) |
@@ -67,7 +67,7 @@ The official project assignment defines 8 sequential tasks. The table below maps
 
 ### Technical System Prerequisites
 Ensure the host environment satisfies the following minimum prerequisites prior to execution:
-* **Tools:** Docker (Docker Desktop on macOS/Windows, Docker CE on Linux) with the **Docker Scout** CLI plugin, **KinD** v0.25, **kubectl**, **wrk**, **jq**, `make`, `git`, `curl`, and Python **3.14** with `venv` support (`python3.14` on Linux/macOS, `py -3.14` on Windows). Docker images already include Python 3.14.
+* **Tools:** Docker (Docker Desktop on macOS/Windows, Docker CE on Linux) with the **Docker Scout** CLI plugin, **KinD** (tested with v0.33), **kubectl**, **wrk**, **jq**, `make`, `git`, `curl`, and Python **3.14** with `venv` support (`python3.14` on Linux/macOS, `py -3.14` on Windows). Docker images already include Python 3.14.
 * **Install them with your package manager**, for example:
   * **macOS (Homebrew):** `brew install python@3.14 kind kubectl wrk jq` and `brew install --cask docker`.
   * **Debian/Ubuntu:** `sudo apt install python3-venv wrk jq curl`, plus Docker CE from the [official Docker repository](https://docs.docker.com/engine/install/debian/), [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/), [KinD](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) and the [Docker Scout CLI](https://github.com/docker/scout-cli). Add your user to the `docker` group (`sudo usermod -aG docker $USER`, then `newgrp docker`).

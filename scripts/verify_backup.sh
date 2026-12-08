@@ -38,7 +38,7 @@ say() { printf '%s\n' "$*" | tee -a "$REPORT"; }
 
 {
   echo "=== Asymmetric Encrypted Backup & Restore Verification (V3 / V6) ==="
-  echo "Date (UTC): $(date -u -Is)"
+  echo "Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "Command: $0"
 } > "$REPORT"
 

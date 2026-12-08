@@ -27,6 +27,15 @@ WORKDIR /app
 RUN addgroup --system --gid 10001 appgroup && \
     adduser --system --uid 10001 --ingroup appgroup --home /home/appuser appuser
 
+# pip non serve a runtime e porta con sé copie vulnerabili di msgpack, urllib3 e setuptools
+# (6 CVE HIGH da Docker Scout); apt-get upgrade applica le patch di sicurezza Debian
+# (es. OpenSSL) non ancora incluse nell'immagine base: vedi docker/Dockerfile.
+RUN apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
+    rm -rf /var/lib/apt/lists/* && \
+    python3 -m pip uninstall -y pip && \
+    rm -rf /usr/local/lib/python3.14/ensurepip/_bundled
+
 COPY --from=builder --chown=appuser:appgroup /root/.local /home/appuser/.local
 # alembic.ini + saas_app (con migrations/) servono al Job di migrazione/seed.
 # model/model* fornisce i pesi baseline al Model Repository quando il PVC è vuoto.

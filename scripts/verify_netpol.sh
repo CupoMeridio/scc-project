@@ -22,7 +22,7 @@ mkdir -p "$REPORT_DIR"
 say() { printf '%s\n' "$*" | tee -a "$REPORT"; }
 say_cmd() { printf '%s\n' "$*" | tee -a "$REPORT"; }
 
-say "=== Verifica enforcement NetworkPolicy per Zone | $(date -Is) | namespace=${NAMESPACE} ==="
+say "=== Verifica enforcement NetworkPolicy per Zone | $(date -u +%Y-%m-%dT%H:%M:%SZ) | namespace=${NAMESPACE} ==="
 
 say ""
 say "[+] Versione kind:"

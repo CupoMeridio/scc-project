@@ -66,6 +66,21 @@ WORKDIR /app
 RUN addgroup --system --gid 10001 appgroup && \
     adduser --system --uid 10001 --ingroup appgroup --home /home/appuser appuser
 
+# RIMOZIONE DI PIP DALL'IMMAGINE FINALE (punto E della traccia, report Docker Scout):
+# l'immagine base python:slim include pip, che contiene copie proprie di msgpack, urllib3 e
+# setuptools (pip/_vendor) con 6 CVE HIGH. Le dipendenze sono già installate nello stadio
+# builder e a runtime pip non serve: rimuoverlo elimina le CVE e impedisce di installare
+# pacchetti dentro un container compromesso. Si toglie anche la wheel di ensurepip.
+# PATCH DI SICUREZZA DEL SISTEMA OPERATIVO: l'immagine base resta fissata per digest, ma
+# Debian pubblica le correzioni (es. OpenSSL 3.5.10, 3 CVE HIGH) prima che l'immagine
+# python:slim venga ricostruita. apt-get upgrade applica solo gli aggiornamenti ufficiali
+# di Debian 13 (stable-security) e poi si cancella l'indice apt per non lasciarlo nell'immagine.
+RUN apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
+    rm -rf /var/lib/apt/lists/* && \
+    python3 -m pip uninstall -y pip && \
+    rm -rf /usr/local/lib/python3.14/ensurepip/_bundled
+
 # COPY --from=builder ...: Preleva file generati nello stadio 'builder'!
 # Copia la cartella /root/.local (dove pip ha installato FastAPI e ONNX Runtime) dentro /home/appuser/.local.
 # --chown=appuser:appgroup: Assegna immediatamente la proprietà dei file all'utente non-root.

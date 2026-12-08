@@ -107,7 +107,7 @@ scan:
 	  REPORT="docs/audit_reports/scout_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
 	  { \
 	    echo "=== Docker Scout CVE Report (D8) ==="; \
-	    echo "Date (UTC): $$(date -u -Is)"; \
+	    echo "Date (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	    echo "Images: $(IMAGE_NAME) $(SAAS_IMAGE_NAME) $(FRONTEND_IMAGE_NAME) $(TRAINER_IMAGE_NAME)"; \
 	    for img in $(IMAGE_NAME) $(SAAS_IMAGE_NAME) $(FRONTEND_IMAGE_NAME) $(TRAINER_IMAGE_NAME); do \
 	      echo ""; \
@@ -245,7 +245,7 @@ retrain:
 	  kubectl wait --for=condition=complete job/diabetes-model-trainer-manual --timeout=600s; \
 	  { \
 	    echo "=== Model Retrain & Champion/Challenger Report (V3/V4) ==="; \
-	    echo "Date (UTC): $$(date -u -Is)"; \
+	    echo "Date (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	    echo "Command: kubectl create job --from=cronjob/diabetes-model-trainer diabetes-model-trainer-manual"; \
 	    echo "--- ML Deployment After Job ---"; \
 	    kubectl get deployment diabetes-forecasting-api -o wide; \
@@ -267,7 +267,7 @@ model-rollback:
 	  REPORT="docs/audit_reports/model_rollback_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
 	  { \
 	    echo "=== Model Rollback Report ==="; \
-	    echo "Date (UTC): $$(date -u -Is)"; \
+	    echo "Date (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	    kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo rollback $(if $(MODEL_VERSION),--to $(MODEL_VERSION)); \
 	    kubectl rollout restart deployment/diabetes-forecasting-api; \
 	    kubectl rollout status deployment/diabetes-forecasting-api --timeout=180s; \
