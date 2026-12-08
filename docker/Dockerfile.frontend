@@ -11,6 +11,7 @@ COPY --chown=101:101 frontend/index.html /usr/share/nginx/html/index.html
 COPY --chown=101:101 frontend/patient.html /usr/share/nginx/html/patient.html
 COPY --chown=101:101 frontend/doctor.html /usr/share/nginx/html/doctor.html
 COPY --chown=101:101 frontend/manager.html /usr/share/nginx/html/manager.html
+COPY --chown=101:101 frontend/change-password.html /usr/share/nginx/html/change-password.html
 COPY --chown=101:101 frontend/css/ /usr/share/nginx/html/css/
 COPY --chown=101:101 frontend/js/ /usr/share/nginx/html/js/
 COPY --chown=101:101 frontend/vendor/ /usr/share/nginx/html/vendor/
