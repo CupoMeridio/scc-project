@@ -122,7 +122,8 @@ try {
         -keyout $caKey -out $caCrt `
         -subj "/CN=scc-internal-ca/O=DiabetesInternal" `
         -addext "basicConstraints=critical,CA:TRUE" `
-        -addext "keyUsage=critical,keyCertSign,cRLSign" 2>$null
+        -addext "keyUsage=critical,keyCertSign,cRLSign" `
+        -addext "subjectKeyIdentifier=hash" 2>$null
     kubectl create configmap internal-ca "--from-file=ca.crt=$caCrt" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
 
     function Issue-InternalCert {
@@ -131,7 +132,7 @@ try {
         $srvCsr = Join-Path $tmpTlsDir "$SecretName.csr"
         $srvCrt = Join-Path $tmpTlsDir "$SecretName.crt"
         $extFile = Join-Path $tmpTlsDir "$SecretName.ext"
-        "subjectAltName=$San`nextendedKeyUsage=serverAuth`nbasicConstraints=CA:FALSE" | Set-Content -Path $extFile -Encoding ASCII
+        "subjectAltName=$San`nextendedKeyUsage=serverAuth`nbasicConstraints=CA:FALSE`nsubjectKeyIdentifier=hash`nauthorityKeyIdentifier=keyid:always" | Set-Content -Path $extFile -Encoding ASCII
         & $opensslCmd req -newkey rsa:2048 -nodes -keyout $srvKey -out $srvCsr -subj "/CN=$Cn/O=DiabetesInternal" 2>$null
         & $opensslCmd x509 -req -in $srvCsr -CA $caCrt -CAkey $caKey -CAcreateserial -out $srvCrt -days 365 -extfile $extFile 2>$null
         kubectl delete secret $SecretName --ignore-not-found | Out-Null

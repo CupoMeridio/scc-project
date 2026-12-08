@@ -681,6 +681,13 @@ def test_cgm_ingestion_idempotency(saas_env):
     # Timestamp valido (now)
     from datetime import datetime, timezone
     ts = datetime.now(timezone.utc).isoformat()
+
+    # Il seed può già contenere letture con gli stessi valori: si conta solo la differenza.
+    def _count(value):
+        with SessionLocal() as db:
+            return db.query(CgmReading).filter(CgmReading.glucose_mmol == value).count()
+
+    baseline_68, baseline_71 = _count(6.8), _count(7.1)
     r1 = client.post(
         "/api/cgm/ingest",
         json={"patient_code": "591", "glucose_mmol": 6.8, "insulin_u": 1.0, "insulin_next_u": [1.0] * 6, "cho_rate": 0.0, "recorded_at": ts},
@@ -696,11 +703,8 @@ def test_cgm_ingestion_idempotency(saas_env):
     assert r2.status_code == 201
     assert r2.json()["status"] == "duplicate"
 
-    with SessionLocal() as db:
-        rows = db.query(CgmReading).filter(CgmReading.glucose_mmol == 7.1).all()
-        assert len(rows) == 0  # il secondo non ha sovrascritto
-        rows_orig = db.query(CgmReading).filter(CgmReading.glucose_mmol == 6.8).all()
-        assert len(rows_orig) == 1
+    assert _count(7.1) == baseline_71  # il secondo non ha sovrascritto
+    assert _count(6.8) == baseline_68 + 1  # il primo è stato salvato una sola volta
 
 
 def test_seed_device_keys_are_random_and_only_hashed(tmp_path):

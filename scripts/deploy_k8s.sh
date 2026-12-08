@@ -90,7 +90,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
   -keyout "${TMP_TLS_DIR}/ca.key" -out "${TMP_TLS_DIR}/ca.crt" \
   -subj "/CN=scc-internal-ca/O=DiabetesInternal" \
   -addext "basicConstraints=critical,CA:TRUE" \
-  -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+  -addext "keyUsage=critical,keyCertSign,cRLSign" \
+  -addext "subjectKeyIdentifier=hash" 2>/dev/null
 
 kubectl create configmap internal-ca \
   --from-file=ca.crt="${TMP_TLS_DIR}/ca.crt" \
@@ -100,13 +101,16 @@ issue_internal_cert() {
   local secret_name="$1"
   local cn="$2"
   local san="$3"
+  # SKI/AKI espliciti: Python 3.14 verifica X.509 in modo rigoroso e rifiuta i
+  # certificati senza Authority Key Identifier. OpenSSL 3 li aggiunge da solo,
+  # LibreSSL (default su macOS) no.
   openssl req -newkey rsa:2048 -nodes \
     -keyout "${TMP_TLS_DIR}/${secret_name}.key" -out "${TMP_TLS_DIR}/${secret_name}.csr" \
     -subj "/CN=${cn}/O=DiabetesInternal" 2>/dev/null
   openssl x509 -req -in "${TMP_TLS_DIR}/${secret_name}.csr" \
     -CA "${TMP_TLS_DIR}/ca.crt" -CAkey "${TMP_TLS_DIR}/ca.key" -CAcreateserial \
     -out "${TMP_TLS_DIR}/${secret_name}.crt" -days 365 \
-    -extfile <(printf "subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n" "$san") 2>/dev/null
+    -extfile <(printf "subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n" "$san") 2>/dev/null
   kubectl delete secret "$secret_name" --ignore-not-found >/dev/null 2>&1 || true
   kubectl create secret tls "$secret_name" \
     --cert="${TMP_TLS_DIR}/${secret_name}.crt" --key="${TMP_TLS_DIR}/${secret_name}.key" >/dev/null
