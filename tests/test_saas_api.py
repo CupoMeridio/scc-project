@@ -493,12 +493,18 @@ def test_no_recent_data_uses_null_and_is_excluded_from_stats(saas_env):
     assert body["forecasted_glucose_mmol_l"] is None
     assert body["forecasted_glucose_mg_dl"] is None
     assert body["risk_class"] is None
+    # RF07: il flag al medico è previsto solo per iper e ipoglicemia previste.
+    assert body["doctor_flag"] is False
 
     history = p_client.get("/api/patient/history?range=week").json()
     record = next(m for m in history["meals"] if m["outcome_code"] == "NO_RECENT_DATA")
     assert record["current_glucose_mmol"] is None
     assert record["forecasted_glucose_mmol"] is None
     assert record["risk_class"] is None
+    assert record["doctor_flag"] is False
+    # Il medico non riceve segnalazioni per un pasto senza previsione (RF07).
+    listed = next(p for p in doctor.get("/api/doctor/patients").json() if p["patient_code"] == "888")
+    assert listed["active_flags_count"] == 0
 
     # Il record NO_RECENT_DATA non entra nelle statistiche aggregate del manager.
     after = manager.get("/api/manager/dashboard").json()

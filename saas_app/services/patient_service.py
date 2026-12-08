@@ -278,6 +278,8 @@ def declare_meal(
         outcome_code, outcome_msg = _NO_RECENT_DATA_OUTCOME
         # Nessun dato del sensore: si salva il pasto con valori nulli (non 0.0) e
         # classe di rischio nulla, così nessuna statistica li conta come reali (N5).
+        # Nessun flag al medico: RF07 lo prevede solo per iper e ipoglicemia previste,
+        # e qui non esiste una previsione.
         meal_record = _save_meal_and_audit(
             db,
             current_user,
@@ -288,7 +290,7 @@ def declare_meal(
             risk_class=None,
             outcome_code=outcome_code,
             outcome_msg=outcome_msg,
-            doctor_flag=True,
+            doctor_flag=False,
             model_version="none",
             request_id=request_id,
         )
@@ -304,7 +306,7 @@ def declare_meal(
             risk_class=None,
             outcome_code=outcome_code,
             outcome_message=outcome_msg,
-            doctor_flag=True,
+            doctor_flag=meal_record.doctor_flag,
             model_version="none",
         )
 
