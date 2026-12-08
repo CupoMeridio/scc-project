@@ -4,7 +4,8 @@ RUOLO: Logica di dominio del Center Manager — statistiche aggregate via viste 
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, List
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
 
 from fastapi import Request
 from sqlalchemy import text
@@ -17,13 +18,20 @@ from saas_app.schemas import ManagerDashboardResponse, PodMetricSummary, WeeklyI
 _METRICS_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ml-metrics")
 
 
+def _as_datetime(value) -> Optional[datetime]:
+    """generated_at arriva come datetime da PostgreSQL e come testo da SQLite."""
+    if value is None or isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(str(value)).replace(tzinfo=timezone.utc)
+
+
 def _stats_from_views(db: Session) -> dict:
     """Legge esclusivamente dalle viste aggregate (percorso unico in test e produzione, V5)."""
     ov = db.execute(
         text(
             "SELECT total_patients, total_doctors, total_meals_predictions, "
             "total_flagged_events, total_interventions, interventions_by_model_error, "
-            "interventions_by_patient_behavior, avg_prediction_mae_mmol, meals_last_30_days "
+            "interventions_by_patient_behavior, avg_prediction_mae_mmol, meals_last_30_days, generated_at "
             "FROM v_manager_overview"
         )
     ).mappings().one()
@@ -72,6 +80,7 @@ def _stats_from_views(db: Session) -> dict:
         "avg_meals_per_patient_per_day": round(avg_meals_per_day, 2),
         "weekly_interventions": weekly,
         "aggregated_risk_distribution": risk_dist,
+        "aggregates_generated_at": _as_datetime(ov["generated_at"]),
     }
 
 

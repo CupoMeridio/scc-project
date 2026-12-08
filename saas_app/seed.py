@@ -23,6 +23,7 @@ from saas_app.clinical import (
     hovorka_cho_rate,
     map_prediction_to_outcome,
 )
+from saas_app import repositories as repo
 from saas_app.config import saas_settings
 from saas_app.ml_client import MlServiceUnavailableError, call_ml_predict
 from saas_app.models import CgmReading, Device, DoctorProfile, Intervention, MealPrediction, Patient, User
@@ -377,6 +378,10 @@ def _seed_database_locked(
                 )
             )
 
+    db.commit()
+    # La vista aggregata del manager è materializzata: va rigenerata dopo il caricamento,
+    # altrimenti resta vuota fino al primo refresh periodico del worker (punto 12).
+    repo.refresh_manager_views(db)
     db.commit()
     logger.info(f"[✓] Seed iniziale completato: {len(created_patients)} pazienti OhioT1DM caricati.")
     return device_keys

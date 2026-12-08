@@ -482,6 +482,7 @@ def test_no_recent_data_uses_null_and_is_excluded_from_stats(saas_env):
     ).status_code == 200
 
     before = manager.get("/api/manager/dashboard").json()
+    assert before["aggregates_generated_at"] is not None  # punto 12: data della vista aggregata
 
     meal = p_client.post("/api/patient/meals", json={"carbs_g": 45.0})
     assert meal.status_code == 200

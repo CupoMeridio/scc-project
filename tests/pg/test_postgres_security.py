@@ -135,6 +135,8 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
             dash = manager_service.get_dashboard(db, fake_user, fake_req)
             assert dash.total_patients >= 1
             assert dash.total_doctors >= 2
+            # Il seed rigenera la vista aggregata: i conteggi ci sono già e la data è nota.
+            assert dash.aggregates_generated_at is not None
         for forbidden in (
             "SELECT count(*) FROM users",
             "SELECT count(*) FROM doctor_profiles",
@@ -149,6 +151,55 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
             _assert_denied(mgr_engine, forbidden)
     finally:
         mgr_engine.dispose()
+
+    # 1b. Punto 12: vista aggregata MATERIALIZZATA, rigenerata solo dal worker tramite la
+    #     funzione SECURITY DEFINER. Una modifica ai dati operativi non compare al manager
+    #     finché la vista non viene rigenerata.
+    mig_engine0 = _role_engine(migrator_url)
+    wrk_engine0 = _role_engine(_with_role(PG_ADMIN_URL, "saas_worker", role_pws["saas_worker"], dbname))
+    mgr_engine0 = _role_engine(mgr_url)
+    clin_engine0 = _role_engine(_with_role(PG_ADMIN_URL, "saas_clinical", role_pws["saas_clinical"], dbname))
+    try:
+        with mig_engine0.connect() as conn:
+            kinds = dict(conn.execute(text(
+                "SELECT relname, relkind FROM pg_class WHERE relname IN "
+                "('v_manager_overview', 'v_manager_risk_distribution', 'v_manager_weekly_interventions')"
+            )).all())
+            assert kinds == {
+                "v_manager_overview": "m",
+                "v_manager_risk_distribution": "m",
+                "v_manager_weekly_interventions": "m",
+            }
+
+        def manager_counts():
+            with mgr_engine0.connect() as conn:
+                return conn.execute(text(
+                    "SELECT total_interventions, generated_at FROM v_manager_overview"
+                )).one()
+
+        before_count, before_at = manager_counts()
+        with mig_engine0.begin() as conn:
+            pid, did = conn.execute(text("SELECT id, doctor_id FROM patients LIMIT 1")).one()
+            conn.execute(text(
+                "INSERT INTO interventions (patient_id, doctor_id, created_at, intervention_type, cause, notes) "
+                "VALUES (:p, :d, NOW(), 'reminder', 'model_error', 'pg test punto 12')"
+            ), {"p": pid, "d": did})
+        assert manager_counts()[0] == before_count  # vista non ancora rigenerata
+
+        with wrk_engine0.begin() as conn:
+            assert conn.execute(text("SELECT refresh_manager_views()")).scalar_one() is True
+        after_count, after_at = manager_counts()
+        assert after_count == before_count + 1
+        assert after_at > before_at
+
+        # Solo il worker può rigenerarla; il worker non può leggerla; il manager non può rigenerarla.
+        _assert_denied(mgr_engine0, "SELECT refresh_manager_views()")
+        _assert_denied(clin_engine0, "SELECT refresh_manager_views()")
+        _assert_denied(wrk_engine0, "SELECT * FROM v_manager_overview")
+        _assert_denied(mgr_engine0, "REFRESH MATERIALIZED VIEW v_manager_overview")
+    finally:
+        for eng in (mig_engine0, wrk_engine0, mgr_engine0, clin_engine0):
+            eng.dispose()
 
     # 2. saas_clinical: accede al dominio clinico, ZERO accesso a users / revoked_tokens / devices.
     clin_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_clinical", role_pws["saas_clinical"], dbname))

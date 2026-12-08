@@ -160,7 +160,8 @@ def upgrade() -> None:
                    AND outcome_code <> 'NO_RECENT_DATA') AS avg_prediction_mae_mmol,
                 (SELECT COUNT(*) FROM meals_predictions
                  WHERE outcome_code <> 'NO_RECENT_DATA'
-                   AND declared_at >= datetime('now', '-30 days')) AS meals_last_30_days;
+                   AND declared_at >= datetime('now', '-30 days')) AS meals_last_30_days,
+                CURRENT_TIMESTAMP AS generated_at;
         """))
         op.execute(sa.text("""
             CREATE VIEW v_manager_risk_distribution AS
@@ -184,10 +185,15 @@ def upgrade() -> None:
         """))
         return
 
-    # --- Viste PostgreSQL ---
+    # --- Vista aggregata PostgreSQL (punto 12): viste MATERIALIZZATE ---
+    # Il manager legge una copia aggregata generata periodicamente (cloud_flows: "periodically
+    # generated from operational data"), non le tabelle operative a ogni richiesta. NOW() vale
+    # all'istante del refresh e generated_at dice al manager quanto sono recenti i dati.
+    # Gli indici unici servono a REFRESH ... CONCURRENTLY, che non blocca le letture.
     op.execute(sa.text("""
-        CREATE OR REPLACE VIEW v_manager_overview AS
+        CREATE MATERIALIZED VIEW v_manager_overview AS
         SELECT
+            1 AS singleton,
             (SELECT COUNT(*) FROM patients) AS total_patients,
             (SELECT COUNT(*) FROM doctor_profiles) AS total_doctors,
             (SELECT COUNT(*) FROM meals_predictions WHERE outcome_code <> 'NO_RECENT_DATA') AS total_meals_predictions,
@@ -202,10 +208,11 @@ def upgrade() -> None:
                AND outcome_code <> 'NO_RECENT_DATA') AS avg_prediction_mae_mmol,
             (SELECT COUNT(*) FROM meals_predictions
              WHERE outcome_code <> 'NO_RECENT_DATA'
-               AND declared_at >= NOW() - INTERVAL '30 days') AS meals_last_30_days;
+               AND declared_at >= NOW() - INTERVAL '30 days') AS meals_last_30_days,
+            NOW() AS generated_at;
     """))
     op.execute(sa.text("""
-        CREATE OR REPLACE VIEW v_manager_risk_distribution AS
+        CREATE MATERIALIZED VIEW v_manager_risk_distribution AS
         SELECT risk_class, COUNT(*) AS cnt
         FROM meals_predictions
         WHERE risk_class BETWEEN 1 AND 7
@@ -213,7 +220,7 @@ def upgrade() -> None:
         GROUP BY risk_class;
     """))
     op.execute(sa.text("""
-        CREATE OR REPLACE VIEW v_manager_weekly_interventions AS
+        CREATE MATERIALIZED VIEW v_manager_weekly_interventions AS
         SELECT
             FLOOR(EXTRACT(EPOCH FROM (NOW() - created_at)) / 604800.0)::int AS week_idx,
             COUNT(*) AS total_interventions,
@@ -224,6 +231,30 @@ def upgrade() -> None:
           AND created_at <= NOW()
         GROUP BY 1;
     """))
+    op.execute(sa.text("CREATE UNIQUE INDEX ux_v_manager_overview ON v_manager_overview (singleton);"))
+    op.execute(sa.text("CREATE UNIQUE INDEX ux_v_manager_risk_distribution ON v_manager_risk_distribution (risk_class);"))
+    op.execute(sa.text("CREATE UNIQUE INDEX ux_v_manager_weekly_interventions ON v_manager_weekly_interventions (week_idx);"))
+    # Solo il proprietario (saas_migrator) può fare REFRESH. La funzione SECURITY DEFINER
+    # espone questa sola operazione al worker, senza dargli accesso alle tabelle aggregate.
+    # L'advisory lock evita refresh sovrapposti quando girano più repliche del worker.
+    op.execute(sa.text("""
+        CREATE OR REPLACE FUNCTION refresh_manager_views() RETURNS boolean
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path = public, pg_temp
+        AS $$
+        BEGIN
+            IF NOT pg_try_advisory_xact_lock(hashtext('refresh_manager_views')) THEN
+                RETURN false;
+            END IF;
+            REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_overview;
+            REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_risk_distribution;
+            REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_weekly_interventions;
+            RETURN true;
+        END;
+        $$;
+    """))
+    op.execute(sa.text("REVOKE ALL ON FUNCTION refresh_manager_views() FROM PUBLIC;"))
 
     train_salt = os.getenv("TRAINING_PSEUDO_SALT", "default-training-pseudo-salt-override-in-k8s")
     bind.execute(sa.text("SELECT set_config('app.train_salt', :salt, true)"), {"salt": train_salt})
@@ -315,6 +346,8 @@ def upgrade() -> None:
         "UPDATE (actual_glucose_30m_mmol) ON meals_predictions TO saas_worker;",
         "GRANT SELECT (id, expires_at), DELETE ON revoked_tokens TO saas_worker;",
         "GRANT USAGE, SELECT ON SEQUENCE cgm_readings_id_seq TO saas_worker;",
+        # Rigenera la vista aggregata del manager (punto 12) senza leggerla né possederla.
+        "GRANT EXECUTE ON FUNCTION refresh_manager_views() TO saas_worker;",
     ])
 
     # 6. Training Zone (saas_trainer): SOLO vista pseudonimizzata v_training_cgm_series.
@@ -330,9 +363,10 @@ def downgrade() -> None:
         op.execute(sa.text("DROP TRIGGER IF EXISTS audit_log_no_modification ON audit_logs;"))
         op.execute(sa.text("DROP FUNCTION IF EXISTS prevent_audit_modification();"))
         op.execute(sa.text("DROP VIEW IF EXISTS v_training_cgm_series;"))
-        op.execute(sa.text("DROP VIEW IF EXISTS v_manager_weekly_interventions;"))
-        op.execute(sa.text("DROP VIEW IF EXISTS v_manager_risk_distribution;"))
-        op.execute(sa.text("DROP VIEW IF EXISTS v_manager_overview;"))
+        op.execute(sa.text("DROP FUNCTION IF EXISTS refresh_manager_views();"))
+        op.execute(sa.text("DROP MATERIALIZED VIEW IF EXISTS v_manager_weekly_interventions;"))
+        op.execute(sa.text("DROP MATERIALIZED VIEW IF EXISTS v_manager_risk_distribution;"))
+        op.execute(sa.text("DROP MATERIALIZED VIEW IF EXISTS v_manager_overview;"))
     else:
         op.execute(sa.text("DROP VIEW IF EXISTS v_manager_weekly_interventions;"))
         op.execute(sa.text("DROP VIEW IF EXISTS v_manager_risk_distribution;"))

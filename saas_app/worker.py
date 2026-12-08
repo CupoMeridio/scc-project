@@ -67,6 +67,20 @@ def _cleanup_revoked_tokens() -> None:
         logger.error("Pulizia dei token revocati fallita: %s", exc)
 
 
+def _refresh_manager_views() -> None:
+    """Rigenera la vista aggregata del manager (punto 12): il manager non legge mai i dati operativi."""
+    try:
+        with SessionLocal() as db:
+            done = repo.refresh_manager_views(db)
+            db.commit()
+        if done:
+            logger.info("[✓] Vista aggregata del manager rigenerata.")
+        else:
+            logger.info("Vista aggregata già in rigenerazione su un'altra replica.")
+    except Exception as exc:  # pragma: no cover - solo diagnostico
+        logger.error("Rigenerazione della vista aggregata fallita: %s", exc)
+
+
 def process_raw_message(raw_payload: str) -> None:
     data, _attempt = decode_envelope(raw_payload)
     req = CgmIngestRequest.model_validate(data)
@@ -89,6 +103,8 @@ def main() -> None:
     recover_inflight(client)
     _cleanup_revoked_tokens()
     last_maintenance = time.monotonic()
+    _refresh_manager_views()
+    last_view_refresh = time.monotonic()
     _heartbeat()
     logger.info("[✓] Ingestion Worker avviato in ascolto su coda '%s'.", saas_settings.REDIS_QUEUE_NAME)
 
@@ -97,6 +113,9 @@ def main() -> None:
         if time.monotonic() - last_maintenance >= _MAINTENANCE_INTERVAL_SECONDS:
             _cleanup_revoked_tokens()
             last_maintenance = time.monotonic()
+        if time.monotonic() - last_view_refresh >= saas_settings.MANAGER_VIEW_REFRESH_SECONDS:
+            _refresh_manager_views()
+            last_view_refresh = time.monotonic()
         try:
             raw_payload = claim_for_processing(client, timeout=5)
         except Exception as exc:

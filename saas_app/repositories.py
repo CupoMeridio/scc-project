@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import delete, desc, func, select, update
+from sqlalchemy import delete, desc, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -338,6 +338,17 @@ def backfill_meal_ground_truth(
             .execution_options(synchronize_session=False)
         )
     return len(ids)
+
+
+def refresh_manager_views(db: Session) -> bool:
+    """
+    Rigenera la vista aggregata del manager (punto 12). Su PostgreSQL chiama la funzione
+    SECURITY DEFINER `refresh_manager_views()`; ritorna False se un'altra replica la sta già
+    rigenerando. Su SQLite (test) le viste sono normali e sempre aggiornate: nessuna azione.
+    """
+    if db.get_bind().dialect.name != "postgresql":
+        return True
+    return bool(db.execute(text("SELECT refresh_manager_views()")).scalar_one())
 
 
 def revoke_jti(db: Session, jti: str, expires_at: datetime) -> None:

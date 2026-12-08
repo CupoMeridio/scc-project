@@ -19,7 +19,7 @@ Data aggiornamento: 27 novembre 2026
 | Verifica dell'identità e del ruolo | JWT Ed25519 verificati localmente da Clinical e Manager; cookie HttpOnly | Fatto | `saas_app/auth.py`, `saas_app/routers/auth.py`; test SaaS |
 | IAM raggiungibile solo dal load balancer | Manager non ha credenziali o rete verso IAM; Clinical usa solo provisioning dedicato | Fatto | `k8s/networkpolicy.yaml`; report NetworkPolicy |
 | Isolamento del database per ruolo | Sei ruoli PostgreSQL con privilegi dedicati e viste aggregate/pseudonimizzate | Fatto | `k8s/postgres-ha.yaml`; `make verify-db-roles`; `make test-pg` |
-| Vista aggregata manager | Il manager legge solo le viste `v_manager_*` | Fatto | `saas_app/services/manager_service.py`; test PostgreSQL |
+| Vista aggregata manager | Il manager legge solo le viste materializzate `v_manager_*`, rigenerate ogni 5 minuti dal worker tramite la funzione `refresh_manager_views()` (SECURITY DEFINER, eseguibile solo da `saas_worker`); la dashboard mostra quando sono state generate | Fatto | migrazione Alembic, `saas_app/worker.py`, `saas_app/services/manager_service.py`; `make test-pg` |
 | Zona training con dati pseudonimizzati | Trainer legge solo `v_training_cgm_series` tramite ruolo dedicato | Fatto | `k8s/training-cronjob.yaml`; `saas_app/repositories.py` |
 | Training Champion/Challenger | Split temporale, confronto ONNX, soglia di promozione e bootstrap 95% | Fatto | `model/retrain_pipeline.py`; job live mantenuto con Champion 1.0.0 e Challenger 1.0.1 non promosso |
 | Firma del manifesto modello | Manifesto Ed25519; chiave privata nel trainer e pubblica nel pod ML | Fatto | `common/model_signing.py`; test zone |

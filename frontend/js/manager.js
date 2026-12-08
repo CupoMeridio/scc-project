@@ -21,6 +21,10 @@ async function loadManagerDashboard() {
     `Pazienti: ${d.total_patients} | Medici: ${d.total_doctors} | Regolarità: ${d.avg_meals_per_patient_per_day}/gg`;
   document.getElementById("kpiLatency").textContent = d.service_available ? `${d.avg_ml_latency_ms.toFixed(2)} ms` : "N/D";
   document.getElementById("kpiSla").textContent = d.service_available ? `${d.overall_sla_compliance_rate.toFixed(1)}%` : "0.0% (Offline)";
+  // Le statistiche vengono da una vista aggregata rigenerata periodicamente (punto 12).
+  document.getElementById("aggregatesGeneratedAt").textContent = d.aggregates_generated_at
+    ? `Statistiche aggregate generate il ${formatDateTime(d.aggregates_generated_at)} (aggiornate ogni 5 minuti).`
+    : "Statistiche aggregate: data di generazione non disponibile.";
   document.getElementById("kpiPods").textContent =
     `Pod ML online: ${d.ml_pods_online} | Error rate: ${d.overall_error_rate.toFixed(2)}%`;
 
