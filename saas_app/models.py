@@ -128,7 +128,6 @@ class MealPrediction(Base):
     patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id"), nullable=False)
     declared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     carbs_g: Mapped[float] = mapped_column(Float, nullable=False)
-    insulin_u: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     current_glucose_mmol: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     forecasted_glucose_mmol: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     actual_glucose_30m_mmol: Mapped[Optional[float]] = mapped_column(Float, nullable=True)

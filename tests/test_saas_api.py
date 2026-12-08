@@ -382,7 +382,7 @@ def test_patient_meal_custom_targets_and_atomic_audit(saas_env):
         json={"diet_carb_limit_g": 60.0, "target_min_mmol": 4.0, "target_max_mmol": 6.5},
     ).status_code == 200
 
-    meal = p_client.post("/api/patient/meals", json={"carbs_g": 80.0, "insulin_u": 1.0})
+    meal = p_client.post("/api/patient/meals", json={"carbs_g": 80.0})
     assert meal.status_code == 200
     data = meal.json()
     if data["forecasted_glucose_mmol_l"] >= 6.5:
@@ -451,7 +451,7 @@ def test_doctor_ownership_conflict_and_intervention(saas_env):
         "/api/auth/change-password",
         json={"old_password": temp_password, "new_password": "Paziente999Nuova!"},
     ).status_code == 200
-    meal = new_p.post("/api/patient/meals", json={"carbs_g": 40.0, "insulin_u": 1.0})
+    meal = new_p.post("/api/patient/meals", json={"carbs_g": 40.0})
     assert meal.status_code == 200
     assert meal.json()["outcome_code"] == "NO_RECENT_DATA"
 
@@ -483,7 +483,7 @@ def test_no_recent_data_uses_null_and_is_excluded_from_stats(saas_env):
 
     before = manager.get("/api/manager/dashboard").json()
 
-    meal = p_client.post("/api/patient/meals", json={"carbs_g": 45.0, "insulin_u": 1.0})
+    meal = p_client.post("/api/patient/meals", json={"carbs_g": 45.0})
     assert meal.status_code == 200
     body = meal.json()
     assert body["outcome_code"] == "NO_RECENT_DATA"
@@ -516,7 +516,6 @@ def test_no_recent_data_uses_null_and_is_excluded_from_stats(saas_env):
                 patient_id=patient.id,
                 declared_at=now,
                 carbs_g=30.0,
-                insulin_u=1.0,
                 current_glucose_mmol=None,
                 forecasted_glucose_mmol=99.0,
                 actual_glucose_30m_mmol=1.0,
@@ -533,7 +532,6 @@ def test_no_recent_data_uses_null_and_is_excluded_from_stats(saas_env):
                 patient_id=patient.id,
                 declared_at=now,
                 carbs_g=40.0,
-                insulin_u=1.5,
                 current_glucose_mmol=6.0,
                 forecasted_glucose_mmol=8.0,
                 actual_glucose_30m_mmol=6.0,
@@ -597,7 +595,6 @@ def test_p9_ground_truth_backfill_and_optional_mae(saas_env):
                 patient_id=patient.id,
                 declared_at=datetime.now(timezone.utc) - timedelta(minutes=30),
                 carbs_g=40.0,
-                insulin_u=1.0,
                 current_glucose_mmol=6.0,
                 forecasted_glucose_mmol=8.0,
                 actual_glucose_30m_mmol=None,
@@ -1032,3 +1029,26 @@ def test_p3_frontend_nginx_rejects_write_methods_and_sets_headers():
         "Content-Security-Policy",
     ):
         assert header in conf
+
+
+def test_meal_accepts_only_carbohydrates(saas_env):
+    """RF03: il paziente dichiara solo i carboidrati; un campo insulina viene rifiutato dal server."""
+    app, _, _, _ = saas_env
+    p_client = _login_client(app, "patient_591", "TestPatient-2026!")
+    assert p_client.post(
+        "/api/auth/change-password",
+        json={"old_password": "TestPatient-2026!", "new_password": "Paziente591Nuova!"},
+    ).status_code == 200
+    resp = p_client.post("/api/patient/meals", json={"carbs_g": 50.0, "insulin_u": 2.0})
+    assert resp.status_code == 422
+    assert p_client.post("/api/patient/meals", json={"carbs_g": 50.0}).status_code == 200
+
+
+def test_exogenous_insulin_comes_from_sensor_data():
+    """§1.4: I(t..t+6) deriva dall'ultimo valore registrato dal sensore, costante sull'orizzonte."""
+    from saas_app.clinical import build_exogenous_vector
+
+    exog = build_exogenous_vector(carbs_g=45.0, baseline_insulin_u=2.4)
+    assert len(exog) == 14
+    assert exog[0::2] == [2.4] * 7
+    assert all(v >= 0.0 for v in exog[1::2])

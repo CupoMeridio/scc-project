@@ -92,7 +92,6 @@ def upgrade() -> None:
         sa.Column("patient_id", sa.Integer(), sa.ForeignKey("patients.id"), nullable=False),
         sa.Column("declared_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("carbs_g", sa.Float(), nullable=False),
-        sa.Column("insulin_u", sa.Float(), nullable=False),
         sa.Column("current_glucose_mmol", sa.Float(), nullable=True),
         sa.Column("forecasted_glucose_mmol", sa.Float(), nullable=True),
         sa.Column("actual_glucose_30m_mmol", sa.Float(), nullable=True),

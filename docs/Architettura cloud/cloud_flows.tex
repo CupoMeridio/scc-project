@@ -11,16 +11,16 @@ The main steps of the prediction process are shown in
 \cref{fig:architecture}.
 
 \begin{enumerate}
-\item The patient enters the carbohydrate amount of the meal (supplemented by pump or announced insulin data).
+\item The patient enters the carbohydrate amount of the meal.
 \item The load balancer contacts the IAM to verify the user's identity
 and role.
 \item Based on the result, the patient is forwarded to the patient service.
 \item The patient service retrieves the most recent glucose readings
 from the time series.
-\item It then sends the glucose window, together with the exogenous inputs
-(carbohydrate intake and insulin), to the prediction service.
+\item It then sends the glucose window, together with the carbohydrate
+amount, to the prediction service.
 \item The prediction service returns the glucose forecast at thirty minutes.
-\item The meal, exogenous inputs and forecast are stored in the relational
+\item The meal information and the forecast are stored in the relational
 database. A flag is also added for the doctor if hyperglycemia or
 hypoglycemia is predicted.
 \item Finally, the outcome is sent back to the patient.

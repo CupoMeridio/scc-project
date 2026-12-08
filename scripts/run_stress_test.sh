@@ -85,7 +85,7 @@ elif [ "$TARGET_HOST" = "fullpath" ]; then
 wrk.method = "POST"
 wrk.headers["Content-Type"] = "application/json"
 wrk.headers["Cookie"] = "${COOKIE_NAME}=${COOKIE_VAL}"
-wrk.body = '{"carbs_g":45.0,"insulin_u":4.0}'
+wrk.body = '{"carbs_g":45.0}'
 EOF
     LUA_SCRIPT="$TMP_LUA"
     WRK_URL="https://localhost/api/patient/meals"

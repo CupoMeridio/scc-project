@@ -97,22 +97,22 @@ def map_prediction_to_outcome(
 
 def build_exogenous_vector(
     carbs_g: float,
-    bolus_insulin_u: float,
-    baseline_insulin_u: float = 1.0,
+    baseline_insulin_u: float,
 ) -> List[float]:
     """
-    Converte carboidrati (g), bolo annunciato (IU) e basale recente dal sensore/pompa
-    nel vettore esogeno [I(t), CHO(t), I(t+1..6), CHO(t+1..6)].
-    Il bolo viene applicato con profilo impulsivo decadente nei primi passi invece di
-    essere ripetuto integralmente su tutta la finestra.
+    Costruisce il vettore esogeno [I(t), CHO(t), I(t+1..6), CHO(t+1..6)].
+
+    - Carboidrati: unico dato dichiarato dal paziente (RF03).
+    - Insulina: arriva solo dal flusso automatico del sensore simulato dal dataset
+      (`cgm_readings`, letta in `_build_cgm_window`). Il paziente non la inserisce.
+      All'istante della richiesta l'insulina futura non è nota, quindi l'ultimo valore
+      registrato viene mantenuto costante sull'orizzonte di 30 minuti.
     """
     peak_cho = min(6.5, max(0.0, carbs_g / saas_settings.CARBS_TO_HOVORKA_DIVISOR))
     cho_weights = [0.25, 0.45, 0.70, 0.90, 1.00, 0.95, 0.85]
-    bolus_decay = [0.55, 0.30, 0.15, 0.0, 0.0, 0.0, 0.0]
+    ins_step = round(max(0.0, min(100.0, baseline_insulin_u)), 3)
 
     exog: List[float] = []
-    for bw, cw in zip(bolus_decay, cho_weights):
-        ins_step = round(max(0.0, min(100.0, baseline_insulin_u + bolus_insulin_u * bw)), 3)
-        cho_step = round(peak_cho * cw, 4)
-        exog.extend([ins_step, cho_step])
+    for cw in cho_weights:
+        exog.extend([ins_step, round(peak_cho * cw, 4)])
     return exog

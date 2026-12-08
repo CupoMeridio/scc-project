@@ -76,6 +76,7 @@ def _build_cgm_window(db: Session, patient_id: int) -> Optional[Tuple[list[float
             return None
 
     values = [r.glucose_mmol for r in recent]
+    # Ultimo valore di insulina del flusso sensore (simulato dal dataset).
     baseline_insulin = recent[-1].insulin_u
     return values, baseline_insulin
 
@@ -171,7 +172,6 @@ def get_history(
                 id=m.id,
                 declared_at=m.declared_at,
                 carbs_g=m.carbs_g,
-                insulin_u=m.insulin_u,
                 current_glucose_mmol=m.current_glucose_mmol,
                 forecasted_glucose_mmol=m.forecasted_glucose_mmol,
                 actual_glucose_30m_mmol=m.actual_glucose_30m_mmol,
@@ -194,11 +194,10 @@ def _prepare_meal_inputs(
     cgm = _build_cgm_window(db, patient.id)
     if cgm is None:
         raise _NoRecentDataError()
-    glucose_history, baseline_ins = cgm
+    glucose_history, baseline_insulin = cgm
     exog = build_exogenous_vector(
         carbs_g=payload.carbs_g,
-        bolus_insulin_u=payload.insulin_u,
-        baseline_insulin_u=baseline_ins,
+        baseline_insulin_u=baseline_insulin,
     )
     return patient, glucose_history, exog
 
@@ -225,7 +224,6 @@ def _save_meal_and_audit(
     meal_record = MealPrediction(
         patient_id=patient.id,
         carbs_g=payload.carbs_g,
-        insulin_u=payload.insulin_u,
         current_glucose_mmol=current_mmol,
         forecasted_glucose_mmol=forecast_mmol,
         risk_class=risk_class,

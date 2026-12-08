@@ -25,10 +25,9 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     try {
       const carbs_g = parseFloat(document.getElementById("carbsInput").value);
-      const insulin_u = parseFloat(document.getElementById("insulinInput").value || "0");
       const res = await apiFetch("/api/patient/meals", {
         method: "POST",
-        body: JSON.stringify({ carbs_g, insulin_u }),
+        body: JSON.stringify({ carbs_g }),
       });
 
       const style = outcomeStyle(res.outcome_code);

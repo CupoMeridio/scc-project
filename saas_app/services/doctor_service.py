@@ -162,7 +162,6 @@ def get_patient_detail(
                 id=m.id,
                 declared_at=m.declared_at,
                 carbs_g=m.carbs_g,
-                insulin_u=m.insulin_u,
                 current_glucose_mmol=m.current_glucose_mmol,
                 forecasted_glucose_mmol=m.forecasted_glucose_mmol,
                 actual_glucose_30m_mmol=m.actual_glucose_30m_mmol,

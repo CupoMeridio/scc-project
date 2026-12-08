@@ -49,8 +49,11 @@ class TokenResponse(BaseModel):
 
 
 class MealDeclareRequest(BaseModel):
+    """Il paziente dichiara solo i carboidrati (RF03): ogni altro campo viene rifiutato (422)."""
+
+    model_config = ConfigDict(extra="forbid")
+
     carbs_g: float = Field(..., ge=0.0, le=300.0, description="Carboidrati del pasto in grammi")
-    insulin_u: float = Field(default=0.0, ge=0.0, le=50.0, description="Bolo di insulina annunciato (IU)")
 
 
 class MealDeclareResponse(BaseModel):
@@ -85,7 +88,6 @@ class MealHistoryItem(BaseModel):
     id: int
     declared_at: datetime
     carbs_g: float
-    insulin_u: float
     # Nulli quando l'esito è NO_RECENT_DATA: nessun valore inventato (N5).
     current_glucose_mmol: Optional[float] = None
     forecasted_glucose_mmol: Optional[float] = None
