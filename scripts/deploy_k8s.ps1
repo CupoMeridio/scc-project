@@ -28,7 +28,7 @@ Write-Host "Avvio deployment dell'infrastruttura Secure Cloud Computing (tag: $I
 
 foreach ($cmd in @("docker", "kubectl", "kind")) {
     if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) {
-        Write-Error "Comando '$cmd' non trovato nel PATH. Eseguire prima: .\scripts\setup_host.ps1"
+        Write-Error "Comando '$cmd' non trovato nel PATH. Installare i prerequisiti elencati nel README (sezione prerequisiti)."
     }
 }
 

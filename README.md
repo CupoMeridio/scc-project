@@ -67,10 +67,11 @@ The official project assignment defines 8 sequential tasks. The table below maps
 
 ### Technical System Prerequisites
 Ensure the host environment satisfies the following minimum prerequisites prior to execution:
-* **Linux:** Bash shell, `make`, `git`, `curl`, and `sudo`. The `make setup` script uses APT and the Debian 13 (Trixie) repository; on Ubuntu, Fedora, and other distributions, install prerequisites with the appropriate package manager.
-* **macOS:** Homebrew, Bash, `make`, `git`, and `curl`. `make setup` installs Docker Desktop, KinD, kubectl, `wrk`, `jq`, and Python 3.
-* **Windows (10/11):** **Docker Desktop** running with WSL2 backend enabled, and **PowerShell**.
-* **For local Python environments:** Python **3.14** with `venv` support must be available (`python3.14` on Linux/macOS, `py -3.14` on Windows). Docker images already include Python 3.14.
+* **Tools:** Docker (Docker Desktop on macOS/Windows, Docker CE on Linux) with the **Docker Scout** CLI plugin, **KinD** v0.25, **kubectl**, **wrk**, **jq**, `make`, `git`, `curl`, and Python **3.14** with `venv` support (`python3.14` on Linux/macOS, `py -3.14` on Windows). Docker images already include Python 3.14.
+* **Install them with your package manager**, for example:
+  * **macOS (Homebrew):** `brew install python@3.14 kind kubectl wrk jq` and `brew install --cask docker`.
+  * **Debian/Ubuntu:** `sudo apt install python3-venv wrk jq curl`, plus Docker CE from the [official Docker repository](https://docs.docker.com/engine/install/debian/), [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/), [KinD](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) and the [Docker Scout CLI](https://github.com/docker/scout-cli). Add your user to the `docker` group (`sudo usermod -aG docker $USER`, then `newgrp docker`).
+  * **Windows (10/11):** Docker Desktop with the WSL2 backend, then `winget install Kubernetes.kubectl Kubernetes.kind` in PowerShell. `wrk` runs automatically inside a Docker container.
 
 ---
 
@@ -96,23 +97,14 @@ The clinical dataset is **not** distributed with this repository and is **not** 
 
 ### Option A: Complete Workflow on Debian 13
 
-#### Step 1: System Tool Provisioning (Docker, wrk, KinD, kubectl)
-Installs Docker CE, Docker Scout CLI, KinD, kubectl, wrk, and python3-venv, adding the execution user to the `docker` system group:
-```bash
-make setup
-```
-> [!IMPORTANT]
-> If Docker was freshly installed, activate the newly granted group membership in the current shell:
-> ```bash
-> newgrp docker
-> ```
+#### Step 1: System Tools
+Install the tools listed under *Technical System Prerequisites* (Docker CE, Docker Scout, KinD, kubectl, wrk, jq, python3-venv).
 
-#### Step 2: Python Virtual Environment Configuration (Hardware Acceleration)
-Scans host GPU hardware (AMD Radeon, NVIDIA CUDA, or CPU-only) and configures the environment under `.venvs/`:
+#### Step 2: Python Virtual Environment
+Creates the CPU environment under `.venvs/` with PyTorch for offline training (`make env-cpu-minimal` creates a lighter one without PyTorch, enough for tests and deployment):
 ```bash
-make env-auto
+make env-cpu-train
 ```
-*(Alternatively, the standard CPU profile can be selected explicitly via `make env-cpu-train`)*.
 
 #### Step 3: Offline Model Training (Task A)
 Executes neural network training and exports `model/model.onnx` along with SHA256 cryptographic metadata in `model/model_metadata.json`:
@@ -186,20 +178,15 @@ On Windows, `run_stress_test.ps1` runs `wrk` within a lightweight Docker contain
 ### Option B: Complete Workflow on macOS (Docker Desktop + Homebrew)
 
 #### Step 1: Install host tools
-With Homebrew installed, provision Docker Desktop, KinD, kubectl, `wrk`, and `jq`:
-```bash
-make setup
-```
-Launch Docker Desktop and wait for its engine to become ready:
+With Homebrew installed, install the prerequisites listed above (Docker Desktop, KinD, kubectl, `wrk`, `jq`, Python 3.14). Launch Docker Desktop and wait for its engine to become ready:
 ```bash
 open -a Docker
 docker info
 ```
 
 #### Step 2: Configure Python and run tests
-On macOS, automatic hardware detection selects the CPU profile; CUDA and ROCm are unsupported:
 ```bash
-make env-auto
+make env-cpu-train
 make train
 make test
 ```
@@ -218,16 +205,12 @@ make stress-test
 
 ### Option C: Complete Workflow on Windows (Docker Desktop + PowerShell)
 
-#### Step 1: Tool Installation (KinD and kubectl via winget)
-Execute the host provisioning script in PowerShell:
-```powershell
-.\scripts\setup_host.ps1
-```
+#### Step 1: Tool Installation
+Install the prerequisites listed above (Docker Desktop with WSL2, then KinD and kubectl via `winget`).
 
 #### Step 2: Python Virtual Environment Setup
-Configure the virtual environment via automated detection:
 ```powershell
-.\scripts\setup_env.ps1 auto
+.\scripts\setup_env.ps1 cpu-train
 ```
 
 #### Step 3: Container Build & Docker Scout Audit
@@ -340,30 +323,20 @@ scc-project/
 ├── frontend/                # Classic HTML/CSS/JS portal + local Chart.js + non-root NGINX
 ├── model/                   # Offline LSTM training, Champion/Challenger `retrain_pipeline.py`, metadata & ONNX artifacts
 ├── docker/                  # Non-root multi-stage Dockerfiles (`ML`, `SaaS/Repo/Worker/Seed`, `Frontend`, `Trainer`)
-├── k8s/                     # KinD config, CNPG HA, encrypted `pg_dump` CronJob, Redis, Model Repo PVC, Training CronJob, 4 isolated SaaS Deployments, HPA (3–6), PDBs, zone NetworkPolicies, Ingress
+├── k8s/                     # KinD config, CNPG HA, encrypted `pg_dump` CronJob, Redis, Model Repo PVC, Training CronJob, 4 isolated SaaS Deployments, HPA on ML (3–6) and Clinical (2–4), PDBs, zone NetworkPolicies, Ingress
 ├── tests/                   # Automated tests (`test_api.py`, `test_saas_api.py`, `test_zone_architecture.py`, `test_simulate_cgm_ingest.py`)
 ├── docs/audit_reports/      # Raw, unedited audit evidence: image digests, Scout/wrk outputs (D8)
-└── scripts/                 # Host provisioning, KinD deployment, CGM replay & internal wrk SLA benchmark
+└── scripts/                 # Python venv setup, KinD deployment, CGM replay & internal wrk SLA benchmark
 ```
 
-### 6.1 Virtual Environment Management for Heterogeneous Hardware (CPU, NVIDIA CUDA, AMD ROCm)
+### 6.1 Python Virtual Environments
 
-To ensure seamless portability across diverse developer workstations and compute environments (systems with NVIDIA GPUs, AMD Radeon GPUs, or standard CPU nodes), the project includes an **automated virtual environment manager** ([`scripts/setup_env.sh`](scripts/setup_env.sh) / [`scripts/setup_env.ps1`](scripts/setup_env.ps1)).
+[`scripts/setup_env.sh`](scripts/setup_env.sh) / [`scripts/setup_env.ps1`](scripts/setup_env.ps1) create two CPU-only profiles under `.venvs/` and point the `venv` link at the selected one. GPU profiles are not provided: the model is already trained and committed, and CPU training is enough to reproduce it.
 
-On macOS, the CPU profiles are available; `auto` selects `cpu-train`. CUDA and ROCm profiles are rejected because these runtimes are not supported on this platform.
-
-> [!NOTE]
-> NVIDIA CUDA and AMD ROCm binaries cannot coexist in the same Python environment because both override the `torch` C++ bindings. The environment manager isolates runtime profiles under `.venvs/` and links the active profile via the symbolic link `scc-project/venv`.
-
-| Profile | Installed Packages | Disk Size | Target Hardware & Use Case |
-| :--- | :--- | :--- | :--- |
-| **`cpu-minimal`** | FastAPI, ONNX Runtime, Pydantic, uvicorn, onnx, pytest, httpx. **Zero PyTorch**. | **~100 MB** | Lightweight API validation, Docker builds, health probe tests, and Kubernetes serving. |
-| **`cpu-train`**<br>*(Recommended)* | Everything in `cpu-minimal` + PyTorch CPU, ONNX, NumPy, and pandas. | Varies | **Default project profile**: CPU training on Linux and macOS. |
-| **`gpu-cuda`** | Everything in `cpu-minimal` + **PyTorch with NVIDIA CUDA 13.0**. | Large | Dedicated environments on compatible systems equipped with an **NVIDIA** GPU. |
-| **`gpu-rocm`** | On Linux: PyTorch with ROCm as supported by the setup script. On Windows: currently installs PyTorch CPU, not ROCm. | Varies | Use ROCm acceleration only on explicitly supported platforms; detecting an AMD GPU on Windows does not enable acceleration. |
-| **`auto`** | Automatically detects GPU hardware on Linux; selects `cpu-train` on macOS. | Dynamic | **Platform-aware profile selection**. |
-
-**Architectural Benefit:** Once initialized, switching profiles across hardware configurations requires **1 millisecond** (updating the symbolic link) without redownloading packages.
+| Profile | Installed Packages | Use Case |
+| :--- | :--- | :--- |
+| **`cpu-minimal`** | FastAPI, ONNX Runtime, Pydantic, uvicorn, onnx, pytest, httpx. **Zero PyTorch** (~100 MB). | Tests, deployment scripts, Docker builds. |
+| **`cpu-train`** *(default)* | Everything in `cpu-minimal` + PyTorch CPU, NumPy, and pandas. | Offline training (`make train`). |
 
 ---
 

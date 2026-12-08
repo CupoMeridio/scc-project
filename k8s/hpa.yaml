@@ -1,5 +1,8 @@
 # FILE: k8s/hpa.yaml
-# RUOLO: Automated Scaling Listener (attach/arch.pdf + V8) per tutti i servizi online.
+# RUOLO: Automated Scaling Listener (attach/arch.pdf + V8) sui due servizi del percorso di
+#        previsione: ML (3→6, scaling misurato con wrk) e Clinical (2→4, ogni pasto passa da qui).
+#        Gli altri servizi (IAM, Manager, Ingest, Frontend) restano a 2 repliche fisse: scaliamo
+#        solo ciò che è nel percorso critico e che possiamo misurare sotto carico.
 
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -26,28 +29,6 @@ spec:
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: diabetes-iam-hpa
-  namespace: default
-  labels:
-    app: diabetes-iam-api
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: diabetes-iam-api
-  minReplicas: 2
-  maxReplicas: 4
-  metrics:
-    - type: Resource
-      resource:
-        name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 70
----
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
   name: diabetes-clinical-hpa
   namespace: default
   labels:
@@ -57,72 +38,6 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: diabetes-clinical-api
-  minReplicas: 2
-  maxReplicas: 4
-  metrics:
-    - type: Resource
-      resource:
-        name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 70
----
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: diabetes-manager-hpa
-  namespace: default
-  labels:
-    app: diabetes-manager-api
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: diabetes-manager-api
-  minReplicas: 2
-  maxReplicas: 4
-  metrics:
-    - type: Resource
-      resource:
-        name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 70
----
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: diabetes-ingest-hpa
-  namespace: default
-  labels:
-    app: diabetes-ingest-api
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: diabetes-ingest-api
-  minReplicas: 2
-  maxReplicas: 4
-  metrics:
-    - type: Resource
-      resource:
-        name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 70
----
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: diabetes-frontend-hpa
-  namespace: default
-  labels:
-    app: diabetes-frontend
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: diabetes-frontend
   minReplicas: 2
   maxReplicas: 4
   metrics:

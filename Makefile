@@ -3,7 +3,7 @@
 
 # .PHONY: Dichiara a Make che i nomi elencati NON sono file fisici su disco, ma "bersagli" (target) da eseguire sempre.
 # Senza .PHONY, la presenza di una directory omonima ai target ne impedirebbe la regolare esecuzione.
-.PHONY: help setup env env-cpu-minimal env-cpu-train env-cuda env-rocm env-auto train retrain model-versions model-rollback test test-pg build scan cluster-up cluster-start cluster-stop deploy verify-netpol verify-db-roles verify-backup seed-demo test-endpoint simulate-cgm simulate-cgm-ingest stress-test cluster-down logs clean
+.PHONY: help env env-cpu-minimal env-cpu-train train retrain model-versions model-rollback test test-pg build scan cluster-up cluster-start cluster-stop deploy verify-netpol verify-db-roles verify-backup seed-demo test-endpoint simulate-cgm simulate-cgm-ingest stress-test cluster-down logs clean
 
 # VARIABILI:
 # ?= significa "assegna questo valore se la variabile non e gia stata definita esternamente".
@@ -26,13 +26,9 @@ PYTEST ?= $(shell if [ -f venv/bin/pytest ]; then echo "venv/bin/pytest"; else e
 # Mostra la guida interattiva con tutti i comandi disponibili.
 help:
 	@echo "Comandi disponibili nel progetto Secure Cloud Computing:"
-	@echo "  make setup            - Installa i prerequisiti host su Linux o macOS"
-	@echo "  make env              - Gestione ambienti virtuali (CPU, CUDA/ROCm su Linux)"
-	@echo "  make env-cpu-minimal  - Crea/attiva venv minimale solo runtime & test (~100MB)"
-	@echo "  make env-cpu-train    - Crea/attiva venv PyTorch CPU [CONSIGLIATO]"
-	@echo "  make env-cuda         - Crea/attiva venv PyTorch con supporto NVIDIA CUDA 13.0"
-	@echo "  make env-rocm         - Crea/attiva venv PyTorch con supporto AMD ROCm 7.1"
-	@echo "  make env-auto         - Rileva automaticamente la GPU presente e aggancia il venv corretto"
+	@echo "  make env              - Crea/attiva il venv di progetto (PyTorch CPU, come env-cpu-train)"
+	@echo "  make env-cpu-minimal  - Crea/attiva venv minimale: runtime, deploy e test (~100MB)"
+	@echo "  make env-cpu-train    - Crea/attiva venv con PyTorch CPU per riaddestrare offline"
 	@echo "  make train            - Esegue l'addestramento offline e genera l'artefatto model.onnx"
 	@echo "  make retrain          - Avvia il Job Training Zone Champion/Challenger su Kubernetes"
 	@echo "  make model-versions   - Elenca le versioni del modello nel Model Repository e quella attiva"
@@ -57,36 +53,16 @@ help:
 	@echo "  make clean            - Rimuove cache Python, file temporanei e log di test"
 	@echo "  make cluster-down     - Distrugge il cluster KinD liberando le risorse del computer"
 
-# 1. SETUP DELL'HOST: Esecuzione dello script con privilegi di amministratore per configurare l'ambiente
-# Seleziona l'installer in base al sistema: Debian/Linux usa APT e sudo,
-# macOS usa Homebrew senza sudo. Lo script PowerShell copre invece Windows.
-setup:
-	@case "$$(uname -s)" in \
-		Darwin) bash scripts/setup_host_macos.sh ;; \
-		Linux) sudo bash scripts/setup_host.sh ;; \
-		*) echo "[-] Sistema operativo non supportato da make setup: $$(uname -s)" >&2; exit 1 ;; \
-	esac
-
-# GESTIONE AMBIENTI VIRTUALI PYTHON (SUPPORTO HARDWARE ETEROGENEO):
-# I target passano un profilo esplicito al gestore Bash; "env" mostra il menu,
-# mentre "env-auto" sceglie in base all'hardware supportato dalla piattaforma.
+# 1. AMBIENTI VIRTUALI PYTHON (solo CPU: il modello è già addestrato e incluso nel repo).
+# I prerequisiti dell'host (Docker, KinD, kubectl, wrk, jq, Python 3.14) sono elencati nel README.
 env:
-	./scripts/setup_env.sh
+	./scripts/setup_env.sh cpu-train
 
 env-cpu-minimal:
 	./scripts/setup_env.sh cpu-minimal
 
 env-cpu-train:
 	./scripts/setup_env.sh cpu-train
-
-env-cuda:
-	./scripts/setup_env.sh gpu-cuda
-
-env-rocm:
-	./scripts/setup_env.sh gpu-rocm
-
-env-auto:
-	./scripts/setup_env.sh auto
 
 # 2. ADDESTRAMENTO OFFLINE: Esegue lo script Python per allenare la LSTM ed esportare model.onnx
 train:

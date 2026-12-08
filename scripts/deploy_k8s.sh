@@ -23,7 +23,7 @@ apply_tagged() {
 
 for cmd in docker kubectl kind openssl patch sha256sum; do
   if ! command -v "$cmd" &>/dev/null; then
-    echo "[-] Errore: il comando '$cmd' non è presente nel PATH. Eseguire prima: make setup" >&2
+    echo "[-] Errore: il comando '$cmd' non è presente nel PATH. Installare i prerequisiti elencati nel README (sezione prerequisiti)." >&2
     exit 1
   fi
 done
@@ -66,7 +66,7 @@ if [ "$SNIPPETS" != "false" ]; then
 fi
 echo "[✓] allow-snippet-annotations=false confermato sulla ConfigMap del controller."
 
-# metrics-server per Automated Scaling Listener (HPA) su tutte le zone online
+# metrics-server per Automated Scaling Listener (HPA) su ML e Clinical
 kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
 kubectl -n kube-system patch deployment metrics-server --type=json \
   -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]' >/dev/null 2>&1 || true

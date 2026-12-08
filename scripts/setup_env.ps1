@@ -1,22 +1,18 @@
 <#
 .SYNOPSIS
-    Gestore intelligente degli ambienti virtuali Python per Windows (PowerShell).
+    Crea gli ambienti virtuali Python del progetto su Windows (PowerShell).
 
 .DESCRIPTION
-    Consente di configurare e alternare istantaneamente 4 profili hardware diversi
-    su macchine Windows con Docker Desktop o GPU dedicate:
-      1) cpu-minimal : Solo runtime FastAPI, ONNX Runtime e test (zero PyTorch, ~100MB)
-      2) cpu-train   : Standard di progetto (PyTorch CPU, download variabile) [CONSIGLIATO]
-      3) gpu-cuda    : PyTorch con supporto NVIDIA CUDA 13.0 (download grande)
-      4) gpu-rocm    : rilevamento AMD; al momento installa PyTorch CPU su Windows
-      5) auto        : Rilevamento automatico hardware GPU
+    Due profili, entrambi solo CPU (il modello è già addestrato e incluso nel repo):
+      cpu-minimal : runtime FastAPI, ONNX Runtime, deploy e test (zero PyTorch, ~100MB)
+      cpu-train   : tutto di cpu-minimal + PyTorch CPU per riaddestrare offline (default)
 #>
 
 [CmdletBinding()]
 param (
     [Parameter(Position = 0)]
-    [ValidateSet("1", "2", "3", "4", "5", "cpu-minimal", "cpu-train", "gpu-cuda", "cuda", "gpu-rocm", "rocm", "auto", "")]
-    [string]$Profile = ""
+    [ValidateSet("cpu-minimal", "cpu-train")]
+    [string]$SelectedProfile = "cpu-train"
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,52 +29,6 @@ if ($LASTEXITCODE -ne 0 -or $PythonVersion -ne "3.14") {
 # reindirizzato al profilo selezionato al termine dello script.
 if (-not (Test-Path $VenvsDir)) {
     New-Item -ItemType Directory -Path $VenvsDir | Out-Null
-}
-
-function Detect-Hardware {
-    # La GPU è rilevata tramite il nome esposto da Windows. La scelta del
-    # profilo dipende poi dal backend configurato più sotto, non solo dalla GPU.
-    Write-Host "[*] Scansione schede video in corso..." -ForegroundColor Cyan
-    $gpus = Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name
-    foreach ($gpu in $gpus) {
-        if ($gpu -match "NVIDIA") {
-            Write-Host "[+] Rilevata GPU NVIDIA: $gpu" -ForegroundColor Green
-            return "gpu-cuda"
-        }
-        elseif ($gpu -match "AMD" -or $gpu -match "Radeon") {
-            Write-Host "[+] Rilevata GPU AMD: $gpu" -ForegroundColor Green
-            return "gpu-rocm"
-        }
-    }
-    Write-Host "[!] Nessuna GPU dedicata rilevata. Fallback su CPU." -ForegroundColor Yellow
-    return "cpu-train"
-}
-
-if ([string]::IsNullOrWhiteSpace($Profile)) {
-    Write-Host "=====================================================================" -ForegroundColor Cyan
-    Write-Host "  SCC Project - Gestore Ambienti Virtuali (Windows)                  " -ForegroundColor Cyan
-    Write-Host "=====================================================================" -ForegroundColor Cyan
-    Write-Host "Selezione profilo per l'ambiente:"
-    Write-Host "  1) cpu-minimal : Solo runtime API e test (FastAPI + ONNX Runtime, ~100MB)"
-    Write-Host "  2) cpu-train   : Standard progetto (PyTorch CPU, download variabile) [CONSIGLIATO]"
-    Write-Host "  3) gpu-cuda    : PyTorch con supporto NVIDIA CUDA 13.0 (download grande)"
-    Write-Host "  4) gpu-rocm    : AMD rilevata; PyTorch CPU (ROCm non abilitato su Windows)"
-    Write-Host "  5) auto        : Rilevamento automatico hardware GPU"
-    Write-Host "=====================================================================" -ForegroundColor Cyan
-    # Premere Invio senza scelta equivale al profilo cpu-train.
-    $inputChoice = Read-Host "Opzione [1-5] (default: 2)"
-    if ([string]::IsNullOrWhiteSpace($inputChoice)) { $inputChoice = "2" }
-    $Profile = $inputChoice
-}
-
-switch ($Profile) {
-    # Accetta sia i numeri del menu sia i nomi dei profili per l'uso da script.
-    { $_ -in "1", "cpu-minimal" } { $SelectedProfile = "cpu-minimal" }
-    { $_ -in "2", "cpu-train" }   { $SelectedProfile = "cpu-train" }
-    { $_ -in "3", "gpu-cuda", "cuda" } { $SelectedProfile = "gpu-cuda" }
-    { $_ -in "4", "gpu-rocm", "rocm" } { $SelectedProfile = "gpu-rocm" }
-    { $_ -in "5", "auto" } { $SelectedProfile = Detect-Hardware }
-    default { $SelectedProfile = "cpu-train" }
 }
 
 $TargetVenv = Join-Path $VenvsDir $SelectedProfile
@@ -120,20 +70,6 @@ if (-not (Test-Path $TargetPython)) {
         }
         "cpu-train" {
             Write-Host "[+] Installazione PyTorch CPU..." -ForegroundColor Cyan
-            & $TargetPip install "torch==2.15.0" --index-url https://download.pytorch.org/whl/cpu
-            & $TargetPip install --require-hashes -r (Join-Path $ProjectRoot "requirements-train.lock")
-        }
-        "gpu-cuda" {
-            # Usa le wheel PyTorch compilate per CUDA 13.0, invece delle wheel
-            # CPU, per poter usare una GPU NVIDIA compatibile.
-            Write-Host "[+] Installazione PyTorch CUDA 13.0..." -ForegroundColor Cyan
-            & $TargetPip install "torch==2.14.1" --index-url https://download.pytorch.org/whl/cu130
-            & $TargetPip install --require-hashes -r (Join-Path $ProjectRoot "requirements-train.lock")
-        }
-        "gpu-rocm" {
-            # Questo profilo installa attualmente PyTorch CPU: il nome identifica
-            # l'hardware AMD, ma non abilita accelerazione ROCm su Windows.
-            Write-Host "[+] Installazione dipendenze AMD/CPU..." -ForegroundColor Cyan
             & $TargetPip install "torch==2.15.0" --index-url https://download.pytorch.org/whl/cpu
             & $TargetPip install --require-hashes -r (Join-Path $ProjectRoot "requirements-train.lock")
         }

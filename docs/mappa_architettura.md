@@ -27,7 +27,7 @@ Data aggiornamento: 8 dicembre 2026
 | Firma del manifesto modello | Manifesto Ed25519; chiave privata nel trainer e pubblica nel pod ML | Fatto | `common/model_signing.py`; test zone |
 | Repository del modello e fail-closed | Versioni immutabili su PVC con puntatore alla versione attiva, pubblicazione autorizzata, verifica hash/firma prima dell'avvio e rollback dell'operatore (`make model-rollback`) | Fatto | `saas_app/model_repo.py`, `k8s/model-repo.yaml`, `app/main.py` |
 | HPA ML da 3 a 6 repliche | HPA Kubernetes con soglia CPU 70% | Fatto | `k8s/hpa.yaml`; benchmark live con 3 repliche iniziali |
-| HPA sugli altri servizi online | HPA presenti per IAM, Clinical, Manager, Ingest e Frontend | Fatto | `k8s/hpa.yaml`; richiede verifica sotto carico |
+| HPA sul servizio Clinical | HPA da 2 a 4 repliche: ogni dichiarazione di pasto passa da qui; IAM, Manager, Ingest e Frontend restano a 2 repliche fisse (scaliamo solo il percorso di previsione, che è quello misurato) | Fatto | `k8s/hpa.yaml`; nel test `fullpath` il Clinical è salito a 4 repliche |
 | Alta disponibilità | PDB, anti-affinity, rolling update `maxUnavailable: 0` | Fatto | manifest Deployment/PDB; rollout live da verificare |
 | Coda CGM | Redis interno con worker dedicato e ack/retry/DLQ | Parziale | `saas_app/worker.py`, `saas_app/queue_client.py`; Redis non ancora HA |
 | Autenticazione dispositivi CGM | Chiavi casuali conservate solo come hash; limite di frequenza | Fatto | `saas_app/models.py`, `saas_app/routers/ingestion.py`, `saas_app/auth.py` |
