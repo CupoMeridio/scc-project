@@ -4,7 +4,7 @@ RUOLO: Modelli ORM relazionali, time-series, revoca token e Audit Monitor.
 """
 
 from datetime import datetime, timezone
-from typing import Optional
+from typing import List, Optional
 
 from sqlalchemy import (
     Boolean,
@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -113,6 +114,9 @@ class CgmReading(Base):
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     glucose_mmol: Mapped[float] = mapped_column(Float, nullable=False)
     insulin_u: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    # I(t+1..t+6) comunicato dal dispositivo insieme a I(t): serve al serving per il vettore
+    # esogeno del modello, perché al momento della richiesta le letture future non esistono.
+    insulin_next_u: Mapped[List[float]] = mapped_column(JSON, nullable=False)
     cho_rate: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
 
 

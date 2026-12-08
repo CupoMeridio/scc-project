@@ -81,6 +81,7 @@ def upgrade() -> None:
         sa.Column("recorded_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("glucose_mmol", sa.Float(), nullable=False),
         sa.Column("insulin_u", sa.Float(), nullable=False),
+        sa.Column("insulin_next_u", sa.JSON(), nullable=False),
         sa.Column("cho_rate", sa.Float(), nullable=False),
         sa.UniqueConstraint("patient_id", "recorded_at", name="uq_cgm_patient_time"),
     )

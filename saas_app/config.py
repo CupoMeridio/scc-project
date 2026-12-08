@@ -72,8 +72,6 @@ class SaasSettings:
         "Diabetes/GlucoseClassification",
     )
 
-    CARBS_TO_HOVORKA_DIVISOR: float = float(os.getenv("CARBS_TO_HOVORKA_DIVISOR", "45.0"))
-
     CGM_MAX_AGE_MINUTES: int = int(os.getenv("CGM_MAX_AGE_MINUTES", "15"))
     CGM_STEP_MINUTES: int = int(os.getenv("CGM_STEP_MINUTES", "5"))
     CGM_STEP_TOLERANCE_MINUTES: int = int(os.getenv("CGM_STEP_TOLERANCE_MINUTES", "1"))

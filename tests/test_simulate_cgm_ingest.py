@@ -23,7 +23,7 @@ def _load_simulator():
 
 sim = _load_simulator()
 
-RECORDS = [{"step_index": 0, "current_glucose": 6.5, "current_insulin": 1.0, "current_cho": 0.0}]
+RECORDS = [{"step_index": 0, "current_glucose": 6.5, "current_insulin": 1.0, "next_insulin": [1.0, 1.1, 1.2, 1.3, 1.4, 1.5], "current_cho": 0.0}]
 
 
 class _RecordingHandler(BaseHTTPRequestHandler):
@@ -80,6 +80,8 @@ def test_ingest_sends_device_key_header_and_body(fake_server, capsys):
     body = json.loads(req["body"].decode("utf-8"))
     assert body["patient_code"] == "591"
     assert body["glucose_mmol"] == 6.5
+    assert body["insulin_u"] == 1.0
+    assert body["insulin_next_u"] == [1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
     assert "recorded_at" in body
     assert "Ingestione completata" in capsys.readouterr().out
 

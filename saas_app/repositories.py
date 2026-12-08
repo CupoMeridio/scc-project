@@ -192,6 +192,7 @@ def insert_cgm_reading(
     recorded_at: datetime,
     glucose_mmol: float,
     insulin_u: float,
+    insulin_next_u: List[float],
     cho_rate: float,
 ) -> bool:
     """
@@ -212,6 +213,7 @@ def insert_cgm_reading(
         "recorded_at": recorded_at,
         "glucose_mmol": glucose_mmol,
         "insulin_u": insulin_u,
+        "insulin_next_u": list(insulin_next_u),
         "cho_rate": cho_rate,
     }
     stmt = inserter(CgmReading).values(**values).on_conflict_do_nothing(**conflict)

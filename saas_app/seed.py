@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from saas_app.auth import generate_device_key, hash_device_key, hash_password
-from saas_app.clinical import map_prediction_to_outcome
+from saas_app.clinical import HOVORKA_PEAK_PER_GRAM, map_prediction_to_outcome
 from saas_app.config import saas_settings
 from saas_app.models import CgmReading, Device, DoctorProfile, Intervention, MealPrediction, Patient, User
 
@@ -182,6 +182,8 @@ def _seed_database_locked(
             for r_i, row in enumerate(rows):
                 g_val = float(row["G(t)"])
                 ins_val = float(row.get("I(t)", 1.0))
+                # Profilo I(t+1..t+6) della stessa riga, come lo comunica il dispositivo simulato.
+                ins_next = [round(float(row.get(f"I(t+{k})", ins_val)), 3) for k in range(1, 7)]
                 cho_val = float(row.get("CHO(t)", 0.0))
                 gt_next = float(row["G(t+6)"]) if "G(t+6)" in row else g_val
                 # Scostamento lieve realistico per visualizzare il confronto misurato vs predetto
@@ -201,13 +203,14 @@ def _seed_database_locked(
                         recorded_at=ts,
                         glucose_mmol=round(g_val, 2),
                         insulin_u=round(ins_val, 2),
+                        insulin_next_u=ins_next,
                         cho_rate=round(cho_val, 4),
                     )
                 )
 
                 # Crea eventi pasto nei picchi CHO o ogni ~18 righe
                 if (cho_val > 0.35 or r_i % 24 == 10) and len(rows) > 6:
-                    carbs_g = round(max(15.0, min(110.0, cho_val * saas_settings.CARBS_TO_HOVORKA_DIVISOR if cho_val > 0.1 else 45.0 + (r_i % 3) * 15.0)), 1)
+                    carbs_g = round(max(15.0, min(110.0, cho_val / HOVORKA_PEAK_PER_GRAM if cho_val > 0.1 else 45.0 + (r_i % 3) * 15.0)), 1)
                     risk_cls, outcome_code, outcome_msg, doc_flag = map_prediction_to_outcome(
                         pred_val, carbs_g, diet_limit
                     )
@@ -237,6 +240,7 @@ def _seed_database_locked(
                         recorded_at=ts,
                         glucose_mmol=g_val,
                         insulin_u=1.2,
+                        insulin_next_u=[1.2] * 6,
                         cho_rate=0.0,
                     )
                 )

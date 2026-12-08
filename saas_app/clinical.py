@@ -3,13 +3,13 @@ FILE: saas_app/clinical.py
 RUOLO: Costanti cliniche condivise, validazione risposta ML, profilo esogeno e mapping RF06/RF07.
 """
 
+import math
 from datetime import datetime, timedelta, timezone
-from typing import List, Literal, Tuple
+from typing import List, Literal, Sequence, Tuple
 
 from pydantic import BaseModel, Field
 
 from common import CLASS_BINS, classify_glucose
-from saas_app.config import saas_settings
 
 
 class MlPredictResponse(BaseModel):
@@ -95,24 +95,75 @@ def map_prediction_to_outcome(
     )
 
 
+# Modello di assorbimento intestinale di Hovorka (2004), con i parametri usati per
+# generare le colonne CHO(t..t+6) del dataset OhioT1DM su cui è addestrato il modello.
+# Ricavati per deconvoluzione dai CSV di training dei 12 pazienti: la forma
+# t*exp(-t/tmax) ha tmax = 40 min per tutti, e ogni pasto ricostruito con
+# AG = 0.8 e passo 5 min riproduce la serie del CSV con errore < 1e-6
+# (es. paziente 540: pasto da 57 g). Vedi tests/test_saas_api.py.
+HOVORKA_TMAX_MIN = 40.0      # tempo al picco di assorbimento (min)
+HOVORKA_AG = 0.8             # biodisponibilità dei carboidrati
+HOVORKA_STEP_MIN = 5.0       # passo di campionamento del dataset (min)
+# Oltre 6 ore il contributo di un pasto è trascurabile (< 0.1% del picco).
+HOVORKA_MEMORY_MIN = 360.0
+FORECAST_STEPS = 6           # orizzonte +30 min = 6 passi da 5 min
+# Valore CHO al picco (t = tmax) per 1 g di carboidrati: AG * step / (tmax * e).
+HOVORKA_PEAK_PER_GRAM = HOVORKA_AG * HOVORKA_STEP_MIN / (HOVORKA_TMAX_MIN * math.e)
+
+
+def hovorka_cho_rate(carbs_g: float, minutes_since_meal: float) -> float:
+    """
+    Valore CHO, nella stessa scala delle colonne CHO(t+k) del dataset, di un pasto
+    da `carbs_g` grammi dopo `minutes_since_meal` minuti:
+        CHO(t) = carbs_g * AG * step * t * exp(-t / tmax) / tmax^2
+    Vale 0 per t <= 0 (pasto non ancora assunto).
+    """
+    t = float(minutes_since_meal)
+    if t <= 0.0 or carbs_g <= 0.0:
+        return 0.0
+    return (
+        carbs_g * HOVORKA_AG * HOVORKA_STEP_MIN
+        * t * math.exp(-t / HOVORKA_TMAX_MIN) / HOVORKA_TMAX_MIN ** 2
+    )
+
+
 def build_exogenous_vector(
     carbs_g: float,
-    baseline_insulin_u: float,
+    insulin_profile_u: Sequence[float],
+    previous_meals: Sequence[Tuple[float, float]] = (),
 ) -> List[float]:
     """
     Costruisce il vettore esogeno [I(t), CHO(t), I(t+1..6), CHO(t+1..6)].
 
-    - Carboidrati: unico dato dichiarato dal paziente (RF03).
-    - Insulina: arriva solo dal flusso automatico del sensore simulato dal dataset
-      (`cgm_readings`, letta in `_build_cgm_window`). Il paziente non la inserisce.
-      All'istante della richiesta l'insulina futura non è nota, quindi l'ultimo valore
-      registrato viene mantenuto costante sull'orizzonte di 30 minuti.
+    - Carboidrati: unico dato dichiarato dal paziente (RF03). I grammi sono convertiti
+      nel profilo di assorbimento di Hovorka con gli stessi parametri del dataset di
+      training (vedi `hovorka_cho_rate`): il pasto è assunto all'istante t, quindi
+      CHO(t+k) è il valore del profilo dopo 5*k minuti.
+    - Pasti precedenti: `previous_meals` è una lista di (carbs_g, minuti trascorsi).
+      Come nel dataset, i profili si sommano, quindi la coda di assorbimento dei
+      pasti dichiarati nelle ultime ore entra in CHO(t..t+6).
+    - Insulina: `insulin_profile_u` = [I(t), I(t+1..t+6)], come lo comunica il dispositivo
+      del paziente con l'ultima lettura (§1.4; `cgm_readings.insulin_u` e `insulin_next_u`).
+      Nel progetto il dispositivo è simulato e i 7 valori sono quelli della stessa riga del
+      CSV OhioT1DM da cui arriva G(t), quindi coincidono con quelli visti in training.
+      Il paziente non inserisce insulina e il sistema non ne inventa.
+      Ipotesi dichiarata: il bolo del pasto è erogato e registrato dal dispositivo al
+      momento della dichiarazione, quindi il suo effetto è già nel profilo comunicato.
     """
-    peak_cho = min(6.5, max(0.0, carbs_g / saas_settings.CARBS_TO_HOVORKA_DIVISOR))
-    cho_weights = [0.25, 0.45, 0.70, 0.90, 1.00, 0.95, 0.85]
-    ins_step = round(max(0.0, min(100.0, baseline_insulin_u)), 3)
+    if len(insulin_profile_u) != FORECAST_STEPS + 1:
+        raise ValueError(
+            f"insulin_profile_u deve avere {FORECAST_STEPS + 1} valori: I(t), I(t+1..t+{FORECAST_STEPS})."
+        )
+    ins_steps = [round(max(0.0, min(100.0, float(v))), 3) for v in insulin_profile_u]
+    meals = [(max(0.0, carbs_g), 0.0)] + [
+        (max(0.0, g), max(0.0, ago))
+        for g, ago in previous_meals
+        if ago < HOVORKA_MEMORY_MIN
+    ]
 
     exog: List[float] = []
-    for cw in cho_weights:
-        exog.extend([ins_step, round(peak_cho * cw, 4)])
+    for k in range(FORECAST_STEPS + 1):
+        offset = k * HOVORKA_STEP_MIN
+        cho = sum(hovorka_cho_rate(g, ago + offset) for g, ago in meals)
+        exog.extend([ins_steps[k], round(cho, 4)])
     return exog

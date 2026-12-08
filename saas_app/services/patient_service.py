@@ -11,7 +11,12 @@ from sqlalchemy.orm import Session
 
 from saas_app import repositories as repo
 from saas_app.auth import Principal, add_audit_event
-from saas_app.clinical import build_exogenous_vector, map_prediction_to_outcome, range_cutoff
+from saas_app.clinical import (
+    HOVORKA_MEMORY_MIN,
+    build_exogenous_vector,
+    map_prediction_to_outcome,
+    range_cutoff,
+)
 from saas_app.config import saas_settings
 from saas_app.ml_client import MlServiceUnavailableError, call_ml_predict
 from saas_app.models import CgmReading, MealPrediction, Patient
@@ -38,10 +43,10 @@ def _require_patient_profile(db: Session, user: Principal) -> Patient:
     return patient
 
 
-def _build_cgm_window(db: Session, patient_id: int) -> Optional[Tuple[list[float], float]]:
+def _build_cgm_window(db: Session, patient_id: int) -> Optional[Tuple[list[float], list[float]]]:
     """
     Valida e prepara la finestra di 13 campioni CGM consecutivi (passo 5 min).
-    Ritorna (values, baseline_insulin) se valida, None se i dati sono mancanti,
+    Ritorna (values, insulin_profile) se valida, None se i dati sono mancanti,
     troppo vecchi, non consecutivi o con buchi.
     """
     recent = repo.get_recent_cgm_readings(db, patient_id, limit=13)
@@ -76,9 +81,10 @@ def _build_cgm_window(db: Session, patient_id: int) -> Optional[Tuple[list[float
             return None
 
     values = [r.glucose_mmol for r in recent]
-    # Ultimo valore di insulina del flusso sensore (simulato dal dataset).
-    baseline_insulin = recent[-1].insulin_u
-    return values, baseline_insulin
+    # Profilo di insulina [I(t), I(t+1..t+6)] comunicato dal dispositivo con l'ultima
+    # lettura (simulato dalla stessa riga del CSV da cui arriva G(t)).
+    insulin_profile = [last.insulin_u] + list(last.insulin_next_u)
+    return values, insulin_profile
 
 
 def _cgm_points(
@@ -185,6 +191,22 @@ def get_history(
     )
 
 
+def _previous_meals(db: Session, patient_id: int) -> list[Tuple[float, float]]:
+    """
+    Pasti dichiarati nelle ultime ore come (carbs_g, minuti trascorsi): la loro coda di
+    assorbimento si somma al profilo CHO del nuovo pasto, come nel dataset di training.
+    """
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(minutes=HOVORKA_MEMORY_MIN)
+    meals = []
+    for meal in repo.get_meals_since(db, patient_id, cutoff):
+        declared = meal.declared_at
+        if declared.tzinfo is None:
+            declared = declared.replace(tzinfo=timezone.utc)
+        meals.append((meal.carbs_g, (now - declared).total_seconds() / 60.0))
+    return meals
+
+
 def _prepare_meal_inputs(
     db: Session,
     current_user: Principal,
@@ -194,10 +216,11 @@ def _prepare_meal_inputs(
     cgm = _build_cgm_window(db, patient.id)
     if cgm is None:
         raise _NoRecentDataError()
-    glucose_history, baseline_insulin = cgm
+    glucose_history, insulin_profile = cgm
     exog = build_exogenous_vector(
         carbs_g=payload.carbs_g,
-        baseline_insulin_u=baseline_insulin,
+        insulin_profile_u=insulin_profile,
+        previous_meals=_previous_meals(db, patient.id),
     )
     return patient, glucose_history, exog
 

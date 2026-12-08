@@ -125,6 +125,8 @@ def load_patient_records(
                 "current_glucose": glucose_history[-1],
                 "current_cho": exogenous[1],
                 "current_insulin": exogenous[0],
+                # I(t+1..t+6) della stessa riga: il microinfusore simulato lo invia con la lettura.
+                "next_insulin": exogenous[2::2],
                 "ground_truth_glucose": ground_truth_glucose,
                 "ground_truth_class": ground_truth_class,
             })
@@ -455,6 +457,8 @@ def _ingest_records(
             "patient_code": patient_code,
             "glucose_mmol": rec["current_glucose"],
             "insulin_u": rec["current_insulin"],
+            # Il microinfusore simulato comunica anche I(t+1..t+6) della stessa riga del CSV.
+            "insulin_next_u": rec["next_insulin"],
             "cho_rate": rec["current_cho"],
             "recorded_at": recorded_at,
         }).encode("utf-8")

@@ -49,6 +49,7 @@ def enqueue_or_ingest_sample(
                     "recorded_at": ts.isoformat(),
                     "glucose_mmol": payload.glucose_mmol,
                     "insulin_u": payload.insulin_u,
+                    "insulin_next_u": payload.insulin_next_u,
                     "cho_rate": payload.cho_rate,
                 }
             )
@@ -73,6 +74,7 @@ def persist_sample(
         recorded_at=effective_ts,
         glucose_mmol=payload.glucose_mmol,
         insulin_u=payload.insulin_u,
+        insulin_next_u=payload.insulin_next_u,
         cho_rate=payload.cho_rate,
     )
     if inserted:

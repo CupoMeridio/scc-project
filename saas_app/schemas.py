@@ -236,8 +236,19 @@ class CgmIngestRequest(BaseModel):
     patient_code: Optional[str] = Field(default=None, min_length=1, max_length=32)
     glucose_mmol: float = Field(..., ge=1.0, le=35.0)
     insulin_u: float = Field(default=0.0, ge=0.0, le=100.0)
+    # Profilo di insulina dei prossimi 30 minuti, I(t+1..t+6), calcolato dal dispositivo
+    # del paziente (§1.4) dalle dosi già erogate. Nel progetto il dispositivo è simulato:
+    # i valori sono quelli della stessa riga del CSV OhioT1DM da cui arriva G(t).
+    insulin_next_u: List[float] = Field(..., min_length=6, max_length=6)
     cho_rate: float = Field(default=0.0, ge=0.0, le=15.0)
     recorded_at: Optional[datetime] = None
+
+    @field_validator("insulin_next_u")
+    @classmethod
+    def check_insulin_range(cls, values: List[float]) -> List[float]:
+        if any(v < 0.0 or v > 100.0 for v in values):
+            raise ValueError("Ogni valore di insulin_next_u deve essere tra 0 e 100.")
+        return values
 
     @field_validator("recorded_at")
     @classmethod

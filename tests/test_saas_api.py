@@ -619,7 +619,8 @@ def test_p9_ground_truth_backfill_and_optional_mae(saas_env):
         persist_sample(
             db,
             CgmIngestRequest(
-                patient_code="901", glucose_mmol=6.0, recorded_at=datetime.now(timezone.utc)
+                patient_code="901", glucose_mmol=6.0, insulin_next_u=[0.0] * 6,
+                recorded_at=datetime.now(timezone.utc),
             ),
             patient,
         )
@@ -664,7 +665,7 @@ def test_cgm_ingestion_idempotency(saas_env):
     app, SessionLocal, _, device_keys = saas_env
     client = TestClient(app)
     # Senza chiave dispositivo → 401
-    assert client.post("/api/cgm/ingest", json={"patient_code": "591", "glucose_mmol": 6.5}).status_code == 401
+    assert client.post("/api/cgm/ingest", json={"patient_code": "591", "glucose_mmol": 6.5, "insulin_next_u": [1.0] * 6}).status_code == 401
 
     # Chiave reale generata dal seed (casuale, mostrata una sola volta): N1.
     device_key = device_keys["patient_591"]
@@ -675,13 +676,13 @@ def test_cgm_ingestion_idempotency(saas_env):
     ts = datetime.now(timezone.utc).isoformat()
     r1 = client.post(
         "/api/cgm/ingest",
-        json={"patient_code": "591", "glucose_mmol": 6.8, "insulin_u": 1.0, "cho_rate": 0.0, "recorded_at": ts},
+        json={"patient_code": "591", "glucose_mmol": 6.8, "insulin_u": 1.0, "insulin_next_u": [1.0] * 6, "cho_rate": 0.0, "recorded_at": ts},
         headers=headers,
     )
     # Secondo invio con stesso timestamp ma valore diverso → immutabile, primo resta
     r2 = client.post(
         "/api/cgm/ingest",
-        json={"patient_code": "591", "glucose_mmol": 7.1, "insulin_u": 1.0, "cho_rate": 0.0, "recorded_at": ts},
+        json={"patient_code": "591", "glucose_mmol": 7.1, "insulin_u": 1.0, "insulin_next_u": [1.0] * 6, "cho_rate": 0.0, "recorded_at": ts},
         headers=headers,
     )
     assert r1.status_code == 201
@@ -731,7 +732,7 @@ def test_derived_device_key_is_rejected(saas_env):
     client = TestClient(app)
     res = client.post(
         "/api/cgm/ingest",
-        json={"patient_code": "591", "glucose_mmol": 6.5},
+        json={"patient_code": "591", "glucose_mmol": 6.5, "insulin_next_u": [1.0] * 6},
         headers={"X-Device-Key": "device-key-591-patient_591"},
     )
     assert res.status_code == 401
@@ -753,7 +754,7 @@ def test_cgm_upsert_is_atomic_under_concurrency(saas_env):
         try:
             with SessionLocal() as db:
                 barrier.wait(timeout=10)
-                saas_repo.insert_cgm_reading(db, patient_id, ts, value, 1.0, 0.0)
+                saas_repo.insert_cgm_reading(db, patient_id, ts, value, 1.0, [1.0] * 6, 0.0)
                 db.commit()
         except Exception as exc:  # pragma: no cover - solo diagnostico
             errors.append(exc)
@@ -828,7 +829,7 @@ def test_alembic_migrations_and_queued_worker(tmp_path, monkeypatch: pytest.Monk
     client = TestClient(saas_app)
     resp = client.post(
         "/api/cgm/ingest",
-        json={"patient_code": "591", "glucose_mmol": 8.4, "insulin_u": 1.2, "cho_rate": 0.5, "recorded_at": ts},
+        json={"patient_code": "591", "glucose_mmol": 8.4, "insulin_u": 1.2, "insulin_next_u": [1.2] * 6, "cho_rate": 0.5, "recorded_at": ts},
         headers={"X-Device-Key": device_keys["patient_591"]},
     )
     assert resp.status_code == 202
@@ -1044,11 +1045,88 @@ def test_meal_accepts_only_carbohydrates(saas_env):
     assert p_client.post("/api/patient/meals", json={"carbs_g": 50.0}).status_code == 200
 
 
-def test_exogenous_insulin_comes_from_sensor_data():
-    """§1.4: I(t..t+6) deriva dall'ultimo valore registrato dal sensore, costante sull'orizzonte."""
+def test_exogenous_insulin_comes_from_device_profile():
+    """§1.4: I(t..t+6) è il profilo comunicato dal dispositivo, usato così com'è (niente valori costanti)."""
     from saas_app.clinical import build_exogenous_vector
 
-    exog = build_exogenous_vector(carbs_g=45.0, baseline_insulin_u=2.4)
+    profile = [0.4, 0.4, 0.405, 0.46, 0.594, 0.786, 1.014]  # 540-ws-training, riga 6516
+    exog = build_exogenous_vector(carbs_g=45.0, insulin_profile_u=profile)
     assert len(exog) == 14
-    assert exog[0::2] == [2.4] * 7
-    assert all(v >= 0.0 for v in exog[1::2])
+    assert exog[0::2] == profile
+    with pytest.raises(ValueError):
+        build_exogenous_vector(carbs_g=45.0, insulin_profile_u=[1.0])
+
+
+def test_meal_prediction_uses_insulin_profile_of_last_reading(saas_env):
+    """Il vettore inviato al modello contiene I(t) e I(t+1..t+6) dell'ultima lettura del dispositivo."""
+    app, SessionLocal, monkeypatch, _ = saas_env
+    from saas_app.services import patient_service
+
+    profile_next = [1.3, 1.6, 2.0, 2.4, 2.7, 2.9]
+    with SessionLocal() as db:
+        patient = db.query(Patient).filter(Patient.patient_code == "591").one()
+        last = (
+            db.query(CgmReading)
+            .filter(CgmReading.patient_id == patient.id)
+            .order_by(CgmReading.recorded_at.desc())
+            .first()
+        )
+        last.insulin_u = 1.1
+        last.insulin_next_u = profile_next
+        db.commit()
+
+    captured = {}
+    real_call = patient_service.call_ml_predict
+
+    def spy(patient_code, glucose_history, exogenous_inputs):
+        captured["exog"] = exogenous_inputs
+        return real_call(patient_code, glucose_history, exogenous_inputs)
+
+    monkeypatch.setattr(patient_service, "call_ml_predict", spy)
+    p_client = _login_client(app, "patient_591", "TestPatient-2026!")
+    assert p_client.post(
+        "/api/auth/change-password",
+        json={"old_password": "TestPatient-2026!", "new_password": "Paziente591Nuova!"},
+    ).status_code == 200
+    assert p_client.post("/api/patient/meals", json={"carbs_g": 40.0}).status_code == 200
+    assert captured["exog"][0::2] == [1.1] + profile_next
+
+
+def test_cgm_ingest_requires_insulin_profile(saas_env):
+    """Il dispositivo deve inviare I(t+1..t+6): senza profilo la lettura è rifiutata."""
+    app, _, _, device_keys = saas_env
+    client = TestClient(app)
+    headers = {"X-Device-Key": device_keys["patient_591"]}
+    base = {"patient_code": "591", "glucose_mmol": 6.8, "insulin_u": 1.0, "cho_rate": 0.0}
+    assert client.post("/api/cgm/ingest", json=base, headers=headers).status_code == 422
+    short = dict(base, insulin_next_u=[1.0] * 5)
+    assert client.post("/api/cgm/ingest", json=short, headers=headers).status_code == 422
+
+
+# Righe reali del CSV OhioT1DM 540-ws-training(t+30).csv, colonne CHO(t), CHO(t+1..6).
+# Riga 800: pasto isolato da 57 g all'istante t.
+_OHIO_540_ROW_800_CHO = [0.0, 0.62877905, 1.1097912, 1.4690808, 1.7286124, 1.9068688, 2.019367]
+# Riga 829: pasto da 50 g all'istante t, sommato alla coda del pasto da 57 g di 145 min prima.
+_OHIO_540_ROW_829_CHO = [0.55063695, 1.0542524, 1.4319124, 1.706264, 1.8963708, 2.018243, 2.0852914]
+
+
+def test_exogenous_carbs_match_training_hovorka_profile():
+    """Item 2: i grammi dichiarati producono lo stesso profilo CHO visto dal modello in training."""
+    from saas_app.clinical import build_exogenous_vector
+
+    exog = build_exogenous_vector(carbs_g=57.0, insulin_profile_u=[1.0] * 7)
+    assert exog[1::2] == pytest.approx(_OHIO_540_ROW_800_CHO, abs=1e-4)
+
+
+def test_exogenous_carbs_include_previous_meals_tail():
+    """I pasti precedenti si sommano al nuovo profilo, come nelle colonne CHO del dataset."""
+    from saas_app.clinical import build_exogenous_vector
+
+    exog = build_exogenous_vector(
+        carbs_g=50.0,
+        insulin_profile_u=[1.0] * 7,
+        previous_meals=[(57.0, 145.0)],
+    )
+    assert exog[1::2] == pytest.approx(_OHIO_540_ROW_829_CHO, abs=1e-4)
+    # Pasti più vecchi della memoria del modello non contribuiscono.
+    assert build_exogenous_vector(0.0, [1.0] * 7, [(80.0, 400.0)])[1::2] == [0.0] * 7
