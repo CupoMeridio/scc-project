@@ -1,6 +1,6 @@
 """
 FILE: tests/pg/test_postgres_security.py
-RUOLO: Test di integrazione reali su PostgreSQL 16 (V5): migrazione Alembic senza CREATEROLE,
+RUOLO: Test di integrazione reali su PostgreSQL 18 (V5): migrazione Alembic senza CREATEROLE,
        matrice permessi dei 6 ruoli DB, viste aggregate Manager, vista pseudonimizzata Training,
        trigger append-only audit_logs e percorso unico manager_service.
 """

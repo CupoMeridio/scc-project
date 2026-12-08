@@ -1,4 +1,4 @@
-# Ingress NGINX Vendor Manifests (D3 / V7)
+# Ingress NGINX Vendor Manifests (V7)
 
 * **Originale upstream non modificato:** `ingress-nginx-controller-v1.15.1.yaml`
 * **Origine:** `https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.15.1/deploy/static/provider/cloud/deploy.yaml`

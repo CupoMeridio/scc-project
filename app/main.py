@@ -24,7 +24,7 @@ import time   # Misurazione del tempo di elaborazione della richiesta per calcol
 import uuid   # Generazione di identificativi casuali univoci a 128 bit (UUID4) per il tracciamento
 import math   # Funzioni matematiche per verifica anti-NaN e anti-Inf
 import shutil # Copia/pulizia sicura della cache modello
-import ssl    # Contesto TLS verificato verso Model Repository interno (Q2)
+import ssl    # Contesto TLS verificato verso Model Repository interno
 import hashlib # Modulo crittografico per verifica dell'integrità SHA-256 degli artefatti
 import logging # Modulo standard per generare log strutturati con timestamp e severità
 import threading # Gestione concorrenza thread-safe per Service Monitoring e telemetria

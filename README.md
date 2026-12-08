@@ -2,7 +2,7 @@
 
 **Language:** **English** | [Italiano](README.it.md)
 
-[![Kubernetes](https://img.shields.io/badge/Kubernetes-KinD_v0.25-blue.svg)](https://kubernetes.io/)
+[![Kubernetes](https://img.shields.io/badge/Kubernetes-KinD_v0.33_·_k8s_1.34-blue.svg)](https://kubernetes.io/)
 [![NGINX](https://img.shields.io/badge/Gateway-NGINX_Ingress-green.svg)](https://kubernetes.github.io/ingress-nginx/)
 [![Container Hardening](https://img.shields.io/badge/Security-Non--Root_UID_10001-blue.svg)](docker/Dockerfile)
 [![FastAPI](https://img.shields.io/badge/Framework-FastAPI_%2B_ONNX-teal.svg)](https://fastapi.tiangolo.com/)
@@ -67,7 +67,7 @@ The official project assignment defines 8 sequential tasks. The table below maps
 
 ### Technical System Prerequisites
 Ensure the host environment satisfies the following minimum prerequisites prior to execution:
-* **Tools:** Docker (Docker Desktop on macOS/Windows, Docker CE on Linux) with the **Docker Scout** CLI plugin, **KinD** (tested with v0.33), **kubectl**, **wrk**, **jq**, `make`, `git`, `curl`, and Python **3.14** with `venv` support (`python3.14` on Linux/macOS, `py -3.14` on Windows). Docker images already include Python 3.14.
+* **Tools:** Docker (Docker Desktop on macOS/Windows, Docker CE on Linux) with the **Docker Scout** CLI plugin, **KinD v0.33 or later** (required: nodes are pinned to Kubernetes 1.34 and kind 0.25 cannot create it), **kubectl**, **wrk**, **jq**, `make`, `git`, `curl`, and Python **3.14** with `venv` support (`python3.14` on Linux/macOS, `py -3.14` on Windows). Docker images already include Python 3.14.
 * **Install them with your package manager**, for example:
   * **macOS (Homebrew):** `brew install python@3.14 kind kubectl wrk jq` and `brew install --cask docker`.
   * **Debian/Ubuntu:** `sudo apt install python3-venv wrk jq curl`, plus Docker CE from the [official Docker repository](https://docs.docker.com/engine/install/debian/), [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/), [KinD](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) and the [Docker Scout CLI](https://github.com/docker/scout-cli). Add your user to the `docker` group (`sudo usermod -aG docker $USER`, then `newgrp docker`).
@@ -75,7 +75,7 @@ Ensure the host environment satisfies the following minimum prerequisites prior 
 
 ---
 
-### Dataset Provisioning (OhioT1DM — Decision D1)
+### Dataset Provisioning (OhioT1DM)
 
 The clinical dataset is **not** distributed with this repository and is **not** baked into any container image. The GitHub repository is public and OhioT1DM is released under a data-usage agreement that forbids redistribution.
 
@@ -147,7 +147,7 @@ To run the in-process replay (no cluster needed):
 ```bash
 make simulate-cgm
 ```
-`/api/cgm/ingest` is an internal endpoint (D2): it is **not** reachable through the Ingress, so ingestion must go through a port-forward and requires a per-device key sent as the `X-Device-Key` header. The key is stored in the `device-keys` Secret created by the seed Job (one entry per patient, decision N1/Q3):
+`/api/cgm/ingest` is an internal endpoint: it is **not** reachable through the Ingress, so ingestion must go through a port-forward and requires a per-device key sent as the `X-Device-Key` header. The key is stored in the `device-keys` Secret created by the seed Job (one entry per patient, N1):
 ```bash
 # In one terminal, forward the Ingest service:
 kubectl port-forward svc/diabetes-ingest-service 8080:80
@@ -264,7 +264,7 @@ The official assignment specifies the following service levels for Option 1:
 2. **Kubernetes Multi-Node Pod Resilience:**
    Distributing 3 pod replicas across 2 worker nodes using `podAntiAffinity` (preferred) enhances application fault tolerance. The PodDisruptionBudget (`minAvailable: 2`) protects against voluntary disruptions such as node drains (not against a pod being deleted or crashing), and RollingUpdate (`maxSurge: 1`, `maxUnavailable: 0`) replaces one instance at a time. These are designed to meet the 99.5% target; failover and rolling-update behaviour under load have not been measured yet (see [Architecture Alignment Map](docs/mappa_architettura.md)).
 3. **NGINX Ingress Perimeter Security & TLS Termination:**
-   Acts as an edge reverse proxy providing per-IP Rate Limiting sized on the 83.33 RPS SLA (API: 10 RPS with 5x burst and 20 connections per IP; static portal: 20 RPS; `/api/auth/login`: 20 requests/min per IP with no burst), `429` responses (`limit-req-status-code`), and per-user limits in the application (120 requests/min per authenticated account, 6 meal declarations/min per patient, 12 login attempts/min per IP and per username, counters shared across replicas on Redis through the `ratelimit_rw` ACL user). The `fullpath` stress test applies a temporary, reported exception (`STRESS_KEEP_LIMITS=1` keeps the real limits), TLS termination on port 443 with self-signed certificate and SAN (`DNS:localhost, IP:127.0.0.1`), mandatory HTTPS redirect (`ssl-redirect: "true"` and `force-ssl-redirect: "true"`), and no custom NGINX snippet annotations (`allow-snippet-annotations=false`, D3). Write methods (`PUT`/`DELETE`) are rejected (`405`) by `frontend/nginx.conf` on `/` and FastAPI routing on `/api/*`.
+   Acts as an edge reverse proxy providing per-IP Rate Limiting sized on the 83.33 RPS SLA (API: 10 RPS with 5x burst and 20 connections per IP; static portal: 20 RPS; `/api/auth/login`: 20 requests/min per IP with no burst), `429` responses (`limit-req-status-code`), and per-user limits in the application (120 requests/min per authenticated account, 6 meal declarations/min per patient, 12 login attempts/min per IP and per username, counters shared across replicas on Redis through the `ratelimit_rw` ACL user). The `fullpath` stress test applies a temporary, reported exception (`STRESS_KEEP_LIMITS=1` keeps the real limits), TLS termination on port 443 with self-signed certificate and SAN (`DNS:localhost, IP:127.0.0.1`), mandatory HTTPS redirect (`ssl-redirect: "true"` and `force-ssl-redirect: "true"`), and no custom NGINX snippet annotations (`allow-snippet-annotations=false`). Write methods (`PUT`/`DELETE`) are rejected (`405`) by `frontend/nginx.conf` on `/` and FastAPI routing on `/api/*`.
 
 ---
 
@@ -292,8 +292,8 @@ The official assignment specifies the following service levels for Option 1:
 - **Model Limitations (declared, not hidden):** The LSTM is trained on the small, single-center **OhioT1DM** cohort using a 13-step CGM history plus 14 exogenous features. Accuracy degrades with missing/sparse sensor data, unannounced meals, exercise, and patients outside the training distribution. MAE and bias are reported only when at least one forecast/ground-truth pair exists; otherwise the UI shows "insufficient data" rather than a fabricated number.
 
 ### 5.2 Ingress NGINX Lifecycle Status & Dataset Usage
-- **Ingress NGINX is retained with mitigations (Decision D3):** The project pins `ingress-nginx/controller:v1.15.1` by digest, the last community release before `kubernetes/ingress-nginx` was archived on 24 March 2026. Because no fixes will be issued for later vulnerabilities (e.g. CVE-2026-116472), snippet annotations are disabled (`allow-snippet-annotations=false`, mitigating CVE-2021-25742) and the controller image is digest-pinned. **Gateway API** is documented as the future migration path; the ingress layer is intentionally isolated from the application so it can be replaced without touching business logic.
-- **OhioT1DM dataset usage (Decision D1):** The clinical dataset is **not redistributed** in this public repository. It is used under the OhioT1DM data usage agreement and is mounted read-only into the seed Job from a local volume (`k8s/seed-demo-job.yaml`); neither the Git history nor any container image contains the CSV files.
+- **Ingress NGINX is retained with mitigations:** The project pins `ingress-nginx/controller:v1.15.1` by digest, the last community release before `kubernetes/ingress-nginx` was archived on 24 March 2026. Because no fixes will be issued for later vulnerabilities (e.g. CVE-2026-116472), snippet annotations are disabled (`allow-snippet-annotations=false`, mitigating CVE-2021-25742) and the controller image is digest-pinned. **Gateway API** is documented as the future migration path; the ingress layer is intentionally isolated from the application so it can be replaced without touching business logic.
+- **OhioT1DM dataset usage:** The clinical dataset is **not redistributed** in this public repository. It is used under the OhioT1DM data usage agreement and is mounted read-only into the seed Job from a local volume (`k8s/seed-demo-job.yaml`); neither the Git history nor any container image contains the CSV files.
 
 ---
 
@@ -305,7 +305,7 @@ scc-project/
 │   ├── traccia.pdf                       # Official course assignment PDF
 │   ├── Analisi architettura funzionale/  # SaaS functional requirements report and diagrams
 │   └── Architettura cloud/               # Cloud architecture report and diagrams
-├── Diabetes/                # (local only, NOT committed) OhioT1DM CSVs mounted read-only by the seed Job (D1)
+├── Diabetes/                # (local only, NOT committed) OhioT1DM CSVs mounted read-only by the seed Job
 ├── .dockerignore            # Exclusions for container build contexts
 ├── .gitattributes           # Line ending normalization (LF for Linux, CRLF for PowerShell)
 ├── .gitignore               # Ignored caches, venvs, and build artifacts
@@ -325,7 +325,7 @@ scc-project/
 ├── docker/                  # Non-root multi-stage Dockerfiles (`ML`, `SaaS/Repo/Worker/Seed`, `Frontend`, `Trainer`)
 ├── k8s/                     # KinD config, CNPG HA, encrypted `pg_dump` CronJob, Redis, Model Repo PVC, Training CronJob, 4 isolated SaaS Deployments, HPA on ML (3–6) and Clinical (2–4), PDBs, zone NetworkPolicies, Ingress
 ├── tests/                   # Automated tests (`test_api.py`, `test_saas_api.py`, `test_zone_architecture.py`, `test_simulate_cgm_ingest.py`)
-├── docs/audit_reports/      # Raw, unedited audit evidence: image digests, Scout/wrk outputs (D8)
+├── docs/audit_reports/      # Raw, unedited audit evidence: image digests, Scout/wrk outputs
 └── scripts/                 # Python venv setup, KinD deployment, CGM replay & internal wrk SLA benchmark
 ```
 

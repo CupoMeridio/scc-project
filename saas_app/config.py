@@ -29,7 +29,7 @@ class SaasSettings:
     )
 
     # Firma asimmetrica EdDSA (Ed25519): chiave privata SOLO in IAM; chiave pubblica nei servizi
-    # per verifica locale senza chiamate HTTP verso IAM ad ogni richiesta (V1 / Q1).
+    # per verifica locale senza chiamate HTTP verso IAM ad ogni richiesta (V1).
     JWT_PRIVATE_KEY_PEM: str = os.getenv("JWT_PRIVATE_KEY_PEM", "").replace("\\n", "\n")
     JWT_PUBLIC_KEY_PEM: str = os.getenv("JWT_PUBLIC_KEY_PEM", "").replace("\\n", "\n")
     JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "10"))
@@ -78,7 +78,7 @@ class SaasSettings:
     TLS_CERT_FILE: str = os.getenv("TLS_CERT_FILE", "")
     TLS_KEY_FILE: str = os.getenv("TLS_KEY_FILE", "")
 
-    # Decisione D1: il dataset OhioT1DM non è né nel git né nell'immagine seed.
+    # Il dataset OhioT1DM non è né nel git né nell'immagine seed.
     # Il Job di seed lo riceve da un volume montato in sola lettura (k8s/seed-demo-job.yaml).
     DATASET_DIR: str = os.getenv(
         "DATASET_DIR",

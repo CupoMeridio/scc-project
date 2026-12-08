@@ -1,5 +1,5 @@
 # FILE: k8s/ingest-deployment.yaml
-# RUOLO: DMZ Queue Entry — riceve campioni CGM via X-Device-Key (solo interno, D2) e accoda su Redis TLS.
+# RUOLO: DMZ Queue Entry — riceve campioni CGM via X-Device-Key (solo interno) e accoda su Redis TLS.
 
 apiVersion: apps/v1
 kind: Deployment

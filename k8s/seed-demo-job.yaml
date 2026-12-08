@@ -1,5 +1,5 @@
 # FILE: k8s/seed-demo-job.yaml
-# RUOLO: Job one-shot OPT-IN per il caricamento dei dati demo OhioT1DM da volume montato (D1).
+# RUOLO: Job one-shot OPT-IN per il caricamento dei dati demo OhioT1DM da volume montato.
 
 apiVersion: batch/v1
 kind: Job

@@ -4,7 +4,7 @@ RUOLO: Modello in-memory dell'identità verificata dal JWT EdDSA e client di pro
        pazienti in due passi (SOLO clinical -> iam con token dedicato IAM_PROVISION_TOKEN).
 
 Nessun servizio verifica i token chiamando IAM via HTTP ad ogni richiesta, e `manager`
-non possiede alcuna credenziale né percorso di rete verso la Identity Zone (V1 / Q1).
+non possiede alcuna credenziale né percorso di rete verso la Identity Zone (V1).
 """
 
 import logging

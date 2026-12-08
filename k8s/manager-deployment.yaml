@@ -1,6 +1,6 @@
 # FILE: k8s/manager-deployment.yaml
 # RUOLO: Application Zone — Center Manager (ruolo DB: saas_manager -> SOLO viste aggregate).
-#        Verifica JWT EdDSA in locale + revoca Redis RO: ZERO credenziali né rotta di rete verso IAM (V1/Q2).
+#        Verifica JWT EdDSA in locale + revoca Redis RO: ZERO credenziali né rotta di rete verso IAM (V1).
 
 apiVersion: apps/v1
 kind: Deployment

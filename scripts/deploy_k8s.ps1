@@ -72,7 +72,8 @@ if (Get-Command patch -ErrorAction SilentlyContinue) {
     Write-Warning "Comando 'patch' assente su PATH Windows: uso k8s/vendor/ingress-nginx-controller-v1.15.1.yaml con patch manuale controller."
     kubectl apply -f k8s/vendor/ingress-nginx-controller-v1.15.1.yaml
 }
-kubectl wait --namespace ingress-nginx --for=condition=ready pod --selector=app.kubernetes.io/component=controller --timeout=180s
+# 600s e non 180s: admission webhook + pull dell'immagine del controller superano i 3 minuti.
+kubectl wait --namespace ingress-nginx --for=condition=ready pod --selector=app.kubernetes.io/component=controller --timeout=600s
 
 $patchJson = '{"data":{"allow-snippet-annotations":"false","server-tokens":"false","limit-req-status-code":"429","limit-conn-status-code":"429"}}'
 kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge -p $patchJson
@@ -232,7 +233,9 @@ kubectl create secret generic training-secrets `
     --from-literal=MODEL_SIGNING_PRIVATE_KEY_PEM="$($keysJson.mp)" | Out-Null
 
 Write-Host "[+] Step 5: CloudNativePG Operator, PostgreSQL HA, NetworkPolicy..." -ForegroundColor Yellow
-kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.24/releases/cnpg-1.24.2.yaml
+# CloudNativePG 1.30.2: ultima release stabile (la 1.31 e' ancora in RC). Supporta PostgreSQL
+# 15-18 e Kubernetes 1.34-1.36, che e' la ragione del pin del nodo kind a 1.34.11.
+kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.2.yaml
 kubectl rollout status deployment/cnpg-controller-manager -n cnpg-system --timeout=180s
 kubectl apply -f k8s/networkpolicy.yaml
 kubectl apply -f k8s/postgres-ha.yaml

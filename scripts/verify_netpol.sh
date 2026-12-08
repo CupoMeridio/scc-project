@@ -13,7 +13,7 @@ set -euo pipefail
 NAMESPACE="${NAMESPACE:-default}"
 TIMEOUT=3
 REPORT_DIR="docs/audit_reports"
-REPORT="${REPORT_DIR}/netpol_$(date +%Y%m%d-%H%M%S).txt"
+REPORT="${REPORT_DIR}/netpol_$(date -u +%Y%m%d-%H%M%S).txt"
 FAILED=0
 
 mkdir -p "$REPORT_DIR"

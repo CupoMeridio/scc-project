@@ -1,7 +1,7 @@
 # FILE: docker/Dockerfile.trainer
 # RUOLO: Immagine isolata per la Training Zone (CronJob Champion/Challenger).
 #        Usa requirements-trainer.lock con --require-hashes contro dependency confusion (V6).
-#        Zero dataset nell'immagine: legge solo la vista pseudonimizzata PostgreSQL (D1).
+#        Zero dataset nell'immagine: legge solo la vista pseudonimizzata PostgreSQL.
 
 FROM python:3.14.10-slim@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b AS builder
 WORKDIR /build

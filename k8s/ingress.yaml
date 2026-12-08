@@ -1,6 +1,6 @@
 # FILE: k8s/ingress.yaml
 # RUOLO: Gateway NGINX Ingress separato per zona con TLS end-to-end verso le API (/api/* -> HTTPS:443).
-# NOTE: Zero snippet-annotations (P3 / CVE-2021-25742), /api/cgm/ingest mai esposto sull'Ingress (D2).
+# NOTE: Zero snippet-annotations (P3 / CVE-2021-25742), /api/cgm/ingest mai esposto sull'Ingress.
 #
 # Rate limit per IP (punto 10), prima barriera contro il DoS, anche per chi non è autenticato.
 # Lo SLA è 5000 richieste/min in totale (~83/s): un IP ha 10 richieste/s sostenute con raffiche
@@ -21,7 +21,7 @@
 #   Un account disattivato smette di funzionare entro 30 s invece che alla scadenza del
 #   token (10 min). Il logout resta immediato: i servizi controllano la revoca su Redis.
 # - fail-closed: se lo IAM non risponde, NGINX rifiuta la richiesta.
-# - annotation standard, nessuno snippet (D3). I servizi rifanno i propri controlli.
+# - annotation standard, nessuno snippet. I servizi rifanno i propri controlli.
 
 apiVersion: networking.k8s.io/v1
 kind: Ingress

@@ -2,11 +2,13 @@
 # RUOLO: Immagine unica del piano dati SaaS. Serve la SaaS API, l'Ingestion Worker
 #        e il Job di migrazione/seed: gli ultimi due differiscono solo per il comando
 #        di avvio, sovrascritto con `command` nei rispettivi manifest Kubernetes (P7).
-#        Zero dataset clinici nell'immagine runtime (Decisione D1).
+#        Zero dataset clinici nell'immagine runtime.
 
-# Base image fissata per digest (riproducibilità): l'output di
-#   docker buildx imagetools inspect python:3.14.10-slim
-# è archiviato in docs/audit_reports/base_images_digests.txt.
+# Base image fissata per digest (la BASE e' immutabile). Le patch di sistema applicate dal
+#   'RUN apt-get upgrade' piu' sotto cambiano solo se il layer non viene ripreso dalla cache:
+#   serve `make build DOCKER_BUILD_FLAGS=--no-cache` (vedi docker/Dockerfile).
+#   L'output di: docker buildx imagetools inspect python:3.14.10-slim
+#   e' archiviato in docs/audit_reports/base_images_digests.txt.
 FROM python:3.14.10-slim@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b AS builder
 WORKDIR /build
 COPY requirements-saas.lock .

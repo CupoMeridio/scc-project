@@ -1,0 +1,1461 @@
+=== Docker Scout — immagini di terze parti usate nel cluster (non costruite dal progetto) ===
+Date (UTC): 2026-12-08T21:50:26Z
+Nota: PostgreSQL 18.7-minimal-trixie è l'immagine in uso dopo l'aggiornamento dell'8 dicembre 2026.
+
+--- docker scout quickview ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie ---
+    ✓ SBOM of image already cached, 142 packages indexed
+    ...Evaluating policies
+    ✓ Policy evaluation completed
+
+ Target     │  ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie  │    0C     0H     8M   124L  
+   digest   │  4f8d030cd461                                           │                             
+ Base image │  debian:trixie-slim                                     │    0C     3H     1M    26L  
+
+Policy status  FAILED  (6/7 policies met)
+Health score  A  (94%)
+
+ Status │                   Policy                    │           Results           
+────────┼─────────────────────────────────────────────┼─────────────────────────────
+ ✓      │ Default non-root user                       │                             
+ !      │ Copyleft licensed packages found            │    453 packages             
+ ✓      │ No fixable critical or high vulnerabilities │    0C     0H     0M     0L  
+ ✓      │ No high-profile vulnerabilities             │    0C     0H     0M     0L  
+ ✓      │ No outdated base images                     │                             
+ ✓      │ No unapproved base images                   │    0 deviations             
+ ✓      │ Supply chain attestations                   │    0 deviations             
+
+What's next:
+    View policy violations → docker scout policy ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+    View vulnerabilities → docker scout cves ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+    Compare with the latest in the registry → docker scout compare --to-latest ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+
+
+--- docker scout cves ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie --only-severity critical,high ---
+    ✓ SBOM of image already cached, 142 packages indexed
+    ✓ No vulnerable package detected
+
+
+## Overview
+
+                   │                     Analyzed Image                      
+───────────────────┼─────────────────────────────────────────────────────────
+ Target            │  ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie  
+   digest          │  4f8d030cd461                                           
+   platform        │ linux/amd64                                             
+   provenance      │ https://github.com/cloudnative-pg/postgres-containers   
+                   │  https://github.com/cloudnative-pg/postgres-containers/blob/257c0b9b77a181bf5a6e0bfe1a0439c63fdfbe69               
+   vulnerabilities │    0C     0H     0M     0L                              
+   size            │ 87 MB                                                   
+   packages        │ 142                                                     
+                   │                                                         
+ Base image        │  debian:trixie-slim                                     
+                   │  8aa5a7bf5a19                                           
+
+
+## Packages and Vulnerabilities
+
+  No vulnerable packages detected
+
+
+--- docker scout quickview postgres:18-alpine ---
+    ✓ SBOM obtained from attestation, 77 packages found
+    ✓ Provenance obtained from attestation
+    ...Evaluating policies
+    ✓ Policy evaluation completed
+
+ Target     │  postgres:18-alpine                                                                        │    4C    30H    25M     2L  
+   digest   │  21972f924ebc                                                                              │                             
+ Base image │  oisupport/staging-amd64:40cfd92990ab514f3ada6976855dbef41e36e57efd2eed6dd309d5fed1447e2d  │                             
+
+Policy status  FAILED  (2/7 policies met)
+Health score  D  (33%)
+
+ Status │                     Policy                     │           Results           
+────────┼────────────────────────────────────────────────┼─────────────────────────────
+ !      │ Image runs as the root user                    │                             
+ !      │ Copyleft licensed packages found               │    38 packages              
+ !      │ Fixable critical or high vulnerabilities found │    4C    30H     0M     0L  
+ ✓      │ No high-profile vulnerabilities                │    0C     0H     0M     0L  
+ ✓      │ No outdated base images                        │                             
+ !      │ Unapproved base images found                   │    1 deviation              
+ !      │ Required supply chain attestations missing     │    1 deviation              
+
+What's next:
+    View policy violations → docker scout policy postgres:18-alpine
+    View vulnerabilities → docker scout cves postgres:18-alpine
+    Compare with the latest in the registry → docker scout compare --to-latest postgres:18-alpine
+
+
+--- docker scout cves postgres:18-alpine --only-severity critical,high ---
+    ✓ SBOM of image already cached, 77 packages indexed
+    ✗ Detected 1 vulnerable package with 34 vulnerabilities
+
+
+## Overview
+
+                   │                                       Analyzed Image                                       
+───────────────────┼────────────────────────────────────────────────────────────────────────────────────────────
+ Target            │  postgres:18-alpine                                                                        
+   digest          │  21972f924ebc                                                                              
+   platform        │ linux/amd64                                                                                
+   provenance      │ https://github.com/docker-library/postgres.git                                             
+                   │  https://github.com/docker-library/postgres/blob/d01214e73b32f5c9795c54fc70ee169fbb9ea03d                                                  
+   vulnerabilities │    4C    30H     0M     0L                                                                 
+   size            │ 123 MB                                                                                     
+   packages        │ 77                                                                                         
+                   │                                                                                            
+ Base image        │  oisupport/staging-amd64:40cfd92990ab514f3ada6976855dbef41e36e57efd2eed6dd309d5fed1447e2d  
+                   │  9a02d613f3a6                                                                              
+
+
+## Packages and Vulnerabilities
+
+   4C    30H     0M     0L  stdlib 1.24.6
+pkg:golang/stdlib@1.24.6
+
+https://github.com/docker-library/postgres/blob/d01214e73b32f5c9795c54fc70ee169fbb9ea03d/18/alpine3.25/Dockerfile#L25-L50
+RUN set -eux; \
+	\
+	apk add --no-cache --virtual .gosu-deps \
+		ca-certificates \
+		dpkg \
+		gnupg \
+	; \
+	\
+	dpkgArch="$(dpkg --print-architecture | awk -F- '{ print $NF }')"; \
+	wget -O /usr/local/bin/gosu "https://github.com/tianon/gosu/releases/download/$GOSU_VERSION/gosu-$dpkgArch"; \
+	wget -O /usr/local/bin/gosu.asc "https://github.com/tianon/gosu/releases/download/$GOSU_VERSION/gosu-$dpkgArch.asc"; \
+	\
+# verify the signature
+	export GNUPGHOME="$(mktemp -d)"; \
+	gpg --batch --keyserver hkps://keys.openpgp.org --recv-keys B42F6819007F00F88E364FD4036A9C25BF357DD4; \
+	gpg --batch --verify /usr/local/bin/gosu.asc /usr/local/bin/gosu; \
+	gpgconf --kill all; \
+	rm -rf "$GNUPGHOME" /usr/local/bin/gosu.asc; \
+	\
+# clean up fetch dependencies
+	apk del --no-network .gosu-deps; \
+	\
+	chmod +x /usr/local/bin/gosu; \
+# verify that the binary works
+	gosu --version; \
+	gosu nobody true
+
+    ✗ CRITICAL CVE-2025-68121 — GoLang
+      Advisory: GO-2026-4337
+      https://scout.docker.com/v/CVE-2025-68121?s=golang&n=stdlib&t=golang&vr=%3C1.24.13
+      Affected range : <1.24.13 
+      Fixed version  : 1.24.13  
+    
+    ✗ CRITICAL CVE-2026-56857 — GoLang
+      Advisory: GO-2026-6604
+      https://scout.docker.com/v/CVE-2026-56857?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ CRITICAL CVE-2026-39821 — GoLang
+      Advisory: GO-2026-5026
+      https://scout.docker.com/v/CVE-2026-39821?s=golang&n=stdlib&t=golang&vr=%3C1.25.13
+      Affected range : <1.25.13 
+      Fixed version  : 1.25.13  
+    
+    ✗ CRITICAL CVE-2026-78663 — GoLang
+      Advisory: GO-2026-6612
+      https://scout.docker.com/v/CVE-2026-78663?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-39822 — GoLang
+      Advisory: GO-2026-4970
+      https://scout.docker.com/v/CVE-2026-39822?s=golang&n=stdlib&t=golang&vr=%3C1.25.12
+      Affected range : <1.25.12 
+      Fixed version  : 1.25.12  
+    
+    ✗ HIGH CVE-2026-97032 — GoLang
+      Advisory: GO-2026-6617
+      https://scout.docker.com/v/CVE-2026-97032?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-97031 — GoLang
+      Advisory: GO-2026-6607
+      https://scout.docker.com/v/CVE-2026-97031?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-94440 — GoLang
+      Advisory: GO-2026-6608
+      https://scout.docker.com/v/CVE-2026-94440?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-94439 — GoLang
+      Advisory: GO-2026-6613
+      https://scout.docker.com/v/CVE-2026-94439?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-78669 — GoLang
+      Advisory: GO-2026-6611
+      https://scout.docker.com/v/CVE-2026-78669?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-78667 — GoLang
+      Advisory: GO-2026-6609
+      https://scout.docker.com/v/CVE-2026-78667?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-78660 — GoLang
+      Advisory: GO-2026-6610
+      https://scout.docker.com/v/CVE-2026-78660?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-78659 — GoLang
+      Advisory: GO-2026-6603
+      https://scout.docker.com/v/CVE-2026-78659?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-56866 — GoLang
+      Advisory: GO-2026-6605
+      https://scout.docker.com/v/CVE-2026-56866?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-56862 — GoLang
+      Advisory: GO-2026-6090
+      https://scout.docker.com/v/CVE-2026-56862?s=golang&n=stdlib&t=golang&vr=%3C1.25.13
+      Affected range : <1.25.13 
+      Fixed version  : 1.25.13  
+    
+    ✗ HIGH CVE-2026-56859 — GoLang
+      Advisory: GO-2026-6088
+      https://scout.docker.com/v/CVE-2026-56859?s=golang&n=stdlib&t=golang&vr=%3C1.25.13
+      Affected range : <1.25.13 
+      Fixed version  : 1.25.13  
+    
+    ✗ HIGH CVE-2026-56853 — GoLang
+      Advisory: GO-2026-6089
+      https://scout.docker.com/v/CVE-2026-56853?s=golang&n=stdlib&t=golang&vr=%3C1.25.13
+      Affected range : <1.25.13 
+      Fixed version  : 1.25.13  
+    
+    ✗ HIGH CVE-2026-42504 — GoLang
+      Advisory: GO-2026-5038
+      https://scout.docker.com/v/CVE-2026-42504?s=golang&n=stdlib&t=golang&vr=%3C1.25.11
+      Affected range : <1.25.11 
+      Fixed version  : 1.25.11  
+    
+    ✗ HIGH CVE-2026-42499 — GoLang
+      Advisory: GO-2026-4977
+      https://scout.docker.com/v/CVE-2026-42499?s=golang&n=stdlib&t=golang&vr=%3C1.25.10
+      Affected range : <1.25.10 
+      Fixed version  : 1.25.10  
+    
+    ✗ HIGH CVE-2026-39836 — GoLang
+      Advisory: GO-2026-4971
+      https://scout.docker.com/v/CVE-2026-39836?s=golang&n=stdlib&t=golang&vr=%3C1.25.10
+      Affected range : <1.25.10 
+      Fixed version  : 1.25.10  
+    
+    ✗ HIGH CVE-2026-39820 — GoLang
+      Advisory: GO-2026-4986
+      https://scout.docker.com/v/CVE-2026-39820?s=golang&n=stdlib&t=golang&vr=%3C1.25.10
+      Affected range : <1.25.10 
+      Fixed version  : 1.25.10  
+    
+    ✗ HIGH CVE-2026-33818 — GoLang
+      Advisory: GO-2026-5972
+      https://scout.docker.com/v/CVE-2026-33818?s=golang&n=stdlib&t=golang&vr=%3C1.25.13
+      Affected range : <1.25.13 
+      Fixed version  : 1.25.13  
+    
+    ✗ HIGH CVE-2026-33814 — GoLang
+      Advisory: GO-2026-4918
+      https://scout.docker.com/v/CVE-2026-33814?s=golang&n=stdlib&t=golang&vr=%3C1.25.10
+      Affected range : <1.25.10 
+      Fixed version  : 1.25.10  
+    
+    ✗ HIGH CVE-2026-33811 — GoLang
+      Advisory: GO-2026-4981
+      https://scout.docker.com/v/CVE-2026-33811?s=golang&n=stdlib&t=golang&vr=%3C1.25.10
+      Affected range : <1.25.10 
+      Fixed version  : 1.25.10  
+    
+    ✗ HIGH CVE-2026-32283 — GoLang
+      Advisory: GO-2026-4870
+      https://scout.docker.com/v/CVE-2026-32283?s=golang&n=stdlib&t=golang&vr=%3C1.25.9
+      Affected range : <1.25.9 
+      Fixed version  : 1.25.9  
+    
+    ✗ HIGH CVE-2026-32281 — GoLang
+      Advisory: GO-2026-4946
+      https://scout.docker.com/v/CVE-2026-32281?s=golang&n=stdlib&t=golang&vr=%3C1.25.9
+      Affected range : <1.25.9 
+      Fixed version  : 1.25.9  
+    
+    ✗ HIGH CVE-2026-32280 — GoLang
+      Advisory: GO-2026-4947
+      https://scout.docker.com/v/CVE-2026-32280?s=golang&n=stdlib&t=golang&vr=%3C1.25.9
+      Affected range : <1.25.9 
+      Fixed version  : 1.25.9  
+    
+    ✗ HIGH CVE-2026-25679 — GoLang
+      Advisory: GO-2026-4601
+      https://scout.docker.com/v/CVE-2026-25679?s=golang&n=stdlib&t=golang&vr=%3C1.25.8
+      Affected range : <1.25.8 
+      Fixed version  : 1.25.8  
+    
+    ✗ HIGH CVE-2025-61729 — GoLang
+      Advisory: GO-2025-4155
+      https://scout.docker.com/v/CVE-2025-61729?s=golang&n=stdlib&t=golang&vr=%3C1.24.11
+      Affected range : <1.24.11 
+      Fixed version  : 1.24.11  
+    
+    ✗ HIGH CVE-2025-61726 — GoLang
+      Advisory: GO-2026-4341
+      https://scout.docker.com/v/CVE-2025-61726?s=golang&n=stdlib&t=golang&vr=%3C1.24.12
+      Affected range : <1.24.12 
+      Fixed version  : 1.24.12  
+    
+    ✗ HIGH CVE-2025-61725 — GoLang
+      Advisory: GO-2025-4006
+      https://scout.docker.com/v/CVE-2025-61725?s=golang&n=stdlib&t=golang&vr=%3C1.24.8
+      Affected range : <1.24.8 
+      Fixed version  : 1.24.8  
+    
+    ✗ HIGH CVE-2025-61723 — GoLang
+      Advisory: GO-2025-4009
+      https://scout.docker.com/v/CVE-2025-61723?s=golang&n=stdlib&t=golang&vr=%3C1.24.8
+      Affected range : <1.24.8 
+      Fixed version  : 1.24.8  
+    
+    ✗ HIGH CVE-2025-58188 — GoLang
+      Advisory: GO-2025-4013
+      https://scout.docker.com/v/CVE-2025-58188?s=golang&n=stdlib&t=golang&vr=%3C1.24.8
+      Affected range : <1.24.8 
+      Fixed version  : 1.24.8  
+    
+    ✗ HIGH CVE-2025-58187 — GoLang
+      Advisory: GO-2025-4007
+      https://scout.docker.com/v/CVE-2025-58187?s=golang&n=stdlib&t=golang&vr=%3C1.24.9
+      Affected range : <1.24.9 
+      Fixed version  : 1.24.9  
+    
+
+
+34 vulnerabilities found in 1 package
+  CRITICAL  4  
+  HIGH      30 
+  MEDIUM    0  
+  LOW       0  
+
+
+What's next:
+    View base image update recommendations → docker scout recommendations postgres:18-alpine
+
+
+--- docker scout quickview redis:7.4-alpine ---
+    ✓ SBOM of image already cached, 26 packages indexed
+    ...Evaluating policies
+    ✓ Policy evaluation completed
+
+ Target     │  redis:7.4-alpine                                                                          │    1C    10H     4M     0L  
+   digest   │  e4ee3e03ce8f                                                                              │                             
+ Base image │  oisupport/staging-amd64:bd728ed51dbe15de4c8b41ab7a883883047afac98af2637ee95953896f904197  │                             
+
+Policy status  FAILED  (3/7 policies met)
+Health score  D  (50%)
+
+ Status │                     Policy                     │           Results           
+────────┼────────────────────────────────────────────────┼─────────────────────────────
+ !      │ Image runs as the root user                    │                             
+ !      │ Copyleft licensed packages found               │    16 packages              
+ !      │ Fixable critical or high vulnerabilities found │    1C    10H     0M     0L  
+ ✓      │ No high-profile vulnerabilities                │    0C     0H     0M     0L  
+ ✓      │ No outdated base images                        │                             
+ ✓      │ No unapproved base images                      │    0 deviations             
+ !      │ Required supply chain attestations missing     │    1 deviation              
+
+What's next:
+    View policy violations → docker scout policy redis:7.4-alpine
+    View vulnerabilities → docker scout cves redis:7.4-alpine
+    Compare with the latest in the registry → docker scout compare --to-latest redis:7.4-alpine
+
+
+--- docker scout cves redis:7.4-alpine --only-severity critical,high ---
+    ✓ SBOM of image already cached, 26 packages indexed
+    ✗ Detected 3 vulnerable packages with a total of 11 vulnerabilities
+
+
+## Overview
+
+                   │                                       Analyzed Image                                       
+───────────────────┼────────────────────────────────────────────────────────────────────────────────────────────
+ Target            │  redis:7.4-alpine                                                                          
+   digest          │  e4ee3e03ce8f                                                                              
+   platform        │ linux/amd64                                                                                
+   provenance      │ https://github.com/redis/docker-library-redis.git                                          
+                   │  https://github.com/redis/docker-library-redis/blob/346d38e447b5f2266de15081b60f952448c93594                                                  
+   vulnerabilities │    1C    10H     0M     0L                                                                 
+   size            │ 16 MB                                                                                      
+   packages        │ 26                                                                                         
+                   │                                                                                            
+ Base image        │  oisupport/staging-amd64:bd728ed51dbe15de4c8b41ab7a883883047afac98af2637ee95953896f904197  
+                   │  9db293488671                                                                              
+
+
+## Packages and Vulnerabilities
+
+   1C     0H     0M     0L  zlib 1.3.2-r1
+pkg:apk/alpine/zlib@1.3.2-r1?os_name=alpine&os_version=3.22
+
+https://github.com/redis/docker-library-redis/blob/346d38e447b5f2266de15081b60f952448c93594/alpine/Dockerfile#L0-L0
+
+
+    ✗ CRITICAL CVE-2026-4738 — Alpine
+      Advisory: CVE-2026-4738
+      https://scout.docker.com/v/CVE-2026-4738?s=alpine&n=zlib&ns=alpine&t=apk&osn=alpine&osv=3.22&vr=%3C1.4-r0
+      Affected range : <1.4-r0 
+      Fixed version  : 1.4-r0  
+    
+
+   0C     9H     0M     0L  openssl 3.5.9-r0
+pkg:apk/alpine/openssl@3.5.9-r0?os_name=alpine&os_version=3.22
+
+https://github.com/redis/docker-library-redis/blob/346d38e447b5f2266de15081b60f952448c93594/alpine/Dockerfile#L0-L0
+
+
+    ✗ HIGH CVE-2026-95691 — Alpine
+      Advisory: CVE-2026-95691
+      https://scout.docker.com/v/CVE-2026-95691?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.22&vr=%3C3.5.9-r1
+      Affected range : <3.5.9-r1 
+      Fixed version  : 3.5.9-r1  
+    
+    ✗ HIGH CVE-2026-107493 — Alpine
+      Advisory: CVE-2026-107493
+      https://scout.docker.com/v/CVE-2026-107493?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.22&vr=%3C3.5.9-r2
+      Affected range : <3.5.9-r2 
+      Fixed version  : 3.5.9-r2  
+    
+    ✗ HIGH CVE-2026-95692 — Alpine
+      Advisory: CVE-2026-95692
+      https://scout.docker.com/v/CVE-2026-95692?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.22&vr=%3C3.5.9-r1
+      Affected range : <3.5.9-r1 
+      Fixed version  : 3.5.9-r1  
+    
+    ✗ HIGH CVE-2026-88823 — Alpine
+      Advisory: CVE-2026-88823
+      https://scout.docker.com/v/CVE-2026-88823?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.22&vr=%3C3.5.9-r1
+      Affected range : <3.5.9-r1 
+      Fixed version  : 3.5.9-r1  
+    
+    ✗ HIGH CVE-2026-84786 — Alpine
+      Advisory: CVE-2026-84786
+      https://scout.docker.com/v/CVE-2026-84786?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.22&vr=%3C3.5.10-r0
+      Affected range : <3.5.10-r0 
+      Fixed version  : 3.5.10-r0  
+    
+    ✗ HIGH CVE-2026-124709 — Alpine
+      Advisory: CVE-2026-124709
+      https://scout.docker.com/v/CVE-2026-124709?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.22&vr=%3C3.5.9-r2
+      Affected range : <3.5.9-r2 
+      Fixed version  : 3.5.9-r2  
+    
+    ✗ HIGH CVE-2026-121482 — Alpine
+      Advisory: CVE-2026-121482
+      https://scout.docker.com/v/CVE-2026-121482?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.22&vr=%3C3.5.10-r0
+      Affected range : <3.5.10-r0 
+      Fixed version  : 3.5.10-r0  
+    
+    ✗ HIGH CVE-2026-107496 — Alpine
+      Advisory: CVE-2026-107496
+      https://scout.docker.com/v/CVE-2026-107496?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.22&vr=%3C3.5.9-r1
+      Affected range : <3.5.9-r1 
+      Fixed version  : 3.5.9-r1  
+    
+    ✗ HIGH CVE-2026-107494 — Alpine
+      Advisory: CVE-2026-107494
+      https://scout.docker.com/v/CVE-2026-107494?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.22&vr=%3C3.5.10-r0
+      Affected range : <3.5.10-r0 
+      Fixed version  : 3.5.10-r0  
+    
+
+   0C     1H     0M     0L  busybox 1.37.0-r20
+pkg:apk/alpine/busybox@1.37.0-r20?os_name=alpine&os_version=3.22
+
+https://github.com/redis/docker-library-redis/blob/346d38e447b5f2266de15081b60f952448c93594/alpine/Dockerfile#L0-L0
+
+
+    ✗ HIGH CVE-2026-140044 — Alpine
+      Advisory: CVE-2026-140044
+      https://scout.docker.com/v/CVE-2026-140044?s=alpine&n=busybox&ns=alpine&t=apk&osn=alpine&osv=3.22&vr=%3C1.37.0-r21
+      Affected range : <1.37.0-r21 
+      Fixed version  : 1.37.0-r21  
+    
+
+
+11 vulnerabilities found in 3 packages
+  CRITICAL  1  
+  HIGH      10 
+  MEDIUM    0  
+  LOW       0  
+
+
+What's next:
+    View base image update recommendations → docker scout recommendations redis:7.4-alpine
+
+
+--- docker scout quickview registry.k8s.io/ingress-nginx/controller:v1.15.1 ---
+    ✓ SBOM of image already cached, 228 packages indexed
+    ...Evaluating policies
+    ✓ Policy evaluation completed
+
+ Target     │  registry.k8s.io/ingress-nginx/controller:v1.15.1  │   29C   107H    58M    10L     1?  
+   digest   │  de8fd8f1def1                                      │                                    
+ Base image │  registry.k8s.io/ingress-nginx/nginx:v2.2.8        │                                    
+
+Policy status  FAILED  (3/7 policies met)
+Health score  D  (33%)
+
+ Status │                     Policy                     │           Results           
+────────┼────────────────────────────────────────────────┼─────────────────────────────
+ ✓      │ Default non-root user                          │                             
+ !      │ Copyleft licensed packages found               │    33 packages              
+ !      │ Fixable critical or high vulnerabilities found │   28C   106H     0M     0L  
+ !      │ High-profile vulnerabilities found             │    1C     0H     0M     0L  
+ ✓      │ No outdated base images                        │                             
+ ✓      │ No unapproved base images                      │    0 deviations             
+ !      │ Required supply chain attestations missing     │    1 deviation              
+
+What's next:
+    View policy violations → docker scout policy registry.k8s.io/ingress-nginx/controller:v1.15.1
+    View vulnerabilities → docker scout cves registry.k8s.io/ingress-nginx/controller:v1.15.1
+    Compare with the latest in the registry → docker scout compare --to-latest registry.k8s.io/ingress-nginx/controller:v1.15.1
+
+
+--- docker scout cves registry.k8s.io/ingress-nginx/controller:v1.15.1 --only-severity critical,high ---
+    ✓ SBOM of image already cached, 228 packages indexed
+    ✗ Detected 14 vulnerable packages with a total of 128 vulnerabilities
+
+
+## Overview
+
+                   │                   Analyzed Image                   
+───────────────────┼────────────────────────────────────────────────────
+ Target            │  registry.k8s.io/ingress-nginx/controller:v1.15.1  
+   digest          │  de8fd8f1def1                                      
+   platform        │ linux/amd64                                        
+   vulnerabilities │   29C   107H     0M     0L                         
+   size            │ 116 MB                                             
+   packages        │ 228                                                
+                   │                                                    
+ Base image        │  registry.k8s.io/ingress-nginx/nginx:v2.2.8        
+                   │  1c31dc6ffa74                                      
+
+
+## Packages and Vulnerabilities
+
+  17C    36H     0M     0L  curl 8.17.0-r1
+pkg:apk/alpine/curl@8.17.0-r1?arch=x86_64&os_name=alpine&os_version=3.23
+
+    ✗ CRITICAL CVE-2026-9079 — Alpine
+      Advisory: CVE-2026-9079
+      https://scout.docker.com/v/CVE-2026-9079?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ CRITICAL CVE-2026-8925 — Alpine
+      Advisory: CVE-2026-8925
+      https://scout.docker.com/v/CVE-2026-8925?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ CRITICAL CVE-2026-19931 — Alpine
+      Advisory: CVE-2026-19931
+      https://scout.docker.com/v/CVE-2026-19931?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ CRITICAL CVE-2026-11856 — Alpine
+      Advisory: CVE-2026-11856
+      https://scout.docker.com/v/CVE-2026-11856?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ CRITICAL CVE-2026-10536 — Alpine
+      Advisory: CVE-2026-10536
+      https://scout.docker.com/v/CVE-2026-10536?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ CRITICAL CVE-2026-94265 — Alpine
+      Advisory: CVE-2026-94265
+      https://scout.docker.com/v/CVE-2026-94265?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ CRITICAL CVE-2026-92388 — Alpine
+      Advisory: CVE-2026-92388
+      https://scout.docker.com/v/CVE-2026-92388?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ CRITICAL CVE-2026-8927 — Alpine
+      Advisory: CVE-2026-8927
+      https://scout.docker.com/v/CVE-2026-8927?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ CRITICAL CVE-2026-8926 — Alpine
+      Advisory: CVE-2026-8926
+      https://scout.docker.com/v/CVE-2026-8926?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ CRITICAL CVE-2026-8924 — Alpine
+      Advisory: CVE-2026-8924
+      https://scout.docker.com/v/CVE-2026-8924?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ CRITICAL CVE-2026-87866 — Alpine
+      Advisory: CVE-2026-87866
+      https://scout.docker.com/v/CVE-2026-87866?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ CRITICAL CVE-2026-87861 — Alpine
+      Advisory: CVE-2026-87861
+      https://scout.docker.com/v/CVE-2026-87861?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ CRITICAL CVE-2026-86414 — Alpine
+      Advisory: CVE-2026-86414
+      https://scout.docker.com/v/CVE-2026-86414?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ CRITICAL CVE-2026-86413 — Alpine
+      Advisory: CVE-2026-86413
+      https://scout.docker.com/v/CVE-2026-86413?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ CRITICAL CVE-2026-86411 — Alpine
+      Advisory: CVE-2026-86411
+      https://scout.docker.com/v/CVE-2026-86411?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ CRITICAL CVE-2026-18924 — Alpine
+      Advisory: CVE-2026-18924
+      https://scout.docker.com/v/CVE-2026-18924?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ CRITICAL CVE-2026-11564 — Alpine
+      Advisory: CVE-2026-11564
+      https://scout.docker.com/v/CVE-2026-11564?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-82209 — Alpine
+      Advisory: CVE-2026-82209
+      https://scout.docker.com/v/CVE-2026-82209?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-92392 — Alpine
+      Advisory: CVE-2026-92392
+      https://scout.docker.com/v/CVE-2026-92392?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-92389 — Alpine
+      Advisory: CVE-2026-92389
+      https://scout.docker.com/v/CVE-2026-92389?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-92387 — Alpine
+      Advisory: CVE-2026-92387
+      https://scout.docker.com/v/CVE-2026-92387?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-92386 — Alpine
+      Advisory: CVE-2026-92386
+      https://scout.docker.com/v/CVE-2026-92386?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-87864 — Alpine
+      Advisory: CVE-2026-87864
+      https://scout.docker.com/v/CVE-2026-87864?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-87863 — Alpine
+      Advisory: CVE-2026-87863
+      https://scout.docker.com/v/CVE-2026-87863?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-87862 — Alpine
+      Advisory: CVE-2026-87862
+      https://scout.docker.com/v/CVE-2026-87862?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-86412 — Alpine
+      Advisory: CVE-2026-86412
+      https://scout.docker.com/v/CVE-2026-86412?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-86410 — Alpine
+      Advisory: CVE-2026-86410
+      https://scout.docker.com/v/CVE-2026-86410?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-86409 — Alpine
+      Advisory: CVE-2026-86409
+      https://scout.docker.com/v/CVE-2026-86409?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-8286 — Alpine
+      Advisory: CVE-2026-8286
+      https://scout.docker.com/v/CVE-2026-8286?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-107929 — Alpine
+      Advisory: CVE-2026-107929
+      https://scout.docker.com/v/CVE-2026-107929?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-107928 — Alpine
+      Advisory: CVE-2026-107928
+      https://scout.docker.com/v/CVE-2026-107928?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-9546 — Alpine
+      Advisory: CVE-2026-9546
+      https://scout.docker.com/v/CVE-2026-9546?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-9545 — Alpine
+      Advisory: CVE-2026-9545
+      https://scout.docker.com/v/CVE-2026-9545?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-94266 — Alpine
+      Advisory: CVE-2026-94266
+      https://scout.docker.com/v/CVE-2026-94266?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-92391 — Alpine
+      Advisory: CVE-2026-92391
+      https://scout.docker.com/v/CVE-2026-92391?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-92390 — Alpine
+      Advisory: CVE-2026-92390
+      https://scout.docker.com/v/CVE-2026-92390?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-8932 — Alpine
+      Advisory: CVE-2026-8932
+      https://scout.docker.com/v/CVE-2026-8932?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-86415 — Alpine
+      Advisory: CVE-2026-86415
+      https://scout.docker.com/v/CVE-2026-86415?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-82208 — Alpine
+      Advisory: CVE-2026-82208
+      https://scout.docker.com/v/CVE-2026-82208?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-80255 — Alpine
+      Advisory: CVE-2026-80255
+      https://scout.docker.com/v/CVE-2026-80255?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-80231 — Alpine
+      Advisory: CVE-2026-80231
+      https://scout.docker.com/v/CVE-2026-80231?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-80230 — Alpine
+      Advisory: CVE-2026-80230
+      https://scout.docker.com/v/CVE-2026-80230?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-80229 — Alpine
+      Advisory: CVE-2026-80229
+      https://scout.docker.com/v/CVE-2026-80229?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-6276 — Alpine
+      Advisory: CVE-2026-6276
+      https://scout.docker.com/v/CVE-2026-6276?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.20.0-r0
+      Affected range : <8.20.0-r0 
+      Fixed version  : 8.20.0-r0  
+    
+    ✗ HIGH CVE-2026-5773 — Alpine
+      Advisory: CVE-2026-5773
+      https://scout.docker.com/v/CVE-2026-5773?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.20.0-r0
+      Affected range : <8.20.0-r0 
+      Fixed version  : 8.20.0-r0  
+    
+    ✗ HIGH CVE-2026-3805 — Alpine
+      Advisory: CVE-2026-3805
+      https://scout.docker.com/v/CVE-2026-3805?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.19.0-r0
+      Affected range : <8.19.0-r0 
+      Fixed version  : 8.19.0-r0  
+    
+    ✗ HIGH CVE-2026-12064 — Alpine
+      Advisory: CVE-2026-12064
+      https://scout.docker.com/v/CVE-2026-12064?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-11586 — Alpine
+      Advisory: CVE-2026-11586
+      https://scout.docker.com/v/CVE-2026-11586?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-11352 — Alpine
+      Advisory: CVE-2026-11352
+      https://scout.docker.com/v/CVE-2026-11352?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-9547 — Alpine
+      Advisory: CVE-2026-9547
+      https://scout.docker.com/v/CVE-2026-9547?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-87865 — Alpine
+      Advisory: CVE-2026-87865
+      https://scout.docker.com/v/CVE-2026-87865?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.23.0-r0
+      Affected range : <8.23.0-r0 
+      Fixed version  : 8.23.0-r0  
+    
+    ✗ HIGH CVE-2026-13608 — Alpine
+      Advisory: CVE-2026-13608
+      https://scout.docker.com/v/CVE-2026-13608?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+    ✗ HIGH CVE-2026-9080 — Alpine
+      Advisory: CVE-2026-9080
+      https://scout.docker.com/v/CVE-2026-9080?s=alpine&n=curl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C8.22.0-r0
+      Affected range : <8.22.0-r0 
+      Fixed version  : 8.22.0-r0  
+    
+
+   4C    29H     0M     0L  openssl 3.5.5-r0
+pkg:apk/alpine/openssl@3.5.5-r0?arch=x86_64&os_name=alpine&os_version=3.23
+
+    ✗ CRITICAL CVE-2026-63073 — Alpine
+      Advisory: CVE-2026-63073
+      https://scout.docker.com/v/CVE-2026-63073?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.8-r0
+      Affected range : <3.5.8-r0 
+      Fixed version  : 3.5.8-r0  
+    
+    ✗ CRITICAL CVE-2026-31789 — Alpine
+      Advisory: CVE-2026-31789
+      https://scout.docker.com/v/CVE-2026-31789?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.6-r0
+      Affected range : <3.5.6-r0 
+      Fixed version  : 3.5.6-r0  
+    
+    ✗ CRITICAL CVE-2026-75803 — Alpine
+      Advisory: CVE-2026-75803
+      https://scout.docker.com/v/CVE-2026-75803?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.8-r0
+      Affected range : <3.5.8-r0 
+      Fixed version  : 3.5.8-r0  
+    
+    ✗ CRITICAL CVE-2026-34182 — Alpine
+      Advisory: CVE-2026-34182
+      https://scout.docker.com/v/CVE-2026-34182?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.7-r0
+      Affected range : <3.5.7-r0 
+      Fixed version  : 3.5.7-r0  
+    
+    ✗ HIGH CVE-2026-45447 — Alpine
+      Advisory: CVE-2026-45447
+      https://scout.docker.com/v/CVE-2026-45447?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.7-r0
+      Affected range : <3.5.7-r0 
+      Fixed version  : 3.5.7-r0  
+    
+    ✗ HIGH CVE-2026-95691 — Alpine
+      Advisory: CVE-2026-95691
+      https://scout.docker.com/v/CVE-2026-95691?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.9-r1
+      Affected range : <3.5.9-r1 
+      Fixed version  : 3.5.9-r1  
+    
+    ✗ HIGH CVE-2026-7383 — Alpine
+      Advisory: CVE-2026-7383
+      https://scout.docker.com/v/CVE-2026-7383?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.7-r0
+      Affected range : <3.5.7-r0 
+      Fixed version  : 3.5.7-r0  
+    
+    ✗ HIGH CVE-2026-28387 — Alpine
+      Advisory: CVE-2026-28387
+      https://scout.docker.com/v/CVE-2026-28387?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.6-r0
+      Affected range : <3.5.6-r0 
+      Fixed version  : 3.5.6-r0  
+    
+    ✗ HIGH CVE-2026-107493 — Alpine
+      Advisory: CVE-2026-107493
+      https://scout.docker.com/v/CVE-2026-107493?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.10-r0
+      Affected range : <3.5.10-r0 
+      Fixed version  : 3.5.10-r0  
+    
+    ✗ HIGH CVE-2026-95692 — Alpine
+      Advisory: CVE-2026-95692
+      https://scout.docker.com/v/CVE-2026-95692?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.9-r1
+      Affected range : <3.5.9-r1 
+      Fixed version  : 3.5.9-r1  
+    
+    ✗ HIGH CVE-2026-9076 — Alpine
+      Advisory: CVE-2026-9076
+      https://scout.docker.com/v/CVE-2026-9076?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.7-r0
+      Affected range : <3.5.7-r0 
+      Fixed version  : 3.5.7-r0  
+    
+    ✗ HIGH CVE-2026-88823 — Alpine
+      Advisory: CVE-2026-88823
+      https://scout.docker.com/v/CVE-2026-88823?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.9-r1
+      Affected range : <3.5.9-r1 
+      Fixed version  : 3.5.9-r1  
+    
+    ✗ HIGH CVE-2026-84786 — Alpine
+      Advisory: CVE-2026-84786
+      https://scout.docker.com/v/CVE-2026-84786?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.10-r0
+      Affected range : <3.5.10-r0 
+      Fixed version  : 3.5.10-r0  
+    
+    ✗ HIGH CVE-2026-63076 — Alpine
+      Advisory: CVE-2026-63076
+      https://scout.docker.com/v/CVE-2026-63076?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.8-r0
+      Affected range : <3.5.8-r0 
+      Fixed version  : 3.5.8-r0  
+    
+    ✗ HIGH CVE-2026-63075 — Alpine
+      Advisory: CVE-2026-63075
+      https://scout.docker.com/v/CVE-2026-63075?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.8-r0
+      Affected range : <3.5.8-r0 
+      Fixed version  : 3.5.8-r0  
+    
+    ✗ HIGH CVE-2026-63072 — Alpine
+      Advisory: CVE-2026-63072
+      https://scout.docker.com/v/CVE-2026-63072?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.8-r0
+      Affected range : <3.5.8-r0 
+      Fixed version  : 3.5.8-r0  
+    
+    ✗ HIGH CVE-2026-54874 — Alpine
+      Advisory: CVE-2026-54874
+      https://scout.docker.com/v/CVE-2026-54874?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.8-r0
+      Affected range : <3.5.8-r0 
+      Fixed version  : 3.5.8-r0  
+    
+    ✗ HIGH CVE-2026-45445 — Alpine
+      Advisory: CVE-2026-45445
+      https://scout.docker.com/v/CVE-2026-45445?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.7-r0
+      Affected range : <3.5.7-r0 
+      Fixed version  : 3.5.7-r0  
+    
+    ✗ HIGH CVE-2026-42764 — Alpine
+      Advisory: CVE-2026-42764
+      https://scout.docker.com/v/CVE-2026-42764?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.7-r0
+      Affected range : <3.5.7-r0 
+      Fixed version  : 3.5.7-r0  
+    
+    ✗ HIGH CVE-2026-34183 — Alpine
+      Advisory: CVE-2026-34183
+      https://scout.docker.com/v/CVE-2026-34183?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.7-r0
+      Affected range : <3.5.7-r0 
+      Fixed version  : 3.5.7-r0  
+    
+    ✗ HIGH CVE-2026-34180 — Alpine
+      Advisory: CVE-2026-34180
+      https://scout.docker.com/v/CVE-2026-34180?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.7-r0
+      Affected range : <3.5.7-r0 
+      Fixed version  : 3.5.7-r0  
+    
+    ✗ HIGH CVE-2026-31790 — Alpine
+      Advisory: CVE-2026-31790
+      https://scout.docker.com/v/CVE-2026-31790?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.6-r0
+      Affected range : <3.5.6-r0 
+      Fixed version  : 3.5.6-r0  
+    
+    ✗ HIGH CVE-2026-28390 — Alpine
+      Advisory: CVE-2026-28390
+      https://scout.docker.com/v/CVE-2026-28390?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.6-r0
+      Affected range : <3.5.6-r0 
+      Fixed version  : 3.5.6-r0  
+    
+    ✗ HIGH CVE-2026-28389 — Alpine
+      Advisory: CVE-2026-28389
+      https://scout.docker.com/v/CVE-2026-28389?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.6-r0
+      Affected range : <3.5.6-r0 
+      Fixed version  : 3.5.6-r0  
+    
+    ✗ HIGH CVE-2026-28388 — Alpine
+      Advisory: CVE-2026-28388
+      https://scout.docker.com/v/CVE-2026-28388?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.6-r0
+      Affected range : <3.5.6-r0 
+      Fixed version  : 3.5.6-r0  
+    
+    ✗ HIGH CVE-2026-18798 — Alpine
+      Advisory: CVE-2026-18798
+      https://scout.docker.com/v/CVE-2026-18798?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.8-r0
+      Affected range : <3.5.8-r0 
+      Fixed version  : 3.5.8-r0  
+    
+    ✗ HIGH CVE-2026-14457 — Alpine
+      Advisory: CVE-2026-14457
+      https://scout.docker.com/v/CVE-2026-14457?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.8-r0
+      Affected range : <3.5.8-r0 
+      Fixed version  : 3.5.8-r0  
+    
+    ✗ HIGH CVE-2026-14456 — Alpine
+      Advisory: CVE-2026-14456
+      https://scout.docker.com/v/CVE-2026-14456?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.8-r0
+      Affected range : <3.5.8-r0 
+      Fixed version  : 3.5.8-r0  
+    
+    ✗ HIGH CVE-2026-124709 — Alpine
+      Advisory: CVE-2026-124709
+      https://scout.docker.com/v/CVE-2026-124709?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.10-r0
+      Affected range : <3.5.10-r0 
+      Fixed version  : 3.5.10-r0  
+    
+    ✗ HIGH CVE-2026-121482 — Alpine
+      Advisory: CVE-2026-121482
+      https://scout.docker.com/v/CVE-2026-121482?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.10-r0
+      Affected range : <3.5.10-r0 
+      Fixed version  : 3.5.10-r0  
+    
+    ✗ HIGH CVE-2026-107496 — Alpine
+      Advisory: CVE-2026-107496
+      https://scout.docker.com/v/CVE-2026-107496?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.9-r1
+      Affected range : <3.5.9-r1 
+      Fixed version  : 3.5.9-r1  
+    
+    ✗ HIGH CVE-2026-107494 — Alpine
+      Advisory: CVE-2026-107494
+      https://scout.docker.com/v/CVE-2026-107494?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.10-r0
+      Affected range : <3.5.10-r0 
+      Fixed version  : 3.5.10-r0  
+    
+    ✗ HIGH CVE-2026-34181 — Alpine
+      Advisory: CVE-2026-34181
+      https://scout.docker.com/v/CVE-2026-34181?s=alpine&n=openssl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C3.5.7-r0
+      Affected range : <3.5.7-r0 
+      Fixed version  : 3.5.7-r0  
+    
+
+   3C    25H     0M     0L  stdlib 1.26.1
+pkg:golang/stdlib@1.26.1
+
+    ✗ CRITICAL CVE-2026-56857 — GoLang
+      Advisory: GO-2026-6604
+      https://scout.docker.com/v/CVE-2026-56857?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ CRITICAL CVE-2026-39821 — GoLang
+      Advisory: GO-2026-5026
+      https://scout.docker.com/v/CVE-2026-39821?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.6
+      Affected range : >=1.26.0-0 
+                     : <1.26.6    
+      Fixed version  : 1.26.6     
+    
+    ✗ CRITICAL CVE-2026-78663 — GoLang
+      Advisory: GO-2026-6612
+      https://scout.docker.com/v/CVE-2026-78663?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-33810 — GoLang
+      Advisory: GO-2026-4866
+      https://scout.docker.com/v/CVE-2026-33810?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.2
+      Affected range : >=1.26.0-0 
+                     : <1.26.2    
+      Fixed version  : 1.26.2     
+    
+    ✗ HIGH CVE-2026-39822 — GoLang
+      Advisory: GO-2026-4970
+      https://scout.docker.com/v/CVE-2026-39822?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.5
+      Affected range : >=1.26.0-0 
+                     : <1.26.5    
+      Fixed version  : 1.26.5     
+    
+    ✗ HIGH CVE-2026-97032 — GoLang
+      Advisory: GO-2026-6617
+      https://scout.docker.com/v/CVE-2026-97032?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-97031 — GoLang
+      Advisory: GO-2026-6607
+      https://scout.docker.com/v/CVE-2026-97031?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-94440 — GoLang
+      Advisory: GO-2026-6608
+      https://scout.docker.com/v/CVE-2026-94440?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-94439 — GoLang
+      Advisory: GO-2026-6613
+      https://scout.docker.com/v/CVE-2026-94439?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-78669 — GoLang
+      Advisory: GO-2026-6611
+      https://scout.docker.com/v/CVE-2026-78669?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-78667 — GoLang
+      Advisory: GO-2026-6609
+      https://scout.docker.com/v/CVE-2026-78667?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-78660 — GoLang
+      Advisory: GO-2026-6610
+      https://scout.docker.com/v/CVE-2026-78660?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-78659 — GoLang
+      Advisory: GO-2026-6603
+      https://scout.docker.com/v/CVE-2026-78659?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-56866 — GoLang
+      Advisory: GO-2026-6605
+      https://scout.docker.com/v/CVE-2026-56866?s=golang&n=stdlib&t=golang&vr=%3C1.26.9
+      Affected range : <1.26.9 
+      Fixed version  : 1.26.9  
+    
+    ✗ HIGH CVE-2026-56862 — GoLang
+      Advisory: GO-2026-6090
+      https://scout.docker.com/v/CVE-2026-56862?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.6
+      Affected range : >=1.26.0-0 
+                     : <1.26.6    
+      Fixed version  : 1.26.6     
+    
+    ✗ HIGH CVE-2026-56859 — GoLang
+      Advisory: GO-2026-6088
+      https://scout.docker.com/v/CVE-2026-56859?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.6
+      Affected range : >=1.26.0-0 
+                     : <1.26.6    
+      Fixed version  : 1.26.6     
+    
+    ✗ HIGH CVE-2026-56853 — GoLang
+      Advisory: GO-2026-6089
+      https://scout.docker.com/v/CVE-2026-56853?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.6
+      Affected range : >=1.26.0-0 
+                     : <1.26.6    
+      Fixed version  : 1.26.6     
+    
+    ✗ HIGH CVE-2026-46600 — GoLang
+      Advisory: GO-2026-5942
+      https://scout.docker.com/v/CVE-2026-46600?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.6
+      Affected range : >=1.26.0-0 
+                     : <1.26.6    
+      Fixed version  : 1.26.6     
+    
+    ✗ HIGH CVE-2026-42504 — GoLang
+      Advisory: GO-2026-5038
+      https://scout.docker.com/v/CVE-2026-42504?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.4
+      Affected range : >=1.26.0-0 
+                     : <1.26.4    
+      Fixed version  : 1.26.4     
+    
+    ✗ HIGH CVE-2026-42499 — GoLang
+      Advisory: GO-2026-4977
+      https://scout.docker.com/v/CVE-2026-42499?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.3
+      Affected range : >=1.26.0-0 
+                     : <1.26.3    
+      Fixed version  : 1.26.3     
+    
+    ✗ HIGH CVE-2026-39836 — GoLang
+      Advisory: GO-2026-4971
+      https://scout.docker.com/v/CVE-2026-39836?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.3
+      Affected range : >=1.26.0-0 
+                     : <1.26.3    
+      Fixed version  : 1.26.3     
+    
+    ✗ HIGH CVE-2026-39820 — GoLang
+      Advisory: GO-2026-4986
+      https://scout.docker.com/v/CVE-2026-39820?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.3
+      Affected range : >=1.26.0-0 
+                     : <1.26.3    
+      Fixed version  : 1.26.3     
+    
+    ✗ HIGH CVE-2026-33818 — GoLang
+      Advisory: GO-2026-5972
+      https://scout.docker.com/v/CVE-2026-33818?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.6
+      Affected range : >=1.26.0-0 
+                     : <1.26.6    
+      Fixed version  : 1.26.6     
+    
+    ✗ HIGH CVE-2026-33814 — GoLang
+      Advisory: GO-2026-4918
+      https://scout.docker.com/v/CVE-2026-33814?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.3
+      Affected range : >=1.26.0-0 
+                     : <1.26.3    
+      Fixed version  : 1.26.3     
+    
+    ✗ HIGH CVE-2026-33811 — GoLang
+      Advisory: GO-2026-4981
+      https://scout.docker.com/v/CVE-2026-33811?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.3
+      Affected range : >=1.26.0-0 
+                     : <1.26.3    
+      Fixed version  : 1.26.3     
+    
+    ✗ HIGH CVE-2026-32283 — GoLang
+      Advisory: GO-2026-4870
+      https://scout.docker.com/v/CVE-2026-32283?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.2
+      Affected range : >=1.26.0-0 
+                     : <1.26.2    
+      Fixed version  : 1.26.2     
+    
+    ✗ HIGH CVE-2026-32281 — GoLang
+      Advisory: GO-2026-4946
+      https://scout.docker.com/v/CVE-2026-32281?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.2
+      Affected range : >=1.26.0-0 
+                     : <1.26.2    
+      Fixed version  : 1.26.2     
+    
+    ✗ HIGH CVE-2026-32280 — GoLang
+      Advisory: GO-2026-4947
+      https://scout.docker.com/v/CVE-2026-32280?s=golang&n=stdlib&t=golang&vr=%3E%3D1.26.0-0%2C%3C1.26.2
+      Affected range : >=1.26.0-0 
+                     : <1.26.2    
+      Fixed version  : 1.26.2     
+    
+
+   2C     7H     0M     0L  golang.org/x/net 0.52.0
+pkg:golang/golang.org/x/net@0.52.0
+
+    ✗ CRITICAL CVE-2026-39821 — GoLang
+      Advisory: GO-2026-5026
+      https://scout.docker.com/v/CVE-2026-39821?s=golang&n=net&ns=golang.org%2Fx&t=golang&vr=%3C0.57.0
+      Affected range : <0.57.0 
+      Fixed version  : 0.55.0  
+    
+    ✗ CRITICAL CVE-2026-78663 — GoLang
+      Advisory: GO-2026-6612
+      https://scout.docker.com/v/CVE-2026-78663?s=golang&n=net&ns=golang.org%2Fx&t=golang&vr=%3C0.60.0
+      Affected range : <0.60.0 
+      Fixed version  : 0.60.0  
+    
+    ✗ HIGH CVE-2026-97032 — GoLang
+      Advisory: GO-2026-6617
+      https://scout.docker.com/v/CVE-2026-97032?s=golang&n=net&ns=golang.org%2Fx&t=golang&vr=%3C0.60.0
+      Affected range : <0.60.0 
+      Fixed version  : 0.60.0  
+    
+    ✗ HIGH CVE-2026-78669 — GoLang
+      Advisory: GO-2026-6611
+      https://scout.docker.com/v/CVE-2026-78669?s=golang&n=net&ns=golang.org%2Fx&t=golang&vr=%3C0.60.0
+      Affected range : <0.60.0 
+      Fixed version  : 0.60.0  
+    
+    ✗ HIGH CVE-2026-78661 — GoLang
+      Advisory: GO-2026-6860
+      https://scout.docker.com/v/CVE-2026-78661?s=golang&n=net&ns=golang.org%2Fx&t=golang&vr=%3C0.62.0
+      Affected range : <0.62.0 
+      Fixed version  : 0.62.0  
+    
+    ✗ HIGH CVE-2026-78660 — GoLang
+      Advisory: GO-2026-6610
+      https://scout.docker.com/v/CVE-2026-78660?s=golang&n=net&ns=golang.org%2Fx&t=golang&vr=%3C0.60.0
+      Affected range : <0.60.0 
+      Fixed version  : 0.60.0  
+    
+    ✗ HIGH CVE-2026-78659 — GoLang
+      Advisory: GO-2026-6603
+      https://scout.docker.com/v/CVE-2026-78659?s=golang&n=net&ns=golang.org%2Fx&t=golang&vr=%3C0.60.0
+      Affected range : <0.60.0 
+      Fixed version  : 0.60.0  
+    
+    ✗ HIGH CVE-2026-46600 — GoLang
+      Advisory: GO-2026-5942
+      https://scout.docker.com/v/CVE-2026-46600?s=golang&n=net&ns=golang.org%2Fx&t=golang&vr=%3C0.56.0
+      Affected range : <0.56.0 
+      Fixed version  : 0.56.0  
+    
+    ✗ HIGH CVE-2026-33814 — GoLang
+      Advisory: GO-2026-4918
+      https://scout.docker.com/v/CVE-2026-33814?s=golang&n=net&ns=golang.org%2Fx&t=golang&vr=%3C0.53.0
+      Affected range : <0.53.0 
+      Fixed version  : 0.53.0  
+    
+
+   1C     1H     0M     0L  zlib 1.3.2-r0
+pkg:apk/alpine/zlib@1.3.2-r0?arch=x86_64&os_name=alpine&os_version=3.23
+
+    ✗ CRITICAL CVE-2026-4738 — Alpine
+      Advisory: CVE-2026-4738
+      https://scout.docker.com/v/CVE-2026-4738?s=alpine&n=zlib&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C1.4-r0
+      Affected range : <1.4-r0 
+      Fixed version  : 1.4-r0  
+    
+    ✗ HIGH CVE-2026-85091 — Alpine
+      Advisory: CVE-2026-85091
+      https://scout.docker.com/v/CVE-2026-85091?s=alpine&n=zlib&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C1.3.2-r1
+      Affected range : <1.3.2-r1 
+      Fixed version  : 1.3.2-r1  
+    
+
+   1C     0H     0M     0L  brotli 1.2.0-r0
+pkg:apk/alpine/brotli@1.2.0-r0?os_name=alpine&os_version=3.23
+
+    ✗ CRITICAL CVE-2026-111497 — Alpine  CISA KEV 
+      Advisory: CVE-2026-111497
+      https://scout.docker.com/v/CVE-2026-111497?s=alpine&n=brotli&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C1.2.1-r0
+      Affected range : <1.2.1-r0 
+      Fixed version  : 1.2.1-r0  
+    
+
+   1C     0H     0M     0L  grpc 1.76.0-r2
+pkg:apk/alpine/grpc@1.76.0-r2?arch=x86_64&os_name=alpine&os_version=3.23
+
+    ✗ CRITICAL CVE-2026-33186 — Alpine
+      Advisory: CVE-2026-33186
+      https://scout.docker.com/v/CVE-2026-33186?s=alpine&n=grpc&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C%3D1.76.0-r2
+      Affected range : <=1.76.0-r2 
+      Fixed version  : not fixed   
+    
+
+   0C     2H     0M     0L  golang.org/x/text 0.35.0
+pkg:golang/golang.org/x/text@0.35.0
+
+    ✗ HIGH CVE-2026-56852 — GoLang
+      Advisory: GO-2026-5970
+      https://scout.docker.com/v/CVE-2026-56852?s=golang&n=text&ns=golang.org%2Fx&t=golang&vr=%3C0.39.0
+      Affected range : <0.39.0 
+      Fixed version  : 0.39.0  
+    
+    ✗ HIGH CVE-2026-56851 — GoLang
+      Advisory: GO-2026-6629
+      https://scout.docker.com/v/CVE-2026-56851?s=golang&n=text&ns=golang.org%2Fx&t=golang&vr=%3C0.41.0
+      Affected range : <0.41.0 
+      Fixed version  : 0.41.0  
+    
+
+   0C     2H     0M     0L  musl 1.2.5-r21
+pkg:apk/alpine/musl@1.2.5-r21?arch=x86_64&os_name=alpine&os_version=3.23
+
+    ✗ HIGH CVE-2026-40200 — Alpine
+      Advisory: CVE-2026-40200
+      https://scout.docker.com/v/CVE-2026-40200?s=alpine&n=musl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C1.2.5-r23
+      Affected range : <1.2.5-r23 
+      Fixed version  : 1.2.5-r23  
+    
+    ✗ HIGH CVE-2026-107891 — Alpine
+      Advisory: CVE-2026-107891
+      https://scout.docker.com/v/CVE-2026-107891?s=alpine&n=musl&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C1.2.5-r24
+      Affected range : <1.2.5-r24 
+      Fixed version  : 1.2.5-r24  
+    
+
+   0C     1H     0M     0L  busybox 1.37.0-r30
+pkg:apk/alpine/busybox@1.37.0-r30?arch=x86_64&os_name=alpine&os_version=3.23
+
+    ✗ HIGH CVE-2026-140044 — Alpine
+      Advisory: CVE-2026-140044
+      https://scout.docker.com/v/CVE-2026-140044?s=alpine&n=busybox&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C1.37.0-r31
+      Affected range : <1.37.0-r31 
+      Fixed version  : 1.37.0-r31  
+    
+
+   0C     1H     0M     0L  libxml2 2.13.9-r0
+pkg:apk/alpine/libxml2@2.13.9-r0?arch=x86_64&os_name=alpine&os_version=3.23
+
+    ✗ HIGH CVE-2026-86140 — Alpine
+      Advisory: CVE-2026-86140
+      https://scout.docker.com/v/CVE-2026-86140?s=alpine&n=libxml2&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C2.13.9-r2
+      Affected range : <2.13.9-r2 
+      Fixed version  : 2.13.9-r2  
+    
+
+   0C     1H     0M     0L  nghttp2 1.68.0-r0
+pkg:apk/alpine/nghttp2@1.68.0-r0?os_name=alpine&os_version=3.23
+
+    ✗ HIGH CVE-2026-27135 — Alpine
+      Advisory: CVE-2026-27135
+      https://scout.docker.com/v/CVE-2026-27135?s=alpine&n=nghttp2&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C1.68.1
+      Affected range : <1.68.1 
+      Fixed version  : 1.68.1  
+    
+
+   0C     1H     0M     0L  protobuf 31.1-r1
+pkg:apk/alpine/protobuf@31.1-r1?arch=x86_64&os_name=alpine&os_version=3.23
+
+    ✗ HIGH CVE-2026-0994 — Alpine
+      Advisory: CVE-2026-0994
+      https://scout.docker.com/v/CVE-2026-0994?s=alpine&n=protobuf&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C%3D31.1-r1
+      Affected range : <=31.1-r1 
+      Fixed version  : not fixed 
+    
+
+   0C     1H     0M     0L  c-ares 1.34.6-r0
+pkg:apk/alpine/c-ares@1.34.6-r0?arch=x86_64&os_name=alpine&os_version=3.23
+
+    ✗ HIGH CVE-2026-33630 — Alpine
+      Advisory: CVE-2026-33630
+      https://scout.docker.com/v/CVE-2026-33630?s=alpine&n=c-ares&ns=alpine&t=apk&osn=alpine&osv=3.23&vr=%3C1.34.8-r0
+      Affected range : <1.34.8-r0 
+      Fixed version  : 1.34.8-r0  
+    
+
+
+136 vulnerabilities found in 14 packages
+  CRITICAL  29  
+  HIGH      107 
+  MEDIUM    0   
+  LOW       0   
+
+
+What's next:
+    View base image update recommendations → docker scout recommendations registry.k8s.io/ingress-nginx/controller:v1.15.1
+

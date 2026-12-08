@@ -34,8 +34,8 @@ help:
 	@echo "  make model-versions   - Elenca le versioni del modello nel Model Repository e quella attiva"
 	@echo "  make model-rollback   - Ripristina la versione precedente (o MODEL_VERSION=x.y.z) e riavvia i pod ML"
 	@echo "  make test             - Esegue la suite di test automatizzati con pytest"
-	@echo "  make test-pg          - Esegue i test di sicurezza PostgreSQL 16 reali (ruoli, viste, trigger)"
-	@echo "  make build            - Compila le immagini Docker multi-stage non-root (Passo C)"
+	@echo "  make test-pg          - Esegue i test di sicurezza PostgreSQL 18 reali (ruoli, viste, trigger)"
+	@echo "  make build            - Compila le immagini Docker multi-stage non-root (Passo C; DOCKER_BUILD_FLAGS=--no-cache per ignorare la cache)"
 	@echo "  make scan             - Esegue Docker Scout sulle vulnerabilita CVE (Passi D, E)"
 	@echo "  make cluster-up       - Crea il cluster KinD (1 master + 2 workers) con Ingress (Passo F)"
 	@echo "  make cluster-start    - Avvia manualmente i nodi KinD precedentemente fermati"
@@ -72,8 +72,9 @@ train:
 test:
 	$(PYTEST) tests/ -v
 
-# 3b. TEST INTEGRAZIONE POSTGRESQL 16 REALE (V5):
-# Avvia un container PostgreSQL 16 effimero, applica Alembic e verifica ruoli, privilegi, viste e trigger.
+# 3b. TEST INTEGRAZIONE POSTGRESQL 18 REALE (V5):
+# Avvia un container PostgreSQL 18 effimero (la stessa major del server in k8s/postgres-ha.yaml),
+# applica Alembic e verifica ruoli, privilegi, viste e trigger.
 test-pg:
 	@bash -euo pipefail -c '\
 	  CID="scc-pg-test-$$$$"; \
@@ -81,7 +82,7 @@ test-pg:
 	  trap "docker rm -f $$CID >/dev/null 2>&1 || true" EXIT; \
 	  docker run -d --name "$$CID" -p 127.0.0.1:55432:5432 \
 	    -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD="$$PW" -e POSTGRES_DB=diabetes_saas_test \
-	    postgres:16-alpine >/dev/null; \
+	    postgres:18-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411 >/dev/null; \
 	  for i in $$(seq 1 40); do \
 	    if docker exec "$$CID" pg_isready -h 127.0.0.1 -p 5432 -U postgres -d diabetes_saas_test >/dev/null 2>&1; then sleep 1; break; fi; \
 	    sleep 1; \
@@ -93,20 +94,24 @@ test-pg:
 # Una sola immagine (Dockerfile.saas) serve IAM, Clinical, Manager, Ingest, Worker, ModelRepo e Seed:
 # ciascuno differisce solo per SERVICE_MODE o comando di avvio nei manifest (P7).
 # Dockerfile.trainer isola PyTorch CPU + ONNX nella sola Training Zone.
+# DOCKER_BUILD_FLAGS vuoto per default: la cache Docker viene riusata. Con la base pinnata per
+# digest, il layer 'apt-get upgrade'/'apk upgrade' NON si aggiorna da solo tra un build e l'altro;
+# per scaricare le patch nuove serve 'make build DOCKER_BUILD_FLAGS=--no-cache' (o cambiare il digest).
+DOCKER_BUILD_FLAGS ?=
 build:
-	docker build -t $(IMAGE_NAME) -f docker/Dockerfile .
-	docker build -t $(SAAS_IMAGE_NAME) -f docker/Dockerfile.saas .
-	docker build -t $(FRONTEND_IMAGE_NAME) -f docker/Dockerfile.frontend .
-	docker build -t $(TRAINER_IMAGE_NAME) -f docker/Dockerfile.trainer .
+	docker build $(DOCKER_BUILD_FLAGS) -t $(IMAGE_NAME) -f docker/Dockerfile .
+	docker build $(DOCKER_BUILD_FLAGS) -t $(SAAS_IMAGE_NAME) -f docker/Dockerfile.saas .
+	docker build $(DOCKER_BUILD_FLAGS) -t $(FRONTEND_IMAGE_NAME) -f docker/Dockerfile.frontend .
+	docker build $(DOCKER_BUILD_FLAGS) -t $(TRAINER_IMAGE_NAME) -f docker/Dockerfile.trainer .
 
-# 5. AUDIT DI SICUREZZA (DOCKER SCOUT — Decisione D8):
+# 5. AUDIT DI SICUREZZA (DOCKER SCOUT):
 # Salva l'output grezzo in docs/audit_reports/scout_<data>.txt con comando, data e versione immagini.
 scan:
 	@bash -euo pipefail -c '\
 	  mkdir -p docs/audit_reports; \
 	  REPORT="docs/audit_reports/scout_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
 	  { \
-	    echo "=== Docker Scout CVE Report (D8) ==="; \
+	    echo "=== Docker Scout CVE Report ==="; \
 	    echo "Date (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	    echo "Images: $(IMAGE_NAME) $(SAAS_IMAGE_NAME) $(FRONTEND_IMAGE_NAME) $(TRAINER_IMAGE_NAME)"; \
 	    for img in $(IMAGE_NAME) $(SAAS_IMAGE_NAME) $(FRONTEND_IMAGE_NAME) $(TRAINER_IMAGE_NAME); do \
@@ -122,7 +127,7 @@ scan:
 	  echo "[✓] Output grezzo Docker Scout salvato in $$REPORT"'
 
 # 6. CREAZIONE DEL CLUSTER KIND:
-# Crea il cluster multi-nodo e installa il controller NGINX dal manifest vendorizzato (D3).
+# Crea il cluster multi-nodo e installa il controller NGINX dal manifest vendorizzato.
 # Non scarica nulla da Internet a runtime: usa k8s/vendor/ingress-nginx-controller-v1.15.1.yaml
 # con il controller pinnato per digest. allow-snippet-annotations=false e' un requisito di
 # sicurezza (CVE-2021-25742), non opzionale: il target fallisce se non viene applicato.
@@ -151,7 +156,7 @@ deploy:
 
 # 7b. VERIFICA ENFORCEMENT NETWORKPOLICY (P4):
 # Esegue lo script assertivo: fallisce (exit 1) se le policy non sono applicate dal CNI.
-# L'output grezzo viene salvato in docs/audit_reports/netpol_<data>.txt (D8).
+# L'output grezzo viene salvato in docs/audit_reports/netpol_<data>.txt.
 verify-netpol:
 	./scripts/verify_netpol.sh
 
@@ -162,7 +167,7 @@ verify-backup:
 	./scripts/verify_backup.sh
 
 # Seed demo OPT-IN: genera password casuali e carica i dati con quelle password.
-# Per D4 il flusso è destroy/recreate: il DB è vuoto, quindi il seed (idempotente)
+# Il flusso è destroy/recreate: il DB è vuoto, quindi il seed (idempotente)
 # inserisce gli account demo con le password generate. Le credenziali non sono mai
 # presenti nel repo né nello script di deploy.
 seed-demo:
@@ -212,7 +217,7 @@ test-endpoint:
 simulate-cgm:
 	$(PYTHON) scripts/simulate_cgm_patient.py --local --patient $(PATIENT) --steps 15 --delay 0.3
 
-# 9b. INGESTIONE CGM VERSO IL CLUSTER (endpoint interno: serve il port-forward, D2):
+# 9b. INGESTIONE CGM VERSO IL CLUSTER (endpoint interno: serve il port-forward):
 # Legge la chiave del dispositivo dal Secret `device-keys` creato dal Job di seed (N1),
 # apre il port-forward verso il servizio SaaS e invia i campioni a /api/cgm/ingest.
 simulate-cgm-ingest:
@@ -222,7 +227,7 @@ simulate-cgm-ingest:
 	  echo "    Esegui prima 'make seed-demo' e verifica con: kubectl get secret device-keys"; \
 	  exit 1; \
 	fi; \
-	echo "[+] Port-forward verso svc/diabetes-ingest-service 8080:443 (TLS interno Q2)..."; \
+	echo "[+] Port-forward verso svc/diabetes-ingest-service 8080:443 (TLS interno)..."; \
 	kubectl port-forward svc/diabetes-ingest-service 8080:443 >/dev/null 2>&1 & \
 	PF_PID=$$!; \
 	trap "kill $$PF_PID 2>/dev/null" EXIT; \

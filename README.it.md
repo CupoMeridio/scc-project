@@ -2,7 +2,7 @@
 
 **Lingua:** [English](README.md) | **Italiano**
 
-[![Kubernetes](https://img.shields.io/badge/Kubernetes-KinD_v0.25-blue.svg)](https://kubernetes.io/)
+[![Kubernetes](https://img.shields.io/badge/Kubernetes-KinD_v0.33_·_k8s_1.34-blue.svg)](https://kubernetes.io/)
 [![NGINX](https://img.shields.io/badge/Gateway-NGINX_Ingress-green.svg)](https://kubernetes.github.io/ingress-nginx/)
 [![Container Hardening](https://img.shields.io/badge/Security-Non--Root_UID_10001-blue.svg)](docker/Dockerfile)
 [![FastAPI](https://img.shields.io/badge/Framework-FastAPI_%2B_ONNX-teal.svg)](https://fastapi.tiangolo.com/)
@@ -67,7 +67,7 @@ La traccia ufficiale dell'esame definisce 8 compiti sequenziali. La tabella segu
 
 ### Prerequisiti Minimi di Sistema
 Assicurarsi che l'ambiente host soddisfi i seguenti requisiti tecnici prima dell'avvio:
-* **Strumenti:** Docker (Docker Desktop su macOS/Windows, Docker CE su Linux) con il plugin CLI **Docker Scout**, **KinD** (provato con v0.33), **kubectl**, **wrk**, **jq**, `make`, `git`, `curl` e Python **3.14** con supporto `venv` (`python3.14` su Linux/macOS, `py -3.14` su Windows). Le immagini Docker includono già Python 3.14.
+* **Strumenti:** Docker (Docker Desktop su macOS/Windows, Docker CE su Linux) con il plugin CLI **Docker Scout**, **KinD v0.33 o successivo** (richiesto: i nodi sono pinnati a Kubernetes 1.34 e kind 0.25 non lo conosce), **kubectl**, **wrk**, **jq**, `make`, `git`, `curl` e Python **3.14** con supporto `venv` (`python3.14` su Linux/macOS, `py -3.14` su Windows). Le immagini Docker includono già Python 3.14.
 * **Si installano con il gestore di pacchetti del sistema**, ad esempio:
   * **macOS (Homebrew):** `brew install python@3.14 kind kubectl wrk jq` e `brew install --cask docker`.
   * **Debian/Ubuntu:** `sudo apt install python3-venv wrk jq curl`, più Docker CE dal [repository ufficiale Docker](https://docs.docker.com/engine/install/debian/), [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/), [KinD](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) e la [CLI di Docker Scout](https://github.com/docker/scout-cli). Aggiungere l'utente al gruppo `docker` (`sudo usermod -aG docker $USER`, poi `newgrp docker`).
@@ -75,7 +75,7 @@ Assicurarsi che l'ambiente host soddisfi i seguenti requisiti tecnici prima dell
 
 ---
 
-### Approvvigionamento del Dataset (OhioT1DM — Decisione D1)
+### Approvvigionamento del Dataset (OhioT1DM)
 
 Il dataset clinico **non** è distribuito con questo repository e **non** è incluso in alcuna immagine container. Il repository GitHub è pubblico e OhioT1DM è rilasciato sotto un accordo d'uso che ne vieta la ridistribuzione.
 
@@ -147,7 +147,7 @@ Per eseguire la simulazione in-process (senza cluster):
 ```bash
 make simulate-cgm
 ```
-`/api/cgm/ingest` è un endpoint **interno** (D2): non è raggiungibile tramite l'Ingress, quindi l'ingestione deve passare da un port-forward e richiede una chiave per dispositivo inviata nell'header `X-Device-Key`. La chiave è nel Secret `device-keys` creato dal Job di seed (una voce per paziente, decisione N1/Q3):
+`/api/cgm/ingest` è un endpoint **interno**: non è raggiungibile tramite l'Ingress, quindi l'ingestione deve passare da un port-forward e richiede una chiave per dispositivo inviata nell'header `X-Device-Key`. La chiave è nel Secret `device-keys` creato dal Job di seed (una voce per paziente, N1):
 ```bash
 # In un terminale, apri il port-forward verso il servizio Ingest:
 kubectl port-forward svc/diabetes-ingest-service 8080:80
@@ -264,7 +264,7 @@ La traccia definisce i seguenti livelli di servizio per l'Opzione 1:
 2. **Repliche e Resilienza Pod Kubernetes:**
    La distribuzione di 3 repliche pod su 2 nodi worker tramite `podAntiAffinity` (preferred) massimizza la ridondanza applicativa. Il PodDisruptionBudget (`minAvailable: 2`) protegge dalle interruzioni volontarie come lo svuotamento di un nodo (non dalla cancellazione o dal crash di un pod), e il `RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`) sostituisce un'istanza alla volta. Sono pensati per rispettare l'obiettivo del 99,5%; il comportamento sotto carico durante failover e aggiornamenti non è ancora stato misurato (vedi [Mappa di corrispondenza architettura](docs/mappa_architettura.md)).
 3. **NGINX Ingress come Perimetro di Sicurezza & Terminazione TLS:**
-   Configurato come gateway perimetrale con Rate Limiting per IP dimensionato sullo SLA di 83.33 RPS (API: 10 RPS con burst 5x e 20 connessioni per IP; portale statico: 20 RPS; `/api/auth/login`: 20 richieste/min per IP senza burst), risposte `429` (`limit-req-status-code`) e limiti per singolo utente nell'applicazione (120 richieste/min per account autenticato, 6 dichiarazioni di pasto/min per paziente, 12 tentativi di login/min per IP e per username, contatori condivisi tra repliche su Redis con l'utente ACL `ratelimit_rw`). Lo stress test `fullpath` applica un'eccezione temporanea registrata nel report (`STRESS_KEEP_LIMITS=1` mantiene i limiti reali), terminazione TLS su porta 443 con certificato e chiave generati on-the-fly con SAN (`DNS:localhost, IP:127.0.0.1`), redirect HTTP→HTTPS obbligatorio (`ssl-redirect: "true"` e `force-ssl-redirect: "true"`) e nessuna annotazione snippet personalizzata (`allow-snippet-annotations=false`, D3). I verbi di scrittura non ammessi (`PUT`/`DELETE`) ricevono `405` da `frontend/nginx.conf` su `/` e dal routing FastAPI su `/api/*`.
+   Configurato come gateway perimetrale con Rate Limiting per IP dimensionato sullo SLA di 83.33 RPS (API: 10 RPS con burst 5x e 20 connessioni per IP; portale statico: 20 RPS; `/api/auth/login`: 20 richieste/min per IP senza burst), risposte `429` (`limit-req-status-code`) e limiti per singolo utente nell'applicazione (120 richieste/min per account autenticato, 6 dichiarazioni di pasto/min per paziente, 12 tentativi di login/min per IP e per username, contatori condivisi tra repliche su Redis con l'utente ACL `ratelimit_rw`). Lo stress test `fullpath` applica un'eccezione temporanea registrata nel report (`STRESS_KEEP_LIMITS=1` mantiene i limiti reali), terminazione TLS su porta 443 con certificato e chiave generati on-the-fly con SAN (`DNS:localhost, IP:127.0.0.1`), redirect HTTP→HTTPS obbligatorio (`ssl-redirect: "true"` e `force-ssl-redirect: "true"`) e nessuna annotazione snippet personalizzata (`allow-snippet-annotations=false`). I verbi di scrittura non ammessi (`PUT`/`DELETE`) ricevono `405` da `frontend/nginx.conf` su `/` e dal routing FastAPI su `/api/*`.
 
 ---
 
@@ -292,8 +292,8 @@ La traccia definisce i seguenti livelli di servizio per l'Opzione 1:
 - **Limiti del Modello (dichiarati, non nascosti):** La LSTM è addestrata sulla coorte **OhioT1DM** (piccola, monocentrica) con 13 passi di storia CGM e 14 variabili esogene. La precisione degrada con dati del sensore mancanti/radi, pasti non annunciati, attività fisica e pazienti fuori dalla distribuzione di addestramento. MAE e bias sono mostrati solo quando esiste almeno una coppia previsione/verità a terra; altrimenti la UI mostra «dati insufficienti» anziché un numero inventato.
 
 ### 5.2 Stato del Ciclo di Vita di Ingress NGINX e Uso del Dataset
-- **Ingress NGINX mantenuto con mitigazioni (Decisione D3):** Il progetto fissa per digest `ingress-nginx/controller:v1.15.1`, ultima release della community prima dell'archiviazione di `kubernetes/ingress-nginx` (24 marzo 2026). Poiché per le vulnerabilità successive non arriveranno fix (es. CVE-2026-116472), le annotazioni snippet sono disabilitate (`allow-snippet-annotations=false`, mitigazione di CVE-2021-25742) e l'immagine del controller è pinnata per digest. La **Gateway API** è documentata come percorso di migrazione futuro; il layer Ingress è isolato dall'applicazione per poterlo sostituire senza toccare la logica di business.
-- **Uso del dataset OhioT1DM (Decisione D1):** Il dataset clinico **non è ridistribuito** in questo repository pubblico. È utilizzato secondo l'accordo d'uso di OhioT1DM ed è montato in sola lettura nel Seed Job da un volume locale (`k8s/seed-demo-job.yaml`); né la storia Git né alcuna immagine container contengono i CSV.
+- **Ingress NGINX mantenuto con mitigazioni:** Il progetto fissa per digest `ingress-nginx/controller:v1.15.1`, ultima release della community prima dell'archiviazione di `kubernetes/ingress-nginx` (24 marzo 2026). Poiché per le vulnerabilità successive non arriveranno fix (es. CVE-2026-116472), le annotazioni snippet sono disabilitate (`allow-snippet-annotations=false`, mitigazione di CVE-2021-25742) e l'immagine del controller è pinnata per digest. La **Gateway API** è documentata come percorso di migrazione futuro; il layer Ingress è isolato dall'applicazione per poterlo sostituire senza toccare la logica di business.
+- **Uso del dataset OhioT1DM:** Il dataset clinico **non è ridistribuito** in questo repository pubblico. È utilizzato secondo l'accordo d'uso di OhioT1DM ed è montato in sola lettura nel Seed Job da un volume locale (`k8s/seed-demo-job.yaml`); né la storia Git né alcuna immagine container contengono i CSV.
 
 ---
 
@@ -305,7 +305,7 @@ scc-project/
 │   ├── traccia.pdf                       # Traccia ufficiale del progetto d'esame
 │   ├── Analisi architettura funzionale/  # Relazione e diagrammi requisiti funzionali SaaS
 │   └── Architettura cloud/               # Relazione e diagrammi architettura cloud
-├── Diabetes/                # (solo locale, NON versionato) CSV OhioT1DM montati in sola lettura dal Seed Job (D1)
+├── Diabetes/                # (solo locale, NON versionato) CSV OhioT1DM montati in sola lettura dal Seed Job
 ├── .dockerignore            # Esclusione file non necessari dal contesto di build
 ├── .gitattributes           # Normalizzazione terminatori di riga (LF per Linux, CRLF per PowerShell)
 ├── .gitignore               # Esclusione cache, venv e file temporanei

@@ -264,7 +264,7 @@ async function onRegisterPatient(e) {
         diet_carb_limit_g: parseFloat(document.getElementById("regDiet").value),
       }),
     });
-    // La password temporanea è generata dal server e mostrata una sola volta (Q5, N3).
+    // La password temporanea è generata dal server e mostrata una sola volta (N3).
     msgBox.className = "banner banner-green";
     msgBox.innerHTML =
       `Paziente ${escapeHtml(created.full_name)} registrato. ` +

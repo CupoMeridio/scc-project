@@ -4,7 +4,7 @@
 #        In modalita' 'internal' (default) esegue il pre-flight via port-forward
 #        e lancia `wrk` in-cluster (pod con label app=diabetes-saas-api) contro
 #        svc/diabetes-forecasting-service per bilanciare su tutte e 3 le repliche ML.
-#        Salva l'output grezzo in docs/audit_reports/wrk_<data>.txt (Decisione D8).
+#        Salva l'output grezzo in docs/audit_reports/wrk_<data>.txt.
 # ==============================================================================
 
 param(
@@ -76,7 +76,7 @@ try {
     Write-Host "[✓] Pre-flight superato con successo: l'endpoint risponde 200 OK." -ForegroundColor Green
 
     $header = @(
-        "=== wrk Stress Test Report (D8) ===",
+        "=== wrk Stress Test Report ===",
         "Date (UTC): $((Get-Date).ToUniversalTime().ToString('o'))",
         "Command: wrk -t$Threads -c$Connections -d$Duration -s test_predict.lua --latency $wrkUrl",
         "--- ML Deployment & Pods ---"

@@ -1,5 +1,5 @@
 # FILE: k8s/iam-deployment.yaml
-# RUOLO: Identity Zone — IAM isolato con chiave privata EdDSA (Ed25519), TLS interno e zero PII clinica (V1/Q2).
+# RUOLO: Identity Zone — IAM isolato con chiave privata EdDSA (Ed25519), TLS interno e zero PII clinica (V1).
 
 apiVersion: apps/v1
 kind: Deployment

@@ -93,7 +93,7 @@ RESTORE_PW="$(openssl rand -hex 16)"
 docker run -d --name "$RESTORE_CID" \
   -e POSTGRES_PASSWORD="$RESTORE_PW" \
   -e POSTGRES_DB=diabetes_restore \
-  postgres:16-alpine >/dev/null
+  postgres:18-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411 >/dev/null
 for i in $(seq 1 40); do
   if docker exec "$RESTORE_CID" pg_isready -h 127.0.0.1 -p 5432 -U postgres -d diabetes_restore >/dev/null 2>&1; then
     break

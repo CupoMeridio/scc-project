@@ -1,5 +1,5 @@
 # FILE: k8s/model-repo.yaml
-# RUOLO: Data Zone — Model Repository interno con TLS interno e verifica firma Ed25519 (V4/Q2).
+# RUOLO: Data Zone — Model Repository interno con TLS interno e verifica firma Ed25519 (V4).
 
 apiVersion: v1
 kind: PersistentVolumeClaim

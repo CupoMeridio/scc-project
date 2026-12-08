@@ -10,6 +10,8 @@ FROM nginxinc/nginx-unprivileged:alpine-slim@sha256:a8cb0f33d51fa107c96fd2bd3a71
 # l'immagine base resta fissata per digest, ma Alpine pubblica le correzioni (zlib 1.4 per
 # una CVE CRITICAL, OpenSSL 3.5.10, musl, busybox) prima che l'immagine nginx-unprivileged
 # venga ricostruita. Serve root solo per questo passo; subito dopo si torna all'utente 101.
+# Con la cache Docker attiva il layer 'apk upgrade' viene riusato: per applicare le patch serve
+# `make build DOCKER_BUILD_FLAGS=--no-cache` (o un nuovo digest della base).
 USER root
 RUN apk upgrade --no-cache
 USER 101:101

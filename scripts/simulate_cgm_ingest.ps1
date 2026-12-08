@@ -4,7 +4,7 @@
 #        Legge la chiave del dispositivo dal Secret Kubernetes 'device-keys'
 #        (creato dal Job di seed, N1), apre il port-forward verso il servizio
 #        SaaS e invia i campioni a /api/cgm/ingest.
-#        L'endpoint e' solo interno (D2): non e' raggiungibile tramite l'Ingress.
+#        L'endpoint e' solo interno: non e' raggiungibile tramite l'Ingress.
 # ==============================================================================
 
 param(

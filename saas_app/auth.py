@@ -334,7 +334,7 @@ def create_access_token(user: User) -> Tuple[str, str, datetime]:
 
 
 def _extract_raw_token(request: Request) -> Optional[str]:
-    """Solo cookie HttpOnly. Bearer rimosso (D6)."""
+    """Solo cookie HttpOnly. Bearer rimosso."""
     return request.cookies.get(saas_settings.COOKIE_NAME)
 
 
@@ -394,7 +394,7 @@ def decode_token_locally(raw_token: str, db: Optional[Session] = None) -> dict:
 
 
 def verify_stateless_principal(raw_token: str, request_path: str) -> AuthenticatedUser:
-    """Verifica autonoma nei pod clinical/manager: nessuna chiamata HTTP all'IAM (V1/Q1)."""
+    """Verifica autonoma nei pod clinical/manager: nessuna chiamata HTTP all'IAM (V1)."""
     payload = decode_token_locally(raw_token, db=None)
     must_change = bool(payload.get("mcp", False))
     if must_change and request_path not in _PASSWORD_CHANGE_ALLOWED_PATHS:

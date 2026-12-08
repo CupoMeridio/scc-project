@@ -191,7 +191,7 @@ def _seed_database_locked(
     db.flush()
 
     doctors = [doc_0, doc_1]
-    # Decisione D1: il dataset non è nell'immagine; arriva da un volume montato
+    # Il dataset non è nell'immagine; arriva da un volume montato
     # in sola lettura (k8s/seed-demo-job.yaml). Se la cartella manca, il seed
     # crea comunque gli account demo ma senza serie storiche.
     data_dir = Path(saas_settings.DATASET_DIR)

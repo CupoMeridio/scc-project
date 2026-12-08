@@ -406,7 +406,7 @@ def simulate_cgm_stream(
 
 
 def _build_ingest_url(endpoint: str) -> str:
-    """Deriva l'URL interno /api/cgm/ingest da un endpoint /predict o da un URL base (D2)."""
+    """Deriva l'URL interno /api/cgm/ingest da un endpoint /predict o da un URL base."""
     url = endpoint.replace("/predict", "/api/cgm/ingest")
     if url == endpoint and not url.endswith("/ingest"):
         url = endpoint.rstrip("/") + "/api/cgm/ingest"
@@ -421,13 +421,13 @@ def _read_error_body(err: urllib.error.HTTPError) -> str:
 
 
 def _print_ingest_error(status_code: int, detail: str, ingest_url: str) -> None:
-    """Spiega l'errore HTTP e, per 401/403, come rimediare (N1, D2)."""
+    """Spiega l'errore HTTP e, per 401/403, come rimediare (N1)."""
     print(f"[!] ERRORE HTTP {status_code} da {ingest_url}: {detail}", file=sys.stderr)
     if status_code == 401:
         print("    Chiave dispositivo assente, errata o revocata (header X-Device-Key).", file=sys.stderr)
         print("    Rigenera la chiave con: python -m saas_app.device_cli create --patient <CODICE>", file=sys.stderr)
     elif status_code == 403 and "non accessibile dall'esterno" in detail:
-        print("    /api/cgm/ingest è solo interno (D2): non è raggiungibile tramite l'Ingress.", file=sys.stderr)
+        print("    /api/cgm/ingest è solo interno: non è raggiungibile tramite l'Ingress.", file=sys.stderr)
         print("    Usa il port-forward verso il servizio e l'URL locale:", file=sys.stderr)
         print("      kubectl port-forward svc/diabetes-ingest-service 8080:443", file=sys.stderr)
         print("      ... --endpoint https://127.0.0.1:8080/predict --insecure", file=sys.stderr)

@@ -3,12 +3,12 @@
 # RUOLO: Esecutore dello stress test con wrk e validatore automatico dell'SLA.
 #   - Target 'internal' (default): esegue un pre-flight check via port-forward
 #     e poi lancia `wrk` in-cluster (pod effimero con label app=diabetes-clinical-api
-#     consentita da NetworkPolicy) verso https://diabetes-forecasting-service/predict (Q2),
+#     consentita da NetworkPolicy) verso https://diabetes-forecasting-service/predict,
 #     monitorando l'HPA durante l'esecuzione (V2).
 #   - Target 'fullpath': esegue il login su https://localhost/api/auth/login e
 #     lancia `wrk` sul percorso end-to-end Ingress -> clinical -> ML -> PostgreSQL
 #     (/api/patient/meals) con cookie HttpOnly __Host-access_token.
-#   - Salva l'output grezzo in docs/audit_reports/wrk_<data>.txt (Decisione D8).
+#   - Salva l'output grezzo in docs/audit_reports/wrk_<data>.txt.
 #   - Rate limit (punto 10): lo SLA è un carico aggregato di molti utenti, mentre wrk usa un
 #     solo IP e un solo account. Nel target 'fullpath' lo script applica un'eccezione
 #     temporanea e dichiarata: alza i limiti per IP dell'Ingress API e disattiva quelli per
@@ -207,7 +207,7 @@ TMP_OUTPUT=$(mktemp)
 HPA_LOG=$(mktemp)
 
 {
-  echo "=== wrk Stress Test Report (D8/V2) ==="
+  echo "=== wrk Stress Test Report ==="
   echo "Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "Command: wrk -t${THREADS} -c${CONNECTIONS} -d${DURATION} -s ${LUA_SCRIPT} --latency ${WRK_URL}"
   echo "Target mode: ${TARGET_HOST}"

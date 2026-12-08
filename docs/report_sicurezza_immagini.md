@@ -22,7 +22,7 @@ C = Critical, H = High, M = Medium, L = Low.
 - Le 2 HIGH residue sono nel frontend e **non hanno ancora una correzione pubblicata** nei repository ufficiali di Alpine 3.24 (§5).
 - Le MEDIUM e LOW residue delle immagini Python sono marcate da Debian come *not fixed*, cioè non esiste una versione corretta da installare.
 
-Tutti i test automatici passano dopo le modifiche: 76 passati e 2 saltati, perché richiedono PostgreSQL reale o PyTorch. Le immagini sono state verificate anche in esecuzione (§6).
+Tutti i test automatici passano dopo le modifiche: 77 passati e 1 saltato (richiede PostgreSQL reale: si esegue con `make test-pg`). Le immagini sono state verificate anche in esecuzione (§6).
 
 ---
 
@@ -109,7 +109,7 @@ USER 101:101
 - I privilegi di root servono **solo** per l'aggiornamento dei pacchetti, durante la build.
 - Subito dopo si torna all'utente 101, quindi il container in esecuzione resta non-root (verificato: `uid=101(nginx)`).
 
-**Compromesso con la riproducibilità.** Il progetto fissa le immagini base per *digest* (decisione D8): lo stesso digest produce sempre la stessa immagine e nessuno può sostituirla.
+**Compromesso con la riproducibilità.** Il progetto fissa le immagini base per *digest*: lo stesso digest produce sempre la stessa immagine e nessuno può sostituirla.
 - L'aggiornamento dei pacchetti alla build rende l'immagine finale dipendente dal giorno in cui viene costruita.
 - Si è scelto così perché **la sicurezza prevale**: le correzioni arrivano nei repository ufficiali giorni o settimane prima che le immagini base vengano ricostruite, e nel frattempo l'immagine resterebbe vulnerabile.
 - Il digest della base resta fissato, quindi il punto di partenza è comunque verificabile.
@@ -132,6 +132,12 @@ USER 101:101
 
 Docker Scout non propone un'immagine base alternativa per il frontend: la base usata è già la più recente (`docker scout recommendations`: *This image version is up to date*). Prendere i pacchetti dal ramo di sviluppo di Alpine (*edge*) è stato scartato, perché introdurrebbe pacchetti non stabili in produzione.
 
+**Verifica dell'8 dicembre 2026 (rieseguita, non ripresa dal report precedente).** Interrogando direttamente gli indici dei pacchetti di Alpine:
+- `v3.24/main`: `musl 1.2.6-r3`, `busybox 1.37.0-r32` → le versioni corrette **non esistono** in questo ramo;
+- `v3.25/main`: `musl 1.2.6-r7`, `busybox 1.38.0-r9` → le correzioni sono in Alpine 3.25.
+
+Quindi le due HIGH non sono correggibili oggi, ma sono un problema di **tempo**: quando `nginxinc/nginx-unprivileged` verrà ricostruita su Alpine 3.25 servirà aggiornare il digest pinnato (oppure eseguire `make build DOCKER_BUILD_FLAGS=--no-cache`), perché il `RUN apk upgrade` installa le correzioni solo se il layer viene effettivamente rieseguito. Il digest attuale del tag `alpine-slim` (`sha256:a8cb0f33…`) coincide ancora con quello pinnato, quindi la ricostruzione upstream non è ancora avvenuta; con la base fissata e la cache Docker attiva, un semplice `make build` non scarica patch nuove. Le due CVE riguardano `musl` e `busybox`, cioé la libreria C e le utility di sistema: il container espone solo NGINX e non esegue comandi su input dell'utente.
+
 **Misure che riducono l'impatto delle due HIGH residue** (`k8s/frontend-deployment.yaml`):
 - il container gira come utente non-root (`runAsNonRoot: true`, UID 101);
 - il filesystem del container è in sola lettura (`readOnlyRootFilesystem: true`);
@@ -141,7 +147,7 @@ Docker Scout non propone un'immagine base alternativa per il frontend: la base u
 - busybox fornisce la shell e le utility di sistema, ma il container espone solo NGINX (porta 8080) e non esegue comandi su input dell'utente;
 - le NetworkPolicy limitano il traffico del frontend al solo NGINX Ingress Controller.
 
-**Azione prevista:** ripetere `make build` e `make scan` quando Alpine pubblicherà le versioni corrette. Non servono modifiche ai Dockerfile, perché `apk upgrade` le installerà automaticamente.
+**Azione prevista:** quando Alpine pubblicherà le versioni corrette, aggiornare il digest della base (o eseguire `make build DOCKER_BUILD_FLAGS=--no-cache`) e rifare `make scan`. Non servono modifiche ai Dockerfile: `apk upgrade` è già presente, ma va eseguito davvero (la cache Docker lo salterebbe).
 
 ### 5.2 Immagini di terze parti usate nel cluster
 
@@ -149,14 +155,38 @@ Queste immagini non sono costruite dal progetto: sono scaricate già pronte e fi
 
 | Immagine | Ruolo | C / H / M / L |
 |---|---|---|
-| `registry.k8s.io/ingress-nginx/controller:v1.15.1` | NGINX Ingress Controller (load balancer, TLS, autenticazione) | **29** / **107** / 57 / 10 |
-| `ghcr.io/cloudnative-pg/postgresql:16.4` | PostgreSQL HA gestito da CloudNativePG | **10** / **97** / 76 / 14 |
-| `postgres:16-alpine` | Job di backup cifrato del database | **4** / **42** / 34 / 8 |
-| `redis:7.4-alpine` | Coda, revoca sessioni, rate limit | **1** / **10** / 3 / 0 |
+| `registry.k8s.io/ingress-nginx/controller:v1.15.1` | NGINX Ingress Controller (load balancer, TLS, autenticazione) | **29** / **107** / 58 / 10 |
+| `ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie` | PostgreSQL HA gestito da CloudNativePG | **0** / **0** / 8 / 124 |
+| `postgres:18-alpine` | Client `pg_dump`/`pg_restore` del backup cifrato | **4** / **30** / 25 / 2 |
+| `redis:7.4-alpine` | Coda, revoca sessioni, rate limit | **1** / **10** / 4 / 0 |
+
+Misure rifatte l'8 dicembre 2026 dopo l'aggiornamento, con `docker scout quickview` e
+`docker scout cves --only-severity critical,high`; output grezzo in
+`docs/audit_reports/scout_thirdparty_20261208-215026Z.txt`.
+
+> **Prima delle correzioni** (scansione del 27 novembre, `scout_thirdparty_20261208-180216Z.txt`):
+> `postgresql:16.4` 10 C / 97 H / 76 M / 14 L e `postgres:16-alpine` 4 / 42 / 34 / 8.
+> La 16.4 era una minor di maggio 2024: il problema non era la major ma i due anni e mezzo
+> di patch mancanti.
+>
+> **Varianti scartate:** `18.4` tag semplice (include Python e Barman Cloud) 2 C / 21 H;
+> `18.7-minimal-bookworm` 0 C / **54 H**; `18.7-minimal-bullseye` non esiste. La base `bullseye`
+> è fuori LTS, quindi la scelta è `18.7-minimal-trixie`, l'unica variante minimal a 0 C / 0 H.
+>
+> **Client `pg_dump`:** le 4 CRITICAL / 30 HIGH di `postgres:18-alpine` sono nella Go stdlib
+> inclusa nell'immagine (1.24.6) e riguardano un container effimero che esegue solo
+> `pg_dump`/`pg_restore`, senza porta esposta e senza traffico in ingresso.
 
 **Osservazioni:**
 - **NGINX Ingress Controller.** Le CRITICAL sono nei pacchetti di sistema inclusi nel controller (curl, OpenSSL, zlib, brotli, grpc) e nelle librerie Go con cui è compilato. Il progetto *ingress-nginx* di Kubernetes ha annunciato il **ritiro** a fine 2025, con supporto solo *best-effort* fino a marzo 2026, quindi non sono previste nuove versioni con le correzioni (da riverificare sul blog di Kubernetes). La traccia richiede NGINX: l'alternativa mantenuta è **NGINX Ingress Controller di F5/NGINX** (`nginx/nginx-ingress`), che però ha una sintassi di configurazione diversa.
-- **PostgreSQL 16.4.** È una versione del 2024. Le versioni minori successive della serie 16 correggono gran parte di queste CVE e sono compatibili. Basta aggiornare `imageName` in `k8s/postgres-ha.yaml` e l'immagine del job di backup, poi verificare backup e ripristino.
+- **PostgreSQL 16.4 → 18.7 minimal (fatto l'8 dicembre 2026).** La 16.4 era una minor di maggio 2024: il problema non era la major ma i due anni e mezzo di patch mancanti.
+  - **Operatore:** CloudNativePG **1.24.2 → 1.30.2**, l'ultima release stabile (la 1.31 è in RC). La 1.24 era EOL da maggio 2025.
+  - **Perché 18.7 e perché trixie:** le release note di CNPG 1.30.2 (17 novembre 2026) indicano 18.7 come immagine di default e invitano a portare i cluster esistenti per le correzioni CVE. `18.7-minimal-bullseye` non esiste e bullseye è fuori LTS; `18.7-minimal-bookworm` ha 54 HIGH, quindi la scelta è **`18.7-minimal-trixie`** (0 C / 0 H).
+  - **Matrice:** l'operatore 1.30 supporta PostgreSQL **15–18** (la 14 non riceve più fix dal 12 novembre 2026) e Kubernetes 1.34–1.36.
+  - **Perché minimal:** il tag semplice include Python e Barman Cloud, che il progetto non usa (i backup sono un CronJob con `pg_dump`); la variante `minimal` ha gli stessi binari PostgreSQL, `pg_basebackup`/`pg_rewind` compresi, e passa da 2 CRITICAL / 21 HIGH a **0 / 0**.
+  - **Cascata gestita:** i client `pg_dump`/`pg_restore` devono essere almeno della major del server, quindi il CronJob di backup, `scripts/verify_backup.sh` e `make test-pg` sono passati a `postgres:18-alpine` (fissato per digest). Con un client 16 il dump da un server 18 fallisce.
+  - **Verificato a runtime:** il salto di major 16 → 18 è avvenuto ricreando il cluster (deploy distruttivo): CNPG non fa upgrade di major in-place. Il passaggio 18.4 → 18.7 è invece un **rolling update** sul cluster esistente, senza migrazioni: entrambe le istanze su PostgreSQL 18.7, cluster `2/2` sano, conteggi invariati (15 utenti / 12 pazienti / 6912 letture), `make verify-db-roles`, `make verify-backup` (parità righe 100%, manomissione rifiutata), `make test-endpoint` e `make verify-netpol` (`allow_fail=0`, `deny_fail=0`) verdi.
+  - **Residuo:** 8 MEDIUM / 124 LOW nella minimal, pacchetti Debian marcati *not fixed*.
 - **Redis.** La CRITICAL è in zlib. Un digest più recente di `redis:7.4-alpine` dovrebbe includere la correzione.
 
 Queste immagini sono comunque raggiungibili solo dall'interno del cluster, con NetworkPolicy *default-deny*, TLS interno e autenticazione. Fa eccezione il controller Ingress, che è il punto esposto all'esterno ed è quindi **la priorità più alta** tra le azioni future.
@@ -167,14 +197,27 @@ Queste immagini sono comunque raggiungibili solo dall'interno del cluster, con N
 
 | Verifica | Esito |
 |---|---|
-| Test automatici (`make test`) | 76 passati, 2 saltati (richiedono PostgreSQL reale o PyTorch), 0 falliti |
+| Test automatici (`make test`) | 77 passati, 1 saltato (richiede PostgreSQL reale: si esegue con `make test-pg`), 0 falliti |
 | `pip` assente nelle immagini Python | `ModuleNotFoundError: No module named 'pip'`, nessun eseguibile `pip*` |
 | API ML in container (`docker run`) | `/health` → `healthy`, modello ONNX caricato |
 | Immagine SaaS | import di tutti i moduli riuscito, OpenSSL 3.5.10 |
 | Immagine trainer | import della pipeline di riaddestramento e di PyTorch riuscito |
 | Frontend | `/healthz` e `change-password.html` rispondono 200, processo con `uid=101` |
 
-Il deploy completo sul cluster KinD con le nuove immagini va ancora rifatto; è il passo successivo della verifica.
+**Deploy completo (8 dicembre 2026).** Il cluster è stato ricreato da zero, verificato con le nuove versioni e poi aggiornato a PostgreSQL 18.7 con un rolling update:
+
+| Verifica | Esito |
+|---|---|
+| Nodi KinD | 3/3 Ready, Kubernetes **v1.34.11** (nodo pinnato per digest) |
+| Operatore CloudNativePG | **1.30.2** in esecuzione |
+| Cluster PostgreSQL | `diabetes-pg` 2/2 istanze, stato sano, **PostgreSQL 18.7** (Debian trixie) |
+| Rolling update 18.4 → 18.7 | stessa major: due istanze aggiornate senza perdita di dati (conteggi invariati); il salto 16 → 18 è invece avvenuto ricreando il cluster |
+| `make verify-db-roles` | tutti i privilegi per colonna, viste e trigger append-only OK |
+| `make verify-backup` | dump + cifrato + ripristino, parità righe 100%, manomissione rifiutata |
+| `make verify-netpol` | `allow_fail=0`, `deny_fail=0` su tutte le zone |
+| `make test-endpoint` | `/api/health` e `/api/ready` → 200 con `database: ok` |
+| Autenticazione Ingress→IAM | 401 senza cookie, 403 paziente su `/api/doctor`, 429 oltre il limite del login |
+| Test automatici (`make test`) | 77 passati, 1 saltato (richiede PostgreSQL reale: si esegue con `make test-pg`), 0 falliti |
 
 ---
 
@@ -204,7 +247,14 @@ In `docs/audit_reports/`:
 |---|---|
 | `scout_prefix_20261208-180216Z.txt` | Scansione completa delle immagini **prima** delle correzioni (tag `:pre-fix`) |
 | `scout_20261208-180613Z.txt` | Scansione completa delle immagini **dopo** le correzioni (`make scan`) |
-| `scout_thirdparty_20261208-180216Z.txt` | Scansione delle immagini di terze parti usate nel cluster (CRITICAL e HIGH) |
+| `scout_20261208-200753Z.txt` | Scansione delle immagini del progetto dopo gli aggiornamenti (api, saas, trainer, frontend) |
+| `scout_thirdparty_20261208-180216Z.txt` | Immagini di terze parti **prima** (PostgreSQL 16.4, client 16) |
+| `scout_thirdparty_20261208-215026Z.txt` | Immagini di terze parti **dopo** (PostgreSQL 18.7-minimal-trixie, client 18, Redis, Ingress) |
+| `db_roles_20261208-214754Z.txt` | Verifica dei 6 ruoli DB e del trigger append-only su PostgreSQL 18.7 |
+| `backup_restore_20261208-214800Z.txt` | Backup cifrato, ripristino e prova di manomissione su PostgreSQL 18.7 |
+| `netpol_20261208-214924.txt` | Verifica assertiva delle NetworkPolicy dopo l'aggiornamento (timestamp UTC) |
 | `scout_20261127-203631Z.txt` | Scansione precedente del 27 novembre, per confronto |
 
-Per riprodurre: `make build` e poi `make scan`. Serve il login a Docker (`docker login` o Docker Desktop).
+Per riprodurre: `make build DOCKER_BUILD_FLAGS=--no-cache` (altrimenti la cache riusa il layer
+`apt-get upgrade`/`apk upgrade` e le patch nuove non entrano) e poi `make scan`. Serve il login a
+Docker (`docker login` o Docker Desktop).

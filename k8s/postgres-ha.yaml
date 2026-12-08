@@ -1,5 +1,5 @@
 # FILE: k8s/postgres-ha.yaml
-# RUOLO: Data Zone HA — Cluster PostgreSQL 16 replicato (1 Primary + 1 Standby con failover automatico) via CloudNativePG.
+# RUOLO: Data Zone HA — Cluster PostgreSQL 18 replicato (1 Primary + 1 Standby con failover automatico) via CloudNativePG.
 #        I 6 ruoli applicativi minimi sono gestiti dichiarativamente con `managed.roles`:
 #        saas_migrator NON possiede CREATEROLE (V8).
 
@@ -12,7 +12,24 @@ metadata:
     zone: data
 spec:
   instances: 2
-  imageName: ghcr.io/cloudnative-pg/postgresql:16.4
+  # Immagine PostgreSQL 18, fissata per digest dell'indice multi-arch (stessa policy delle
+  # immagini di base: il tag si puo' ri-puntare, il digest no).
+  # Storia: 16.4 (minor del 2024, 10 CRITICAL / 97 HIGH su Docker Scout) -> 16.14 -> 18.4 -> 18.7.
+  # La major 18 e' supportata dall'operatore CloudNativePG 1.30 (15-18: la 14 non riceve piu'
+  # fix dal 12 novembre 2026) e da PostgreSQL fino a novembre 2030; la 19 esiste ma richiede
+  # l'operatore 1.31, ancora in RC.
+  # 18.7 e' la minor indicata dalle release note di CNPG 1.30.2 per le correzioni CVE. E' pinnata
+  # nella variante minimal e su base Debian 13 (trixie): bullseye e' fuori LTS e 18.7-minimal-bullseye
+  # non esiste. Il cambio di major non richiede migrazioni: il deploy e' distruttivo e ricrea il DB.
+  # Variante "minimal" e non il tag semplice: il tag semplice porta con se' Python e Barman Cloud,
+  # che qui non usiamo (i backup sono il CronJob con pg_dump). Su Docker Scout la minimal-trixie
+  # risulta 0 CRITICAL / 0 HIGH (la minimal-bookworm ha 54 HIGH: scartata). La minimal ha gli
+  # stessi binari PostgreSQL, incluso pg_basebackup/pg_rewind per le repliche.
+  # L'instance manager non viene dall'immagine ma dall'initContainer bootstrap-controller
+  # dell'operatore, quindi la variante minimal e' pienamente supportata.
+  # ATTENZIONE: i client pg_dump/pg_restore devono essere >= della major del server.
+  # Digest: docker buildx imagetools inspect ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie@sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9
   primaryUpdateStrategy: unsupervised
   stopDelay: 15
   switchoverDelay: 15

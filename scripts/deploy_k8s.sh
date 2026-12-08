@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # FILE: scripts/deploy_k8s.sh
-# RUOLO: Pipeline automatizzata per deploy HA per zone su KinD con TLS end-to-end (Q2),
+# RUOLO: Pipeline automatizzata per deploy HA per zone su KinD con TLS end-to-end,
 #        EdDSA locale + provisioning 2-step (V1), CNPG managed.roles (V8),
 #        manifest ML firmato Ed25519 (V4), backup asimmetrico X25519 (V6) e vendor patch (V7).
 
@@ -55,7 +55,10 @@ TMP_ING=$(mktemp)
 patch -s -o "$TMP_ING" k8s/vendor/ingress-nginx-controller-v1.15.1.yaml < k8s/vendor/kind-ingress-ready.patch
 kubectl apply -f "$TMP_ING"
 rm -f "$TMP_ING"
-kubectl wait --namespace ingress-nginx --for=condition=ready pod --selector=app.kubernetes.io/component=controller --timeout=180s
+# 600s e non 180s: la creazione del Secret di admission del webhook + il pull dell'immagine
+# del controller superano spesso i 3 minuti, e il wait falliva con "timed out waiting for the
+# condition" a deploy altrimenti riuscito.
+kubectl wait --namespace ingress-nginx --for=condition=ready pod --selector=app.kubernetes.io/component=controller --timeout=600s
 
 kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge \
   -p '{"data":{"allow-snippet-annotations":"false","server-tokens":"false","limit-req-status-code":"429","limit-conn-status-code":"429"}}'
@@ -84,7 +87,7 @@ kubectl create secret tls diabetes-tls-cert --cert="$TMP_CRT" --key="$TMP_KEY" >
 rm -f "$TMP_KEY" "$TMP_CRT"
 echo "[✓] Secret edge TLS 'diabetes-tls-cert' creato."
 
-# CA interna + certificati TLS di servizio (Q2: TLS interno tra Ingress, servizi, Redis e ModelRepo)
+# CA interna + certificati TLS di servizio (TLS interno tra Ingress, servizi, Redis e ModelRepo)
 TMP_TLS_DIR=$(mktemp -d)
 openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
   -keyout "${TMP_TLS_DIR}/ca.key" -out "${TMP_TLS_DIR}/ca.crt" \
@@ -252,8 +255,10 @@ kubectl create secret generic training-secrets \
 
 echo "[✓] Segreti per zona e chiavi Ed25519/X25519 creati (chiave backup privata salvata fuori cluster in ${BK_DIR}/backup_private.b64)."
 
-echo "[+] Step 5: Installazione CloudNativePG Operator (v1.24.2), PostgreSQL HA (managed.roles) e NetworkPolicy..."
-kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.24/releases/cnpg-1.24.2.yaml
+echo "[+] Step 5: Installazione CloudNativePG Operator (v1.30.2), PostgreSQL HA (managed.roles) e NetworkPolicy..."
+# CloudNativePG 1.30.2: ultima release stabile (la 1.31 e' ancora in RC). Supporta PostgreSQL
+# 15-18 e Kubernetes 1.34-1.36, che e' la ragione del pin del nodo kind a 1.34.11.
+kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.2.yaml
 kubectl rollout status deployment/cnpg-controller-manager -n cnpg-system --timeout=180s
 
 kubectl apply -f k8s/networkpolicy.yaml

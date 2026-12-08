@@ -1,7 +1,7 @@
 # FILE: k8s/clinical-deployment.yaml
 # RUOLO: Application Zone — Paziente e Diabetologo (ruolo DB: saas_clinical).
 #        Verifica JWT EdDSA in locale + revoca Redis RO (ACL); chiama IAM SOLO per
-#        provisioning 2-step pazienti tramite IAM_PROVISION_TOKEN su HTTPS interno (V1/Q2).
+#        provisioning 2-step pazienti tramite IAM_PROVISION_TOKEN su HTTPS interno (V1).
 
 apiVersion: apps/v1
 kind: Deployment

@@ -617,3 +617,48 @@ Manifests:
     vnd.docker.reference.digest:              sha256:15c5f8719b3a729b065820452c8bb1b4d515cbe6e359b3c8a3f4a62a42f72789
     vnd.docker.reference.type:                attestation-manifest
 
+
+# --- Immagini di piattaforma aggiornate l'8 dicembre 2026 ---
+# PostgreSQL del cluster (k8s/postgres-ha.yaml): da 16.4 a 18.4 minimal.
+# Variante "minimal" perche' Barman Cloud e Python inclusi nel tag semplice non servono
+# (backup = CronJob con pg_dump) e portavano 2 CRITICAL in certifi + 21 HIGH.
+$ docker buildx imagetools inspect ghcr.io/cloudnative-pg/postgresql:18.4-minimal-bullseye
+Name:      ghcr.io/cloudnative-pg/postgresql:18.4-minimal-bullseye
+MediaType: application/vnd.oci.image.index.v1+json
+Digest:    sha256:849443070eb1f96703ee70508f52252f64060ecc8514222dd5339431b67804a5
+Manifests:
+  linux/amd64  sha256:8ec190e52eb6b287d2fb1fcf5f2fadcef8358943f216a4194368c938040bcc7d
+
+$ docker run --rm --entrypoint postgres ghcr.io/cloudnative-pg/postgresql:18.4-minimal-bullseye --version
+postgres (PostgreSQL) 18.4 (Debian 18.4-1.pgdg11+1)
+
+# Aggiornamento 8 dicembre 2026: 18.7 e' la minor indicata dalle note di CNPG 1.30.2
+# (immagine di default, correzioni CVE). 18.7-minimal-bullseye non esiste, bookworm ha 54 HIGH,
+# trixie e' 0 CRITICAL / 0 HIGH su Docker Scout; la base bullseye e' fuori LTS.
+$ docker buildx imagetools inspect ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+Name:      ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+MediaType: application/vnd.oci.image.index.v1+json
+Digest:    sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9
+Manifests:
+  linux/amd64  sha256:4f8d030cd461fb13257be5b44cd64dbe0cd84d8984b8cc2b9526b659f0bb7ad7
+
+$ kubectl exec diabetes-pg-1 -c postgres -- postgres --version
+postgres (PostgreSQL) 18.7 (Debian 18.7-1.pgdg13+5)
+
+# Client pg_dump/pg_restore: devono essere >= della major del server (18).
+# Usata da k8s/pg-backup-cronjob.yaml, scripts/verify_backup.sh e `make test-pg`.
+$ docker buildx imagetools inspect postgres:18-alpine
+Name:      docker.io/library/postgres:18-alpine
+MediaType: application/vnd.oci.image.index.v1+json
+Digest:    sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411
+Manifests:
+  linux/amd64  sha256:21972f924ebcc8ab732377382b38f1c8e192ec060c4a6e52fe6f593ee9b52272
+
+# Nodo Kubernetes di KinD (k8s/kind-config.yaml), pinnato su ogni nodo.
+# Fonte: note di release kind v0.33.0 (https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0)
+# Scelta per rientrare nella matrice supportata da CloudNativePG 1.30.x (k8s 1.34-1.36).
+kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
+
+# Operatore CloudNativePG: da 1.24.2 (EOL) a 1.30.2 (ultima stabile; la 1.31 e' in RC).
+# Manifest applicato da scripts/deploy_k8s.sh e .ps1:
+#   https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.2.yaml

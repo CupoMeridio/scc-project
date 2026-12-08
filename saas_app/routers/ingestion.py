@@ -52,7 +52,7 @@ def ingest_cgm_sample(
     x_forwarded_proto: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ) -> CgmIngestResponse:
-    # L'endpoint è interno: rifiuta richieste provenienti dall'Ingress (D2)
+    # L'endpoint è interno: rifiuta richieste provenienti dall'Ingress
     if x_forwarded_proto:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Endpoint non accessibile dall'esterno.")
 

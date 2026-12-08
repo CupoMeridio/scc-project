@@ -229,7 +229,7 @@ class RegisterPatientRequest(BaseModel):
 
 
 class RegisterPatientResponse(DoctorPatientItem):
-    """Esito della registrazione: include la password temporanea mostrata una sola volta (Q5)."""
+    """Esito della registrazione: include la password temporanea mostrata una sola volta."""
 
     temporary_password: str
 

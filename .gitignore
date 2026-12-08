@@ -7,7 +7,7 @@
 # ------------------------------------------------------------------------------
 # 1. FILE COMPOSTI & ARCHIVI COMPRESSI (Prevenzione duplicazione binaria)
 # ------------------------------------------------------------------------------
-# Il dataset OhioT1DM NON e versionato (Decisione D1: accordo d'uso, niente ridistribuzione
+# Il dataset OhioT1DM NON e versionato (accordo d'uso, niente ridistribuzione
 # nel repository pubblico). Vedi la sezione 6: Diabetes/GlucoseClassification/ e ignorato.
 # I file zip o tar compressi non devono comunque essere duplicati nel repository.
 *.zip
@@ -84,7 +84,7 @@ htmlcov/
 .ipynb_checkpoints/
 */.ipynb_checkpoints/*
 
-# Decisione D1: il dataset OhioT1DM non viene ridistribuito nel repository pubblico.
+# Il dataset OhioT1DM non viene ridistribuito nel repository pubblico.
 # I 24 CSV e le sottocartelle per paziente escono dal git e vengono montati come volume.
 Diabetes/GlucoseClassification/
 Diabetes/*.csv

@@ -643,7 +643,7 @@ def test_ingress_routes_each_role_through_iam_verification():
     seen = {}
     for doc in docs:
         ann = doc["metadata"].get("annotations", {})
-        assert not any("snippet" in key for key in ann), "nessuno snippet (D3)"
+        assert not any("snippet" in key for key in ann), "nessuno snippet"
         auth_url = ann.get("nginx.ingress.kubernetes.io/auth-url")
         for rule in doc["spec"]["rules"]:
             for p in rule["http"]["paths"]:

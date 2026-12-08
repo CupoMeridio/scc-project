@@ -4,7 +4,15 @@
 # ------------------------------------------------------------------------------
 # STADIO 1: BUILDER (Ambiente di compilazione e scaricamento dipendenze)
 # ------------------------------------------------------------------------------
-# FROM: Definisce l'immagine di partenza fissata per digest (pinning immutabile per riproducibilità).
+# FROM: Definisce l'immagine di partenza fissata per digest.
+#   ATTENZIONE A COSA GARANTISCE IL DIGEST: fissa la BASE (stessi byte di partenza, non
+#   sostituibili da terzi), NON l'immagine finale. Il 'RUN apt-get upgrade' piu' sotto applica
+#   le patch di sicurezza Debian disponibili quando il layer viene eseguito, ma con la base
+#   pinnata e un `docker build` normale Docker riusa quel layer dalla cache: due build dello
+#   stesso commit a giorni di distanza producono la stessa immagine, non una aggiornata.
+#   Per scaricare davvero le patch serve `make build DOCKER_BUILD_FLAGS=--no-cache` (oppure
+#   cambiare il digest della base, che invalida il layer). Dopo un build senza cache va rifatto
+#   `make scan`, perche' i conteggi CVE possono cambiare.
 # - python:3.14.10-slim: Versione ufficiale minimale basata su Debian 13 (trixie) slim.
 #   Rispetto all'immagine standard 'python:3.14', 'slim' pesa molto meno
 #   e non contiene compilatori C, documentazione o utility inutilizzate, abbattendo le CVE rilevate da Docker Scout.

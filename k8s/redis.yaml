@@ -1,6 +1,6 @@
 # FILE: k8s/redis.yaml
 # RUOLO: Coda asincrona Redis 7.4 con TLS interno obbligatorio (`port 0`, `tls-port 6379`)
-#        e ACL separata: utente `revocation_ro` in sola lettura sui soli prefissi `revoked:*` (V1/Q2).
+#        e ACL separata: utente `revocation_ro` in sola lettura sui soli prefissi `revoked:*` (V1).
 
 apiVersion: v1
 kind: PersistentVolumeClaim

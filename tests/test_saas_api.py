@@ -243,7 +243,7 @@ def test_must_change_password_enforced_server_side(saas_env):
 
 
 def test_register_patient_returns_server_generated_password_once(saas_env, caplog):
-    """N3/Q5: la password è generata dal server, restituita una sola volta e mai scritta nei log o nell'audit."""
+    """N3: la password è generata dal server, restituita una sola volta e mai scritta nei log o nell'audit."""
     app, SessionLocal, _, _ = saas_env
     d_client = _login_client(app, "dr.rossi", "TestDoctor-2026!")
 
@@ -432,7 +432,7 @@ def test_doctor_ownership_conflict_and_intervention(saas_env):
     detail = bianchi.get(f"/api/doctor/patients/{p591_id}").json()
     assert detail["diet_carb_limit_g"] == 45.0
 
-    # Registrazione nuovo paziente + errore 409 su duplicato (la password è generata dal server, Q5/N3)
+    # Registrazione nuovo paziente + errore 409 su duplicato (la password è generata dal server, N3)
     new_payload = {
         "username": "patient_999",
         "email": "p999@diabetes-saas.local",
