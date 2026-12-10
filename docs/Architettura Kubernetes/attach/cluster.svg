@@ -74,59 +74,64 @@
   <!-- identity -->
   <rect x="400" y="520" width="220" height="175" rx="8" fill="#EDE7F6" stroke="#3D5A80" stroke-dasharray="5 3"/>
   <text x="410" y="540" class="ns">identity</text>
-  <rect x="420" y="550" width="180" height="45" rx="6" class="box"/>
-  <text x="510" y="578" class="t" text-anchor="middle">IAM</text>
+  <rect x="420" y="550" width="180" height="50" rx="6" class="box"/>
+  <text x="510" y="571" class="t" text-anchor="middle">IAM (HPA 2–4)</text>
+  <text x="510" y="589" class="s" text-anchor="middle">login · TOTP · tokens</text>
   <rect x="420" y="625" width="180" height="50" rx="6" class="box"/>
   <text x="510" y="646" class="t" text-anchor="middle">Identity store</text>
-  <text x="510" y="664" class="s" text-anchor="middle">revocations, counters</text>
+  <text x="510" y="664" class="s" text-anchor="middle">revocations, counters (AOF)</text>
 
   <!-- app -->
   <rect x="660" y="285" width="300" height="410" rx="8" fill="#E6F2EA" stroke="#3D5A80" stroke-dasharray="5 3"/>
   <text x="670" y="305" class="ns">app</text>
-  <rect x="680" y="318" width="260" height="45" rx="6" class="box"/>
-  <text x="810" y="346" class="t" text-anchor="middle">Patient service (HPA 2–4)</text>
-  <rect x="680" y="390" width="260" height="45" rx="6" class="box"/>
-  <text x="810" y="418" class="t" text-anchor="middle">Prediction service (HPA 3–6)</text>
-  <rect x="680" y="455" width="260" height="40" rx="6" class="box"/>
-  <text x="810" y="480" class="t" text-anchor="middle">Doctor service</text>
-  <rect x="680" y="505" width="260" height="40" rx="6" class="box"/>
-  <text x="810" y="530" class="t" text-anchor="middle">Manager service</text>
-  <rect x="680" y="565" width="260" height="40" rx="6" class="box"/>
-  <text x="810" y="590" class="t" text-anchor="middle">Ingestion queue (Redis)</text>
-  <rect x="680" y="635" width="260" height="40" rx="6" class="box"/>
-  <text x="810" y="660" class="t" text-anchor="middle">Ingestion worker</text>
+  <rect x="680" y="318" width="260" height="42" rx="6" class="box"/>
+  <text x="810" y="345" class="t" text-anchor="middle">Patient service (HPA 2–4)</text>
+  <rect x="680" y="378" width="260" height="42" rx="6" class="box"/>
+  <text x="810" y="405" class="t" text-anchor="middle">Prediction service (HPA 3–6)</text>
+  <rect x="680" y="445" width="260" height="38" rx="6" class="box"/>
+  <text x="810" y="469" class="t" text-anchor="middle">Ingestion queue (Redis, AOF)</text>
+  <rect x="680" y="508" width="260" height="38" rx="6" class="box"/>
+  <text x="810" y="532" class="t" text-anchor="middle">Ingestion worker</text>
+  <rect x="680" y="570" width="260" height="38" rx="6" class="box"/>
+  <text x="810" y="594" class="t" text-anchor="middle">Manager service</text>
+  <rect x="680" y="630" width="260" height="40" rx="6" class="box"/>
+  <text x="810" y="655" class="t" text-anchor="middle">Doctor service</text>
 
   <!-- data -->
   <rect x="1000" y="285" width="380" height="250" rx="8" fill="#FBE9EC" stroke="#3D5A80" stroke-dasharray="5 3"/>
   <text x="1010" y="305" class="ns">data</text>
-  <rect x="1020" y="315" width="340" height="95" rx="6" class="box"/>
-  <text x="1190" y="338" class="t" text-anchor="middle">PostgreSQL (CloudNativePG)</text>
-  <text x="1190" y="358" class="s" text-anchor="middle">primary + synchronous standby</text>
-  <text x="1190" y="377" class="s" text-anchor="middle">one role per service</text>
-  <text x="1190" y="396" class="s" text-anchor="middle">aggregated and pseudonymized views</text>
-  <rect x="1020" y="450" width="150" height="60" rx="6" class="box"/>
-  <text x="1095" y="475" class="t" text-anchor="middle">Model repository</text>
-  <text x="1095" y="495" class="s" text-anchor="middle">signed versions</text>
-  <rect x="1230" y="450" width="130" height="60" rx="6" class="box"/>
-  <text x="1295" y="475" class="t" text-anchor="middle">Backup</text>
-  <text x="1295" y="495" class="s" text-anchor="middle">03:00, encrypted</text>
+  <rect x="1020" y="315" width="220" height="95" rx="6" class="box"/>
+  <text x="1130" y="337" class="t" text-anchor="middle">PostgreSQL (CNPG)</text>
+  <text x="1130" y="356" class="s" text-anchor="middle">primary + standby</text>
+  <text x="1130" y="374" class="s" text-anchor="middle">(preferred synchronous)</text>
+  <text x="1130" y="392" class="s" text-anchor="middle">one role per service, views</text>
+  <rect x="1250" y="315" width="110" height="44" rx="6" class="box"/>
+  <text x="1305" y="333" class="t" text-anchor="middle">Backup</text>
+  <text x="1305" y="350" class="s" text-anchor="middle">03:00 · 30 days</text>
+  <rect x="1250" y="366" width="110" height="44" rx="6" class="box"/>
+  <text x="1305" y="384" class="t" text-anchor="middle">Retention</text>
+  <text x="1305" y="401" class="s" text-anchor="middle">daily deletion</text>
+  <rect x="1020" y="440" width="160" height="75" rx="6" class="box"/>
+  <text x="1100" y="466" class="t" text-anchor="middle">Model repository</text>
+  <text x="1100" y="485" class="s" text-anchor="middle">signed versions</text>
+  <text x="1100" y="502" class="s" text-anchor="middle">active version</text>
 
   <!-- training -->
   <rect x="1000" y="575" width="380" height="120" rx="8" fill="#FFF8DC" stroke="#3D5A80" stroke-dasharray="5 3"/>
   <text x="1010" y="595" class="ns">training</text>
   <rect x="1020" y="610" width="340" height="60" rx="6" class="box"/>
   <text x="1190" y="635" class="t" text-anchor="middle">Training job (CronJob, weekly)</text>
-  <text x="1190" y="655" class="s" text-anchor="middle">champion vs challenger, publishes signed version</text>
+  <text x="1190" y="655" class="s" text-anchor="middle">checks the champion, publishes a signed challenger</text>
 
   <!-- management -->
-  <rect x="1000" y="775" width="380" height="185" rx="8" fill="#EEF0F3" stroke="#3D5A80" stroke-dasharray="5 3"/>
+  <rect x="1000" y="775" width="380" height="100" rx="8" fill="#EEF0F3" stroke="#3D5A80" stroke-dasharray="5 3"/>
   <text x="1010" y="795" class="ns">monitoring · cnpg-system · kube-system</text>
-  <rect x="1020" y="810" width="160" height="50" rx="6" class="box"/>
-  <text x="1100" y="840" class="t" text-anchor="middle">SLA monitor</text>
-  <rect x="1200" y="810" width="160" height="50" rx="6" class="box"/>
-  <text x="1280" y="840" class="t" text-anchor="middle">CNPG operator</text>
-  <rect x="1020" y="885" width="160" height="50" rx="6" class="box"/>
-  <text x="1100" y="915" class="t" text-anchor="middle">Metrics server</text>
+  <rect x="1020" y="810" width="110" height="50" rx="6" class="box"/>
+  <text x="1075" y="840" class="t" style="font-size:13px" text-anchor="middle">SLA monitor</text>
+  <rect x="1135" y="810" width="110" height="50" rx="6" class="box"/>
+  <text x="1190" y="840" class="t" style="font-size:13px" text-anchor="middle">CNPG operator</text>
+  <rect x="1250" y="810" width="110" height="50" rx="6" class="box"/>
+  <text x="1305" y="840" class="t" style="font-size:13px" text-anchor="middle">Metrics server</text>
 
   <!-- ============ FLOWS ============ -->
   <path class="ln" d="M170,470 L208,470"/>
@@ -138,30 +143,33 @@
   <text x="352" y="604" class="s">auth</text>
   <path class="ln" d="M340,505 L658,505"/>
   <text x="360" y="495" class="s">patient · doctor · center manager routes</text>
-  <!-- ingestion to queue -->
-  <path class="ln" d="M600,415 L648,415 L648,585 L678,585"/>
+  <!-- ingestion endpoint to queue -->
+  <path class="ln" d="M600,415 L648,415 L648,464 L678,464"/>
   <!-- inside app -->
-  <path class="ln" d="M810,363 L810,388"/>
-  <path class="ln" d="M810,605 L810,633"/>
-  <!-- app to identity store -->
-  <path class="ln" d="M658,650 L602,650"/>
-  <!-- app to PostgreSQL -->
+  <path class="ln" d="M810,360 L810,376"/>
+  <path class="ln" d="M810,483 L810,506"/>
+  <!-- services to identity store -->
+  <path class="ln" d="M658,662 L602,662"/>
+  <!-- doctor service to IAM (account creation) -->
+  <path class="ln" d="M678,640 L640,640 L640,566 L602,566"/>
+  <!-- services to PostgreSQL -->
   <path class="ln" d="M960,340 L1018,340"/>
+  <!-- ingestion worker to PostgreSQL -->
+  <path class="ln" d="M940,527 L974,527 L974,360 L1018,360"/>
   <!-- IAM to PostgreSQL -->
-  <path class="ln" d="M600,572 L632,572 L632,740 L972,740 L972,382 L1018,382"/>
-  <text x="680" y="732" class="s">IAM → accounts</text>
+  <path class="ln" d="M600,590 L632,590 L632,740 L996,740 L996,392 L1018,392"/>
+  <text x="680" y="732" class="s">IAM → accounts and refresh tokens</text>
   <!-- prediction to model repository -->
-  <path class="ln" d="M940,412 L988,412 L988,480 L1018,480"/>
-  <!-- backup and training -->
-  <path class="ln" d="M1295,450 L1295,412"/>
-  <path class="ln" d="M1200,608 L1200,412"/>
-  <text x="1206" y="560" class="s">pseudonymized view</text>
-  <path class="ln" d="M1095,608 L1095,512"/>
-  <text x="1101" y="560" class="s">publish</text>
+  <path class="ln" d="M940,410 L986,410 L986,478 L1018,478"/>
+  <!-- training -->
+  <path class="ln" d="M1220,608 L1220,412"/>
+  <text x="1226" y="560" class="s">pseudonymized view</text>
+  <path class="ln" d="M1100,608 L1100,517"/>
+  <text x="1106" y="560" class="s">publish</text>
   <!-- SLA probe from outside -->
   <path class="dl" d="M1018,835 L275,835 L275,602"/>
   <text x="560" y="827" class="s">SLA monitor measures the prediction path through the gateway</text>
-  <!-- operator promotion -->
-  <path class="dl" d="M170,915 L998,915"/>
-  <text x="400" y="907" class="s">manual promotion and rollback of model versions</text>
+  <!-- administrator promotion -->
+  <path class="dl" d="M170,915 L1390,915 L1390,478 L1182,478"/>
+  <text x="400" y="907" class="s">manual promotion and rollback of model versions (kubectl, recorded by the API server audit log)</text>
 </svg>

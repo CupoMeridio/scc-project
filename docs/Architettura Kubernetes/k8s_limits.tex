@@ -21,13 +21,18 @@ they are realized in production.
 \rowcolor{accent}
 \tablehead{Mechanism} & \tablehead{On the local cluster} & \tablehead{In production} \\
 \midrule
-Control plane         & one control node, as required by the assignment & three control nodes, or a control plane managed by the provider \\
-Availability zones    & all nodes on one computer & nodes in at least two zones of the same EU region \\
-Redundant gateway     & one ingress controller, bound to the ports of the control node & several replicas behind the load balancer of the provider \\
-Highly available queue and identity store & one instance each & a primary with replicas and automatic failover \\
-Encryption at rest    & backups encrypted; database volume on the local disk & storage class with encrypted volumes \\
-Immutable backups     & encrypted backups on a volume of the cluster & a copy in object storage with immutability (write-once) \\
-Audit log out of reach of administrators & append-only in the database; a database administrator could still alter it & hash chain and copy of the log to a separate account \\
+Control plane & one control node, as required by the assignment & three control nodes, or a control plane managed by the provider \\
+Availability zones & all nodes on one computer & nodes in at least two zones of the same EU region \\
+Redundant gateway & one ingress controller, bound to the ports of the control node & several replicas behind the load balancer of the provider \\
+Replication of PostgreSQL & two instances on two workers; the replication is synchronous while the standby is available and asynchronous while it is not & three instances in three zones; a write is confirmed by at least one of the two standbys, so a single fault never stops the writes and the recovery point objective stays zero \\
+Highly available queue and identity store & one instance each, with its data on a persistent volume & a primary with replicas and automatic failover \\
+Model repository & one replica on a volume of one worker: while it is down, the running prediction pods keep serving, but new ones cannot start & replicated object storage \\
+Encryption at rest & backups encrypted; database volume on the local disk & storage class with encrypted volumes \\
+Keys and secrets & Secrets encrypted in etcd with a key stored on the control node & secret manager and key management service of the provider \\
+Immutable backups & encrypted backups on a volume of the cluster & a copy in object storage with immutability (write-once) \\
+Audit log out of reach of administrators & append-only in the database, and the log of the API server on the control node; an administrator of the cluster could still alter them & hash chain and copy of both logs to a separate account \\
+Access of the administrators to the cluster & \texttt{kubectl} with the credentials of the cluster, recorded by the audit log of the API server & access through the identity service of the provider, with a second factor \\
+Notification of a data breach & not applicable: the local cluster holds no real patient data & procedure of the organization: the audit logs identify the data involved, and the supervisory authority is notified within 72 hours (GDPR, art.~33) \\
 Administrators and data & whoever administers the cluster can read the data & separation of duties, access only through audited procedures \\
 Cloud provider and GDPR & no provider: the service runs locally & EU provider with a data processing agreement (art.~28) \\
 Several diabetes centers & one center & one tenant per center, with separate data \\

@@ -19,10 +19,10 @@ objects that implement those mechanisms.
 \rowcolor{accent}
 \tablehead{Objective} & \tablehead{Implementation} \\
 \midrule
-Availability $\geq$ 99.5\% (06:00--22:00) & at least two replicas of every service, spread over the two workers by anti-affinity rules; PodDisruptionBudgets keep at least one replica running during maintenance; PostgreSQL primary and synchronous standby \\
-Reliability $\geq$ 99.5\% & readiness probes send traffic only to ready pods; the ingestion queue keeps the samples while the worker is unavailable and retries them \\
+Availability $\geq$ 99.5\% (06:00--22:00) & at least two replicas of every stateless service, spread over the two workers by anti-affinity rules; PodDisruptionBudgets keep at least one replica running during maintenance; PostgreSQL primary and standby, with a replication that does not stop the writes when the standby is missing \\
+Reliability $\geq$ 99.5\% & readiness probes send traffic only to ready pods; the ingestion queue keeps the samples on disk while the worker is unavailable and retries them \\
 Fault duration: max 30 min, average 3 min & liveness probes restart a stuck container within seconds; Kubernetes recreates a failed pod on the other worker; CloudNativePG promotes the standby automatically \\
-Response time: p99 $\leq$ 1\,s at 5\,000 requests/min & model kept in memory, autoscaling of the prediction service (3--6 replicas) and of the patient service (2--4 replicas) at 70\% CPU \\
+Response time: p99 $\leq$ 1\,s at 5\,000 requests/min & model kept in memory, autoscaling at 70\% CPU of the prediction service (3--6 replicas), of the patient service (2--4 replicas) and of the IAM (2--4 replicas) \\
 Updates without interruption & rolling updates with \texttt{maxUnavailable: 0}: a new pod must be ready before an old one is removed \\
 \bottomrule
 \end{tabularx}
@@ -46,9 +46,16 @@ command.
 \section{Plan of the stress test}
 
 The stress test, task G of the assignment, is run with \texttt{wrk} and
-verifies the objective on the response time. A Lua script makes
-\texttt{wrk} send valid requests with the cookie of an authenticated patient,
-so that every request is checked as a real one. Two paths are measured:
+verifies the objective on the response time. Every request must be checked
+as a real one, and the limits per user stay active, so the load is spread
+over many patients: before the test, 1\,000 test patients are created and
+logged in, and a Lua script makes \texttt{wrk} send each request with the
+cookie of one of them, in turn. With 5\,000 requests per minute over 1\,000
+patients, each patient declares 5 meals per minute, below the limit of 6, so
+no measured request is refused by the rate limit. The logins are made just
+before the test, so that the tokens are still valid, and with the limit per
+address on the login route raised, since they all come from one computer.
+Two paths are measured:
 
 \begin{itemize}
     \item the \textbf{prediction service alone}, from inside the cluster, to
@@ -57,8 +64,8 @@ so that every request is checked as a real one. Two paths are measured:
           refers to: gateway (TLS, rate limit, identity check), patient
           service, prediction service and PostgreSQL. During this test the
           limit per address of the gateway is raised, because all requests
-          of \texttt{wrk} come from one address; the limit per user is
-          unchanged.
+          of \texttt{wrk} and of the device simulator come from one address;
+          the limits per user and per device are unchanged.
 \end{itemize}
 
 Each run lasts at least 60 seconds after a warm-up, and the target load is
@@ -66,7 +73,10 @@ Each run lasts at least 60 seconds after a warm-up, and the target load is
 throughput, the error rate and the latency distribution, of which the 99th
 percentile is the value compared with the SLA, together with the 95th
 percentile and the mean. During the test the number of replicas chosen by the
-autoscaler is recorded.
+autoscaler is recorded. The complete path is measured while the device
+simulator sends the 10\,000 samples per minute of the worst case
+(\cref{sec:ingestion-sim}), because in the real service the predictions and
+the ingestion share the gateway and PostgreSQL.
 
 \section{Acceptance criteria}
 
@@ -84,9 +94,9 @@ complete path.
 \rowcolor{accent}
 \tablehead{Quantity} & \tablehead{Required value} \\
 \midrule
-Throughput                      & $\geq$ 83.3 requests/s (5\,000/min) \\
-99th percentile of the latency  & $\leq$ 1\,000\,ms \\
-Error rate                      & $\leq$ 0.5\% \\
+Throughput & $\geq$ 83.3 requests/s (5\,000/min) \\
+99th percentile of the latency & $\leq$ 1\,000\,ms \\
+Error rate & $\leq$ 0.5\% \\
 \bottomrule
 \end{tabularx}
 \caption{Acceptance criteria of the stress test with \texttt{wrk}.}
@@ -104,12 +114,29 @@ The SLA also depends on what happens during faults, which are measured with
 \texttt{wrk} running in parallel:
 
 \begin{itemize}
-    \item deletion of a pod of the prediction and of the patient service;
+    \item deletion of a pod of the prediction service, of the patient service
+          and of the IAM;
     \item deletion of the PostgreSQL primary, and the time until the standby
           is promoted;
-    \item stop of a worker node;
+    \item deletion of the PostgreSQL standby: the meal declarations must keep
+          being stored without interruption, and the synchronous replication
+          must resume when the standby is back;
+    \item deletion of the identity store pod: requests are refused until it
+          restarts, and afterwards the tokens revoked before the fault must
+          still be refused;
+    \item deletion of the ingestion queue pod: no sample confirmed to the
+          simulator may be missing from PostgreSQL after the restart;
+    \item deletion of the model repository pod: the running prediction pods
+          must keep answering;
+    \item stop of a worker node, which also stops one of the two PostgreSQL
+          instances;
     \item rolling update of the prediction service with a new model version.
 \end{itemize}
 
 For each test the error rate and the time to recovery are compared with the
 limits of the SLA (30 minutes at most, 3 minutes on average).
+
+The results of the stress test and of the fault tests, like the reports of
+the vulnerability scans, are collected in a separate \textbf{test report},
+which refers to the criteria of this chapter. This document defines what is
+measured and when a test is passed; the report records the measured values.

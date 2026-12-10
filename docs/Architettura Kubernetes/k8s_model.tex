@@ -124,8 +124,9 @@ A training job runs \textbf{once a week} in the training zone. A week of data
 adds about two thousand samples per patient, enough to make a difference in
 the comparison; a more frequent retraining would add little information and
 would consume resources for candidates that are almost identical to the
-current model. The job reads only the pseudonymized view of the data and
-trains a new candidate, the \emph{challenger}, which is compared with the
+current model. The job reads only the pseudonymized view of the data. It
+first checks the quality in service of the current model
+(\cref{sec:quality}), and then trains a new candidate, the \emph{challenger}, which is compared with the
 model in service, the \emph{champion}, on data that the champion has never
 seen. The challenger is published only if:
 
@@ -144,3 +145,27 @@ management zone; the prediction pods then load it one at a time
 (\cref{sec:rollout}). The training zone has no permission on the running
 services, so a compromised training job can publish a version but cannot put
 it into service.
+
+\section{Quality in service}
+\label{sec:quality}
+
+The evaluation before the promotion does not guarantee that the model stays
+accurate: the population of patients, their devices or their habits can
+change. Every forecast given to a patient is therefore stored with the version
+of the model that produced it, and the glucose measured thirty minutes later
+arrives through the ingestion. Both are in the pseudonymized view.
+
+At every weekly run, before training, the job computes the RMSE and the band
+accuracy of the champion on the forecasts of the past week, and compares them
+with the values written in its manifest at the evaluation. If the RMSE is
+more than 20\% higher, or the band accuracy more than five percentage points
+lower, the report of the run is marked as an \textbf{alert}. The
+administrator then decides whether to restore the previous version, to
+promote the challenger of the same run, or to investigate the data.
+
+The cloud architecture assigned this check to the SLA monitor as a continuous
+alarm. A weekly check is enough: the error of the model changes with the
+population of patients over weeks, not from one hour to the next, and a
+comparison on fewer data would not be significant. It also needs no
+component with access to health data beyond the training job, which already
+reads the pseudonymized view.

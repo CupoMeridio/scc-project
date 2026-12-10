@@ -49,13 +49,13 @@ makes the network policies between zones easier to read and to check.
 \rowcolor{accent}
 \tablehead{Zone} & \tablehead{Namespace} & \tablehead{Workloads} \\
 \midrule
-DMZ (gateway)    & \texttt{nginx-ingress} & NGINX Ingress Controller \\
-DMZ              & \texttt{dmz}           & web front-end, ingestion endpoint \\
-Identity         & \texttt{identity}      & IAM, identity store \\
-Application      & \texttt{app}           & patient, doctor and manager services, prediction service, ingestion queue, ingestion worker \\
-Data             & \texttt{data}          & PostgreSQL cluster, model repository, backup job \\
-Training         & \texttt{training}      & training job \\
-Management       & \texttt{monitoring}, \texttt{cnpg-system}, \texttt{kube-system} & SLA monitor, CloudNativePG operator, metrics server \\
+DMZ (gateway) & \texttt{nginx-ingress} & NGINX Ingress Controller \\
+DMZ & \texttt{dmz} & web front-end, ingestion endpoint \\
+Identity & \texttt{identity} & IAM, identity store \\
+Application & \texttt{app} & patient, doctor and manager services, prediction service, ingestion queue, ingestion worker \\
+Data & \texttt{data} & PostgreSQL cluster, model repository, backup job, retention job \\
+Training & \texttt{training} & training job \\
+Management & \texttt{monitoring}, \texttt{cnpg-system}, \texttt{kube-system} & SLA monitor, CloudNativePG operator, metrics server \\
 \bottomrule
 \end{tabularx}
 \caption{Zones of the cloud architecture and Kubernetes namespaces.}
@@ -77,21 +77,22 @@ PostgreSQL cluster is managed by the CloudNativePG operator.
 \rowcolor{accent}
 \tablehead{Workload} & \tablehead{Kind} & \tablehead{Replicas} & \tablehead{Role} \\
 \midrule
-Web front-end            & Deployment & 2 & static pages, security headers \\
-Ingestion endpoint       & Deployment & 2 & checks the device token, puts samples in the queue \\
-IAM                      & Deployment & 2 & login, tokens, token check for the gateway, patient accounts \\
-Identity store           & Redis      & 1 (2 in production) & revoked tokens, rate-limit counters \\
-Patient service          & Deployment & 2--4 (autoscaled) & meals, outcomes, flags, history \\
-Doctor service    & Deployment & 2 & patients, trends, diets, interventions, registration \\
-Manager service          & Deployment & 2 & aggregated statistics and SLA metrics \\
-Prediction service       & Deployment & 3--6 (autoscaled) & model in memory, forecasts \\
-Ingestion queue          & Redis      & 1 (2 in production) & samples waiting to be stored \\
-Ingestion worker         & Deployment & 2 & stores samples, refreshes the aggregated view \\
-PostgreSQL               & CloudNativePG cluster & 2 (primary and standby) & relational data, time series, aggregated and pseudonymized views \\
-Model repository         & Deployment and volume & 1 & signed model versions, active version \\
-Backup                   & CronJob, 03:00 & -- & encrypted dump of the database \\
-Training job             & CronJob, weekly & -- & trains and publishes a challenger \\
-SLA monitor                & CronJob    & -- & measures the prediction path from outside \\
+Web front-end & Deployment & 2 & static pages, security headers \\
+Ingestion endpoint & Deployment & 2 & checks the device token, puts samples in the queue \\
+IAM & Deployment & 2--4 (autoscaled) & login, second factor, tokens, token check for the gateway, patient accounts \\
+Identity store & Redis, persistent volume & 1 (2 in production) & revoked tokens, counters of failed logins and rate limits \\
+Patient service & Deployment & 2--4 (autoscaled) & meals, outcomes, flags, history \\
+Doctor service & Deployment & 2 & patients, trends, diets, interventions, registration \\
+Manager service & Deployment & 2 & aggregated statistics and SLA metrics \\
+Prediction service & Deployment & 3--6 (autoscaled) & model in memory, forecasts \\
+Ingestion queue & Redis, persistent volume & 1 (2 in production) & samples waiting to be stored \\
+Ingestion worker & Deployment & 2 & stores the samples of patients with consent, refreshes the aggregated view \\
+PostgreSQL & CloudNativePG cluster & 2 (primary and standby) & relational data, time series, aggregated and pseudonymized views \\
+Model repository & Deployment and volume & 1 & signed model versions, active version \\
+Backup & CronJob, 03:00 & -- & encrypted dump of the database, kept 30 days \\
+Retention job & CronJob, daily & -- & deletes expired data and the data of withdrawn consents \\
+Training job & CronJob, weekly & -- & checks the champion, trains and publishes a challenger \\
+SLA monitor & CronJob & -- & measures the prediction path from outside \\
 \bottomrule
 \end{tabularx}
 \caption{Workloads of the cluster.}
@@ -99,12 +100,15 @@ SLA monitor                & CronJob    & -- & measures the prediction path from
 \end{table}
 
 The patient service and the doctor service run from the same image but
-as two separate Deployments, as in the cloud architecture. Only the patient
-service is on the prediction path, so only it is autoscaled; and a fault or
-an attack on the patient service does not give access to the data of the
-patients of all doctors, which only the doctor service can read.
+as two separate Deployments, as in the cloud architecture. A fault or an
+attack on the patient service does not give access to the data of the
+patients of all doctors, which only the doctor service can read. Every meal
+declaration passes through the IAM, the patient service and the prediction
+service, so these three are autoscaled; the other services receive a much
+smaller load.
 
 \section{Storage}
+\label{sec:storage}
 
 The five logical storage devices of the cloud architecture are realized with
 fewer physical components:
@@ -117,15 +121,31 @@ fewer physical components:
           simple query. The \textbf{aggregated view} and the
           \textbf{pseudonymized view} are views of the same database, each
           readable only by a dedicated role (\cref{sec:db-roles}). The cluster
-          has a primary and a standby with synchronous replication: a write is
-          confirmed only when the standby has it, so the failure of the
-          primary loses no data, and the CloudNativePG operator promotes the standby
-          automatically.
+          has a primary and a standby, on different workers, with synchronous
+          replication: a write is confirmed only when the standby has it, so
+          the failure of the primary loses no data, and the CloudNativePG
+          operator promotes the standby automatically. With only two
+          instances, a strict synchronous replication would also stop every
+          write while the standby is unavailable, for example when its worker
+          fails, and the service would stop although the primary works. The
+          replication is therefore \emph{preferred}: while the standby is
+          unavailable the primary keeps accepting writes alone, and the
+          synchronous replication resumes as soon as the standby is back. A
+          single fault never loses data; the data written while the standby is
+          down would be lost only if the primary also lost its disk before the
+          standby came back, a double fault covered by the backups.
     \item The \textbf{model repository} stores the versions on a persistent
           volume, each in its own immutable directory, with a pointer to the
-          active version.
+          active version. It is read only when a prediction pod starts: the
+          running pods keep the model in memory and do not depend on it.
     \item \textbf{Redis} holds the ingestion queue and, in a separate
-          instance, the identity store.
+          instance, the identity store (\cref{sec:authentication}). Both
+          write every change to an append-only file on a persistent volume.
+          The queue flushes it to disk at every write, and the ingestion
+          endpoint confirms a sample to the device only after the queue has
+          accepted it: a confirmed sample is never lost, even if the queue
+          restarts before the worker has stored it. About 167 samples per
+          second are well within what a disk can sustain in this mode.
 \end{itemize}
 
 In production the time series can be moved to a dedicated store, for example
@@ -142,6 +162,8 @@ into the pods that need them:
     \item the passwords of the database roles, one per service;
     \item the Ed25519 key pair of the IAM, which signs the tokens of users and
           devices; the services receive only the public key;
+    \item the key with which the IAM encrypts the secrets of the second
+          factor;
     \item the Ed25519 key pair of the model manifest: the private key only in
           the training job, the public key in the prediction service;
     \item the certificates of the internal certificate authority
@@ -150,8 +172,40 @@ into the pods that need them:
           that decrypts them is never stored in the cluster.
 \end{itemize}
 
-All secrets are generated again at every deployment, so no password or key
-is shared between two installations.
+The secrets are generated at the \textbf{first installation}, so no password
+or key is shared between two installations, and are kept by every later
+deployment: a new key of the IAM would invalidate the tokens of all devices,
+and a new key of the model manifest would make every published version
+unverifiable. Each key is replaced with a \textbf{rotation} procedure: a new
+key is created with a new identifier and used for all new signatures, while
+the old public key is still accepted as long as something signed with it is
+in use, that is until the expiry of the last token or until the last model
+version signed with it leaves the repository. The private keys of the
+backups that are replaced are kept offline as long as backups encrypted
+with them exist. In the cluster the Secrets are encrypted in etcd
+(\cref{sec:cluster-audit}).
+
+\section{Consent and data retention}
+\label{sec:retention}
+
+Health data are a special category of personal data under the GDPR, and the
+cluster applies the rules of the cloud architecture as follows:
+
+\begin{itemize}
+    \item the \textbf{consent} of the patient is recorded in PostgreSQL when
+          the doctor registers the patient. The ingestion worker discards the
+          samples of a patient whose consent is not recorded or has been
+          withdrawn, so these data are never stored;
+    \item a \textbf{retention job} runs every day with its own database role,
+          which can only delete. It deletes the samples, meals and forecasts
+          older than the retention period agreed with the center, and all the
+          data of the patients who have withdrawn their consent, and records
+          every deletion in the audit log;
+    \item the \textbf{backups} are kept for 30 days, so a deleted record
+          disappears from every copy within that time;
+    \item the \textbf{pseudonymized view} read by the training job contains
+          only patients with consent and data within the retention period.
+\end{itemize}
 
 \section{Ingestion and device simulator}
 \label{sec:ingestion-sim}
@@ -174,7 +228,8 @@ is identical and can be repeated. The script:
 \begin{enumerate}
     \item creates the KinD cluster from its configuration file;
     \item builds the four images and loads them into the nodes;
-    \item generates the secrets and the internal certificates;
+    \item at the first installation, generates the secrets and the internal
+          certificates; at every later deployment, keeps the existing ones;
     \item installs the NGINX Ingress Controller, the CloudNativePG operator and
           the metrics server, each pinned to an exact version;
     \item applies the namespaces, network policies, storage, services and
