@@ -154,6 +154,8 @@ Figure~\ref{fig:seq-newpatient} shows how a new patient enters the system. The
 doctor registers the patient, which creates the patient's account and assigns
 them to the doctor's care, sets the initial diet and target range, and
 associates the patient's CGM device, so that only its samples are accepted.
+Before any data is collected, the patient's consent to the processing of
+their health data is recorded (RNF13).
 The model is the same for all patients, so no training is started for the new
 patient: as soon as the first 60-minute window of CGM readings has been
 acquired, the patient can receive predictions.

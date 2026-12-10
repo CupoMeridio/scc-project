@@ -35,8 +35,8 @@ CGM sensor             & external device (simulated by replaying the dataset), d
                        & RF04 \\
 Ingestion              & CGM ingestion endpoint in the DMZ checking the device token, ingestion queue and workers in the application zone
                        & RF04, RNF04 \\
-Data archive           & time series, relational database, aggregated view; encryption at rest, replication, backup
-                       & RF03--RF18, RNF04, RNF09, RNF11 \\
+Data archive           & time series, relational database, aggregated view; encryption at rest, replication, backup, consent and retention
+                       & RF03--RF18, RNF04, RNF09, RNF11, RNF13 \\
 Model repository       & versioned model repository with signed checksums
                        & RF19, RNF10 \\
 Offline training       & isolated training zone, read-only pseudonymized view, training batch, promotion by an operator

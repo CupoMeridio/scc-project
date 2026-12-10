@@ -114,7 +114,7 @@ Availability & $\geq 99.5\%$ of the uptime, measured monthly (about 144 minutes 
 Reliability & $\geq 99.5\%$ of the requests received during the uptime completed successfully \\
 \rowcolor{softgrey}
 Outage duration & At most 30 minutes, 3 minutes on average \\
-Response time & $\leq 1$ second for 95\% of the prediction requests (95th percentile) \\
+Response time & $\leq 1$ second for 99\% of the prediction requests (99th percentile) \\
 \rowcolor{softgrey}
 Customers & About 50\,000 \\
 Prediction requests & Up to 5\,000 per minute \\
@@ -134,7 +134,7 @@ Sensor samples & One every 5 minutes per patient \\
 \toprule
 \rowcolor{accent}\tablehead{ID} & \tablehead{Requirement} & \tablehead{Priority}\\
 \midrule\endhead
-\reqrow{RNF01}{The response time of a prediction, from the declared meal to the outcome, shall be $\leq 1$ s for 95\% of the requests (95th percentile), measured at the entry point of the service under the load of RNF02; the 99th percentile is also reported. If the value is not reachable during testing, additional resources or a revision of the service level agreement, agreed with the client, will be evaluated.}{M}
+\reqrow{RNF01}{The response time of a prediction, from the declared meal to the outcome, shall be $\leq 1$ s for 99\% of the requests (99th percentile), measured at the entry point of the service under the load of RNF02; the 95th percentile and the mean are also reported. A percentile is used instead of the mean because the mean would hide the slow requests that some patients actually experience. If the value is not reachable during testing, additional resources or a revision of the service level agreement, agreed with the client, will be evaluated.}{M}
 \rowcolor{softgrey}
 \reqrow{RNF02}{The system shall sustain up to 5\,000 prediction requests per minute.}{M}
 \reqrow{RNF03}{The system shall serve up to 50\,000 users in total.}{M}

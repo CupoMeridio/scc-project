@@ -44,8 +44,9 @@ Resource replication is used both for scaling and for recovery after a failure.
 It creates new instances of the services when needed and keeps a synchronized
 copy of each storage device in the data zone. The components that hold state
 outside the data zone are replicated as well: the IAM runs in at least two
-instances, and the ingestion queue keeps a replica of the samples it holds, so
-that neither becomes a single point of failure.
+instances, the identity store keeps a synchronized replica, and the ingestion
+queue keeps a replica of the samples it holds, so that none of them becomes a
+single point of failure.
 
 \subsection{Backup}
 
@@ -60,8 +61,9 @@ stored with them, and the restore procedure is tested.
 \subsection{Load balancer}
 
 The load balancer is the main entry point for all users. It handles HTTPS/TLS
-connections, serves the static pages of the web front-end and distributes
-requests across the available instances. To help prevent denial-of-service
+connections, forwards the requests for the static pages to the web front-end
+and distributes the other requests across the available instances of the
+services. To help prevent denial-of-service
 attacks it applies rate limits per authenticated user, per source address and
 on the whole service. A limit per source address alone is not enough, because
 many patients connected through the same mobile network share one public
@@ -140,7 +142,19 @@ intermediaries on every connection coming from the Internet. The server
 certificate is issued by a certificate authority trusted by the users'
 browsers and by the devices, and is renewed automatically before it expires;
 its private key is available only to the load balancer and the ingestion
-endpoint, which terminate the TLS connections. Data stored in
+endpoint, which terminate the TLS connections.
+
+TLS is also used on every internal connection: between the load balancer and
+the services, between the services, and towards the storage devices, the
+ingestion queue and the identity store. The internal certificates are issued
+by a certificate authority of the system, trusted only by its own components,
+and each component checks the certificate of the one it connects to. The
+internal firewall limits which components can talk to each other, but it does
+not protect the content of the traffic: without TLS, a malicious service agent
+running inside the cloud could still read or alter the health data exchanged
+between the allowed components.
+
+Data stored in
 the devices of the data zone, and their backups, are also encrypted at rest.
 The encryption keys are managed separately from the data they protect, so
 that a copy of a storage device or of a backup is not readable on its own.
@@ -153,6 +167,14 @@ tokens at login and verifies them on behalf of the load balancer. Passwords are 
 hashes. Repeated failed login attempts are limited both per account and per
 source address, tokens expire after a short time, and a token can be revoked
 before its expiry, for example at logout or when an account is disabled.
+
+The list of revoked tokens and the counters used by the rate limits on users
+and login attempts are kept in an \textbf{identity store}, placed in the
+identity zone and separate from the ingestion queue. The IAM is the only
+component that can write to it; the application services can only read the
+list of revoked tokens, to repeat the check before using a token. Keeping
+this store apart from the queue prevents a component of the DMZ, which writes
+into the queue, from reading or altering the revocations and the counters.
 
 The load balancer checks the user's role, and each service verifies the token
 again before using it, so that a request that bypasses the load balancer is
@@ -205,3 +227,18 @@ images and have the same protection level.
 The only data the training zone can read are those of the pseudonymized view, which have no direct identifiers. Since the training process does not need to know who the patients
 are, this reduces the risk of exposing their identities if the training zone
 is compromised.
+
+\subsection{Consent and data retention}
+
+Health data are a special category of personal data under the GDPR. When the
+doctor registers a new patient, the diabetologist service records in the
+relational database the patient's consent to the processing of their data,
+with its date and the version of the information notice that was accepted.
+No sample of a device is accepted for a patient whose consent is not recorded.
+
+The data are kept only for a retention period agreed with the center. A
+periodic job in the data zone deletes the data older than that period, and
+the data of patients who withdraw their consent, and records each deletion
+in the audit log. Backups expire after a limited time as well, so that
+deleted data also disappear from them, and the pseudonymized view used for
+training only exposes data still within the retention period.

@@ -46,8 +46,8 @@ internal zones, allowing only the connections required by the system.
 \midrule
 DMZ                       & load balancer, web front-end (static pages), CGM ingestion endpoint
                           & Internet, through the external firewall \\
-Identity                  & IAM
-                          & load balancer; diabetologist service, only to create patient accounts \\
+Identity                  & IAM, identity store (revoked tokens, rate-limit counters)
+                          & load balancer; diabetologist service, only to create patient accounts; application services, read-only on the revoked tokens \\
 Application               & stateless services, ingestion queue and ingestion worker
                           & DMZ, through the internal firewall \\
 Data                      & encrypted and replicated storage devices
@@ -67,6 +67,8 @@ Management and monitoring & hardened images, failover, scaling, SLA and
 The IAM is placed in a separate zone because it stores the credentials of all
 users: even if an attacker manages to compromise a component in the
 DMZ or the application zone, the IAM cannot be accessed directly from there.
+The application services can only read the list of revoked tokens, which
+contains no credentials.
 
 
 The training zone is also kept isolated. This is because model training is an intensive task, has no strict timing requirements and does not require

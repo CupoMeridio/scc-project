@@ -20,13 +20,14 @@ service. Requirements are prioritized using the MoSCoW scheme: \emph{Must}
 (M), \emph{Should} (S), \emph{Could} (C) and \emph{Won't} (W).
 
 \section{How the system works}
-At every meal the patient declares the amount of carbohydrates they intend to eat. A machine learning model, trained offline on historical patient cohorts, uses the patient's recent CGM measurements, the insulin delivered by the patient's pump and the declared carbohydrates to estimate the glucose level thirty minutes later.
+At every meal the patient declares the amount of carbohydrates they intend to eat. A machine learning model, trained offline on historical patient cohorts, uses the patient's recent CGM measurements, the insulin delivered and scheduled by the patient's pump and the declared carbohydrates to estimate the glucose level thirty minutes later.
 
-The patient immediately receives one of four possible outcomes. Two of them
-are risk outcomes, for which a flag is also recorded for the doctor. No instant
-notification is sent: the doctor sees the flag at the next periodic review.
-If the recent glucose measurements are missing or too old, no forecast is
-made and the patient is told that the outcome is not available.
+The patient immediately receives one of five possible outcomes. Four of them
+depend on the forecast, and two of these are risk outcomes, for which a flag is
+also recorded for the doctor. No instant notification is sent: the doctor sees
+the flag at the next periodic review. The fifth outcome, \emph{not available},
+is given when the recent glucose measurements are missing or too old: in that
+case no forecast is made.
 
 The doctor consults the history periodically, for example once a week, and
 identifies the trends of each patient. 
@@ -81,6 +82,6 @@ Four streams of data enter the system:
 \begin{itemize}
   \item \textbf{Carbohydrates and meal announcements.} Entered manually by the patient at each meal, indicating the amount of carbohydrates (in grams) planned for the meal. A snack is declared in the same way, as a meal of its own.
   \item \textbf{Continuous glucose monitoring (CGM).} Measured by a wearable sensor that records interstitial glucose every 5 minutes without manual intervention, providing an autoregressive sliding window of recent readings ($t-12 \dots t$). The samples enter the system through a dedicated ingestion component, separate from the requests of the users, and are produced around the clock, also outside the service window. In this project there is no physical sensor: its behavior is simulated by replaying patient time series from the OhioT1DM dataset.
-  \item \textbf{Insulin records.} Basal rates and bolus doses logged by the patient's continuous subcutaneous insulin infusion (CSII) pump or smart pen device, capturing physiological insulin-on-board. They are sent by the device together with the glucose samples, through the same ingestion component, and are never entered by the patient. In this project they are replayed from the OhioT1DM dataset together with the glucose readings.
+  \item \textbf{Insulin records.} Basal rates and bolus doses logged by the patient's continuous subcutaneous insulin infusion (CSII) pump or smart pen device, capturing physiological insulin-on-board, together with the insulin already scheduled by the pump for the next 30 minutes, which affects the glucose level at the time of the forecast. They are sent by the device together with the glucose samples, through the same ingestion component, and are never entered by the patient. In this project they are replayed from the OhioT1DM dataset together with the glucose readings.
   \item \textbf{Prescribed diet.} Established by the diabetologist for each patient, specifying target ranges and maximum carbohydrate thresholds for each meal.
 \end{itemize}

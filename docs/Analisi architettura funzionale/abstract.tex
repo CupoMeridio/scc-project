@@ -22,11 +22,11 @@ patients with Type~1 diabetes thirty minutes after a meal.
 
 Before eating, the patient declares the carbohydrates of the meal. A machine
 learning model, fed with the patient's continuous glucose measurements,
-predicts the glucose level, and the patient immediately receives one of four
+predicts the glucose level, and the patient immediately receives one of five
 outcomes: \emph{proceed}, \emph{proceed with a warning}, \emph{risk of
-hyperglycemia} or \emph{risk of hypoglycemia}; when recent glucose data are
-missing, no forecast is made and the outcome is reported as \emph{not
-available}. Risky predictions are recorded
+hyperglycemia} or \emph{risk of hypoglycemia}, based on the forecast, or
+\emph{not available}, when recent glucose data are missing and no forecast is
+made. Risky predictions are recorded
 for the doctor, who reviews them periodically together with the trend of each
 patient, while the center manager follows aggregated statistics on the use and
 the performance of the service.
