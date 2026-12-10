@@ -13,8 +13,10 @@ service. The three actors reach the system through a single access control
 component, which sends each request only to the service the role is entitled
 to: the patient to their own data, the doctor to the assigned patients, and
 the manager to aggregated data only. The services read and write a common data
-archive. The CGM sensor writes the glucose samples directly into the archive,
-in a flow that is separate from the prediction requests. The prediction service
+archive. The CGM sensor sends the glucose samples to an ingestion component,
+which checks that each sample comes from the device registered for the patient
+and stores it in the archive, in a flow that is separate from the prediction
+requests. The prediction service
 uses the model made available by the offline training process.
 
 \begin{figure}[H]
@@ -33,13 +35,14 @@ the online service, which uses it to generate glucose predictions.
 The training process is separate from the normal operation of the
 online service and does not interfere with patient requests (RF19, RNF10).
 
-The prediction engine relies on a unified global model trained on multicentric
-patient cohorts (OhioT1DM dataset). Rather than maintaining thousands of isolated
-per-patient models—which would introduce cold-start latency and severe memory overhead
-in the cloud cluster—the model dynamically adapts to each individual's metabolic state
-through their real-time autoregressive history (the preceding 60 minutes of glucose readings
-and derivative trends). This design guarantees immediate availability for newly registered
-patients while keeping cloud serving lightweight and horizontally scalable (RF20).
+The prediction engine relies on a single global model, shared by all
+patients and trained on the historical data of the OhioT1DM dataset. No model
+is trained for a single patient: the model adapts to the metabolic state of
+each individual through their recent history (the preceding 60 minutes of
+glucose readings and their trend). A newly registered patient can therefore
+receive predictions as soon as enough recent readings are available, without
+waiting for any training, and a single model is simpler to validate, version
+and replace than thousands of individual ones (RF20).
 
 \section{Components}
 Table~\ref{tab:components} describes each component of
@@ -60,17 +63,19 @@ satisfies.
 \bottomrule\endfoot
 Access control & Authenticates every user, assigns the role and forwards each request only to the service the role is entitled to. The control is made on the server and applies to the data, not only to the screens. & RF01, RF02, RNF08, RNF09\\
 \rowcolor{softgrey}
-Patient service & Receives the carbohydrates declared for a meal, reads the recent history of the patient, asks the prediction service for the 30-minute forecast, returns the outcome message, records a flag for the doctor when hyperglycemia or hypoglycemia is predicted, and gives the patient access to their own history. & RF03, RF05--RF08, RNF01, RNF07\\
-Prediction service & Loads the unified prediction model from the model repository and computes the 30-minute glucose forecast and risk classification from recent CGM measurements and meal inputs. Serves all patients immediately without per-patient retraining. & RF05, RF20, RNF01, RNF02\\
+Patient service & Receives the carbohydrates declared for a meal, reads the recent history of the patient, asks the prediction service for the 30-minute forecast (or reports the outcome as not available when the recent data are missing), returns the outcome message, records a flag for the doctor when hyperglycemia or hypoglycemia is predicted, and gives the patient access to their own history. & RF03, RF05--RF08, RNF01, RNF07\\
+Prediction service & Loads the global prediction model from the model repository, after checking its integrity, and computes the 30-minute glucose forecast from recent CGM measurements, the insulin records of the device and the declared carbohydrates. Serves all patients with the same model, without per-patient training. & RF05, RF20, RNF01, RNF02\\
 \rowcolor{softgrey}
-Diabetologist service & Shows the doctor the table of the assigned patients with their flags, the trend of each patient, the comparison between predicted and measured glucose with the deviations, and the detected trends. Allows registering new patients, setting and updating the diet, and recording interventions. & RF09--RF15, RF21, RNF08\\
+Diabetologist service & Shows the doctor the table of the assigned patients with their flags, the trend of each patient, the comparison between predicted and measured glucose with the deviations, and the detected trends. Allows registering new patients (account, diet, target range and CGM device), updating the diet, and recording interventions. & RF09--RF15, RF21, RNF08, RNF12\\
 Center Manager service & Builds the aggregated statistics shown in the dashboard, such as the interventions by cause, the accuracy of the predictions and the average regularity of the patients, without exposing the data of single patients. & RF16, RF17, RF18, RNF09\\
 \rowcolor{softgrey}
 Service monitoring & Collects response times, availability and compliance with the service level agreement, and passes them to the Center Manager service. & RF18, RNF01, RNF05, RNF06\\
-CGM sensor & In this project it is simulated by replaying time series from the OhioT1DM dataset. Produces one glucose sample every five minutes for each monitored patient and registers it in the data archive. & RF04, RNF04\\
+CGM sensor & Produces one glucose sample every five minutes for each monitored patient, around the clock. In this project there is no physical sensor: it is simulated by replaying time series from the OhioT1DM dataset. & RF04, RNF04\\
 \rowcolor{softgrey}
-Data archive & Stores meals and carbohydrates, measured glucose, predictions and deviations, flags, diets, assignments of patients to doctors and interventions. & RF03--RF18, RNF04\\
-Model repository & Holds the validated versions and cryptographic checksums of the prediction model produced by offline training. New versions can be deployed via rolling updates without service interruption. & RF19, RNF10\\
+Ingestion & Receives the samples of the sensors, accepts only those sent by the device registered for the patient and stores them in the data archive, without slowing down the prediction requests. & RF04, RNF04\\
+Data archive & Stores meals and carbohydrates, measured glucose, predictions and deviations, flags, diets and target ranges, assignments of patients to doctors, registered devices and interventions. It is backed up periodically. & RF03--RF18, RNF04, RNF11\\
+\rowcolor{softgrey}
+Model repository & Holds the validated versions and cryptographic checksums of the prediction model produced by offline training. A new version can be put into service without interrupting it, and the previous version can be restored. & RF19, RNF10\\
 \end{longtable}
 \endgroup
 
@@ -99,19 +104,26 @@ in and enters the carbohydrates of the meal. The patient service reads the
 recent history of the patient from the data archive, passes a window of data
 and the declared carbohydrates to the model, and receives the glucose predicted
 at thirty minutes. The meal and the prediction are saved, and the outcome
-depends on the prediction:
+depends on how the prediction compares with the target range of the patient:
 \begin{itemize}
-  \item if the prediction is within the limits, the patient may proceed, with a
+  \item if the prediction is within the target range, the patient may proceed, with a
   warning if the carbohydrates exceed the diet;
   \item if hyperglycemia is predicted, the patient is told that the amount is
   excessive and a flag for the doctor is recorded;
   \item if hypoglycemia is predicted, the patient is told that the amount is
   insufficient and a flag for the doctor is recorded.
 \end{itemize}
-The doctor does not receive an instant notification and sees the flag during the
-periodic review.
+If the recent glucose readings are missing or too old, the patient service
+does not ask for a forecast and tells the patient that the outcome is not
+available (RNF07). The doctor does not receive an instant notification and
+sees the flag during the periodic review.
 
-Under the hood, the prediction engine classifies the projected glucose into the seven clinical risk bands standard in diabetology (OhioT1DM benchmark). The system maps these granular clinical tiers into the four patient-facing macro-outcomes: target levels correspond to \emph{regular}; borderline levels trigger a \emph{warning}; and values below 3.9\,mmol/L (70\,mg/dL) or above 10.0\,mmol/L (180\,mg/dL) trigger the respective \emph{hypoglycemia} or \emph{hyperglycemia} risk flags.
+The target range is set by the doctor for each patient. When the doctor does
+not set a specific range, the system uses 70--180\,mg/dL
+(3.9--10.0\,mmol/L), the target range recommended by the international
+consensus on time in range (Battelino et~al., \emph{Diabetes Care}, 2019):
+predicted values below the lower bound trigger the \emph{hypoglycemia} risk,
+values above the upper bound the \emph{hyperglycemia} risk.
 
 \begin{figure}[H]
 \centering
@@ -139,14 +151,16 @@ the patient.
 
 \subsection{The doctor registers a new patient (UC07)}
 Figure~\ref{fig:seq-newpatient} shows how a new patient enters the system. The
-doctor registers the patient, assigns them to their care, and sets the initial
-diet. Thanks to the pre-trained unified global model, no per-patient retraining is
-required; as soon as the initial 60-minute window of CGM readings is acquired,
-the patient is immediately ready to receive predictions.
+doctor registers the patient, which creates the patient's account and assigns
+them to the doctor's care, sets the initial diet and target range, and
+associates the patient's CGM device, so that only its samples are accepted.
+The model is the same for all patients, so no training is started for the new
+patient: as soon as the first 60-minute window of CGM readings has been
+acquired, the patient can receive predictions.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]{attach/seq_new_patient.pdf}
+\includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]{attach/seq_new_patient_v2.png}
 \caption{Sequence diagram: the doctor registers a new patient.}
 \label{fig:seq-newpatient}
 \end{figure}

@@ -12,14 +12,16 @@ The logical network perimeter works at two levels. The outer perimeter
 separates the system from the other consumers of the cloud, while the inner
 perimeters divide it into the zones described in \cref{sec:zones}.
 The data zone is protected by both firewalls and can only be reached from
-the application zone. The training zone only receives the pseudonymized export
-and publishes new models to the model repository.
+the application zone, with two narrow exceptions for the training zone: it can
+read the pseudonymized view, with a read-only account, and publish new models
+to the model repository. The training zone cannot reach any other component.
 
 \subsection{Virtual server}
 
-Each service runs on its own virtual servers, created from hardened images.
-In this way every service is sized independently and a fault in one service
-does not affect the others.
+Each service runs in its own instances, created from hardened images and
+isolated from the instances of the other services, with only the privileges
+the service needs. In this way every service is sized independently and a
+fault in one service does not affect the others.
 
 \subsection{Cloud storage device}
 
@@ -27,32 +29,52 @@ The data are stored in different devices according to how they are used
 and the level of security they require:
 
 \begin{itemize}
-    \item \textbf{time series}: stores the measured glucose values, one sample every five minutes per patient, about 167 writes per second;
-    \item \textbf{relational database}: stores patient information, doctor assignments, diets,
-          meals, forecasts, flags and interventions;
-    \item \textbf{model repository}: stores the different model versions, so that every forecast
+    \item \textbf{time series}: stores the measured glucose values and the insulin records sent by the devices, one sample every five minutes per patient, about 167 writes per second;
+    \item \textbf{relational database}: stores patient information, doctor assignments, diets and target ranges,
+          registered CGM devices, meals, forecasts, flags and interventions;
+    \item \textbf{model repository}: stores the different model versions with their checksums, so that every forecast
           can be traced to a model and a previous version can be restored;
     \item \textbf{aggregated view}: contains statistics without personal information and is the only storage reachable by the manager service;
-    \item \textbf{pseudonymized copy}: is stored in the training zone and contains the data needed for training without direct identifiers.
+    \item \textbf{pseudonymized view}: exposes the data needed for training without direct identifiers, and is the only data the training process can read.
 \end{itemize}
 
 \subsection{Resource replication}
 
 Resource replication is used both for scaling and for recovery after a failure.
-It creates new instances of virtual servers when needed and keeps a synchronized
-copy of each storage device in the data zone.
+It creates new instances of the services when needed and keeps a synchronized
+copy of each storage device in the data zone. The components that hold state
+outside the data zone are replicated as well: the IAM runs in at least two
+instances, and the ingestion queue keeps a replica of the samples it holds, so
+that neither becomes a single point of failure.
+
+\subsection{Backup}
+
+Replicas protect against the failure of a device, but not against an
+accidental deletion or a corruption of the data, which they would copy at
+once. For this reason the data zone is also backed up periodically. Backups
+are encrypted, kept outside the data zone and protected by a key that is not
+stored with them, and the restore procedure is tested.
 
 \section{Specialized mechanisms}
 
 \subsection{Load balancer}
 
 The load balancer is the main entry point for all users. It handles HTTPS/TLS
-connections, applies a rate limit to each client to help prevent denial-of-service
-attacks and distributes requests across the available instances.
+connections, serves the static pages of the web front-end and distributes
+requests across the available instances. To help prevent denial-of-service
+attacks it applies rate limits per authenticated user, per source address and
+on the whole service. A limit per source address alone is not enough, because
+many patients connected through the same mobile network share one public
+address and would block each other.
 
-It also contacts the IAM to check the user's identity and role before forwarding
-a request. Based on this information, the request is sent only to the service
-assigned to that role (for example, a patient can never reach the diabetologist or the manager service).
+At login the IAM issues a short-lived signed token that states the identity
+and the role of the user. On every request the load balancer asks a
+verification function of the IAM to check the signature, the expiry and the
+revocation of the token, and forwards the request only to the service
+assigned to that role (for example, a patient can never reach the
+diabetologist or the manager service). The check does not read the stored
+credentials and takes a few milliseconds; since the IAM runs in several
+instances, it does not become a bottleneck or a single point of failure.
 
 \subsection{Automated scaling listener}
 
@@ -69,17 +91,19 @@ available to support failover.
 \subsection{Failover system}
 
 
-The architecture uses an \textit{active-active} configuration, where all instances
-handle requests at the same time. If one of them fails, the others continue
-serving users while a replacement instance is started. 
+The stateless services use an \textit{active-active} configuration, where all
+instances handle requests at the same time. If one of them fails, the others
+continue serving users while a replacement instance is started.
 
 We chose this approach
 over active-passive because the instances are already needed to handle the
 workload. There is also no need to wait for a standby instance to take over,
 which helps keep outages short.
 
-Storage devices also have a synchronized
-replica ready to replace the primary one if it fails.
+Storage devices cannot work in the same way, because only one copy at a time
+can accept writes. They use a primary device with a synchronized replica: if
+the primary fails, the replica is promoted automatically, without waiting for
+an administrator, so that the outage stays within the limits of the SLA.
 
 \subsection{SLA monitor}
 
@@ -92,7 +116,7 @@ in the center manager's dashboard.
 
 The audit monitor collects logs of all accesses to health data (who accessed which data, and
 when) in a log that the services cannot modify, making it easier to identify
-any improper access.
+any improper access. Accesses made by the administrators are recorded as well.
 
 \section{Security mechanisms}
 \label{sec:mech-security}
@@ -101,7 +125,7 @@ any improper access.
 
 
 The external firewall allows only HTTPS traffic to reach the load balancer,
-and sensor traffic to reach the CGM ingestion component. 
+and sensor traffic to reach the CGM ingestion component.
 
 The internal firewall, instead,
 controls the connections from the DMZ to the internal zones.
@@ -112,32 +136,72 @@ internal components from being directly exposed to the Internet.
 \subsection{Encryption}
 
 TLS protects the data in transit against eavesdropping and malicious
-intermediaries. Data stored in the devices of the
-data zone are also encrypted at rest. 
+intermediaries on every connection coming from the Internet. The server
+certificate is issued by a certificate authority trusted by the users'
+browsers and by the devices, and is renewed automatically before it expires;
+its private key is available only to the load balancer and the ingestion
+endpoint, which terminate the TLS connections. Data stored in
+the devices of the data zone, and their backups, are also encrypted at rest.
+The encryption keys are managed separately from the data they protect, so
+that a copy of a storage device or of a backup is not readable on its own.
 
 \subsection{Identity and access management}
 
 
-The IAM stores user accounts, credentials and roles. It also handles the
-identity checks requested by the load balancer. Passwords are always stored only as hashes. 
+The IAM stores user accounts, credentials and roles, issues the signed
+tokens at login and verifies them on behalf of the load balancer. Passwords are always stored only as
+hashes. Repeated failed login attempts are limited both per account and per
+source address, tokens expire after a short time, and a token can be revoked
+before its expiry, for example at logout or when an account is disabled.
 
-The load balancer checks the user's role,
-while the diabetologist service performs an additional check to make sure
-that the requested patient is actually assigned to that doctor.
+The load balancer checks the user's role, and each service verifies the token
+again before using it, so that a request that bypasses the load balancer is
+still refused. The diabetologist service also performs an additional check to
+make sure that the requested patient is actually assigned to that doctor.
 
+Patient accounts are created by the diabetologist service when a doctor
+registers a new patient: this is the only operation that the service can
+request from the IAM, and it can only create accounts with the patient role.
+Doctor and manager accounts are created by the operator of the center.
 
+\subsection{Device authentication}
+
+When the doctor registers a patient, the IAM issues a signed token for the
+patient's CGM device, which states the device and the patient it belongs to.
+Every sample carries this token. The ingestion endpoint in the DMZ checks the
+signature with the public key of the IAM, without accessing the data zone,
+rejects samples without a valid token and applies a rate limit to each device;
+the ingestion worker checks again, before storing a sample, that the device is
+still associated with that patient. A device token can be revoked, for
+example when a device is lost or replaced. Without these checks anyone could
+send false readings and change the outcome of the forecasts. In this project
+the devices are simulated by replaying the dataset, and the simulator
+authenticates exactly as a real device would.
+
+\subsection{Model integrity}
+
+Every model version is published together with a cryptographic checksum
+signed by the training process. Before a new version is published, it must
+pass a quality check on data not used for training. Publishing a version does
+not put it into service: an operator promotes it from the management zone, so
+the training zone has no permission to change the running services. The prediction service
+loads a model only if the signature is valid, and otherwise keeps the version
+it is already using: a tampered or corrupted model is never used for a
+forecast.
 
 \subsection{Hardened virtual server images}
 
 
-Every virtual server starts from an image without unnecessary software,
-services and accounts, and with no known critical or high vulnerabilities
-(verified through automated vulnerability scanning). Instances created by
-scaling or failover have the same protection level.
+Every instance starts from an image without unnecessary software, services
+and accounts. The images are scanned automatically for vulnerabilities at
+every release: no critical or high vulnerability for which a fix is available
+is accepted, and the remaining ones, for which no fix exists yet, are
+documented. Instances created by scaling or failover start from the same
+images and have the same protection level.
 
 
 \subsection{Pseudonymization}
 
-The data exported to the training zone have no direct identifiers. Since the training process does not need to know who the patients
+The only data the training zone can read are those of the pseudonymized view, which have no direct identifiers. Since the training process does not need to know who the patients
 are, this reduces the risk of exposing their identities if the training zone
 is compromised.

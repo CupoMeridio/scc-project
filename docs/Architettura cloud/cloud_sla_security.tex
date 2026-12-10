@@ -16,7 +16,7 @@ The system combines different mechanisms to improve availability, scalability an
     \item \textbf{dynamic scalability}: horizontal scaling is performed by the
       automated scaling listener, and it is preferred to vertical scaling because it
       does not require a restart and improves redundancy;
-    \item \textbf{redundant storage}: every storage device is paired with a secondary device that keeps a synchronized copy of the data;
+    \item \textbf{redundant storage}: every storage device is paired with a secondary device that keeps a synchronized copy of the data, and periodic encrypted backups protect against deletions and corruptions that the replicas would copy;
     \item \textbf{zero downtime} and \textbf{dynamic failure detection and
       recovery}: when an instance fails, it is excluded from the service and automatically replaced by another one.
 \end{itemize}
@@ -24,7 +24,12 @@ The system combines different mechanisms to improve availability, scalability an
 
 \section{How the architecture meets the SLA}
 
-The uptime window ranges between 6:00 and 22:00. With sixteen hours of uptime per day, an availability of 99.5\% means that downtime must not exceed 4.8 minutes per day. In addition, a single outage must not last longer than 30 minutes, and on average the duration should remain within 3 minutes.
+The uptime window ranges between 6:00 and 22:00. With sixteen hours of uptime per day, an availability of 99.5\% measured over a month allows about 144 minutes of downtime per month, that is 4.8 minutes per day on average. In addition, a single outage must not last longer than 30 minutes, and on average the duration should remain within 3 minutes. Reliability is measured as the share of requests completed successfully during the uptime. The response time limit applies to 95\% of the prediction requests (95th percentile), measured at the entry point of the service under the expected load; the 99th percentile is also reported.
+
+The glucose samples, instead, arrive around the clock. Their acquisition is
+not bound by the service window, but it also means that the hours outside the
+window are not completely idle: training, model updates and backups are
+scheduled at night, when they do not compete with the prediction requests.
 
 Because of these requirements, the time available to respond to failures is very limited and intervention should be managed automatically. \Cref{tab:sla-mapping} summarizes the
 solutions adopted to meet the SLA requirements.
@@ -40,12 +45,15 @@ solutions adopted to meet the SLA requirements.
 \tablehead{SLA parameter} & \tablehead{Mechanisms and architectures} \\
 \midrule
 Availability $\geq$ 99.5\%   & active-active failover, redundant storage,
-                               at least two instances per service \\
+                               at least two instances per service, IAM and ingestion queue replicated \\
 Outage max 30 min, avg 3 min & automatic failure detection and recovery,
+                               automatic promotion of the storage replica,
                                model updates one instance at a time  \\
 Reliability $\geq$ 99.5\%    & stateless services (a failed request can be
-                               repeated), queue that holds samples until stored \\
-Response time $\leq$ 1 s     & model in memory, short prediction path,
+                               repeated), queue that holds samples until stored,
+                               backups for the recovery of lost data \\
+Response time $\leq$ 1 s (95th percentile) & model in memory, short prediction path,
+                               light token check by the replicated IAM,
                                dynamic horizontal scaling, SLA monitor \\
 50\,000 customers, 5\,000 requests/min & load balancer, automated scaling listener,
                                ingestion separated from the requests \\
@@ -69,7 +77,8 @@ The system is exposed to different possible threat agents:
     \item an \textbf{anonymous attacker} without credentials, who tries to reach the service from the Internet;
     \item a \textbf{trusted attacker}, who is a legitimate user (such as a patient or a doctor) that tries to access unauthorized data;
     \item a \textbf{malicious insider}, such as an administrator who tries to read the health data;
-    \item a \textbf{malicious service agent}, which is a program that intercepts or alters the traffic.
+    \item a \textbf{malicious service agent}, which is a program that intercepts or alters the traffic;
+    \item a \textbf{fake or compromised device}, which sends false glucose readings in the name of a patient.
 \end{itemize}
 
 \subsection{Threats and countermeasures}
@@ -83,15 +92,21 @@ The system is exposed to different possible threat agents:
 \rowcolor{accent}
 \tablehead{Threat} & \tablehead{Countermeasures} \\
 \midrule
-Traffic eavesdropping        & TLS on all the external and internal connections \\
+Traffic eavesdropping        & TLS on every connection from the Internet, internal traffic limited to the allowed flows by the internal firewall \\
 Malicious intermediary       & TLS with server certificate\\
-Denial of service            & external firewall, rate limiting, automated scaling,
+Denial of service            & external firewall, rate limiting per user, per source address and global, automated scaling,
                                queue for the sample readings \\
-Insufficient authorization   & role-based routing on the load balancer, least privilege, check of the doctor-patient
+Insufficient authorization   & role-based routing on the load balancer, token verified again by each service, least privilege, check of the doctor-patient
                                assignment, aggregated view without personal data, audit monitor \\
-Virtualization attack        & hardened images, one service per virtual server \\
+Credential guessing          & limit on failed logins per account and per source address, passwords stored only as hashes \\
+Session theft                & short-lived tokens, revocation at logout and when an account is disabled \\
+False sensor readings        & signed token per device, checked in the DMZ and again before storing, samples accepted only for the patient the device belongs to, rate limit per device, token revocation \\
+Model tampering              & signed checksum of every model version, quality check before publication, promotion by an operator, model refused if the signature is not valid, no permission of the training zone on the running services \\
+Injection and malicious input & validation of every input on the server, no input used directly in queries or pages \\
+Vulnerable software          & hardened images, vulnerability scanning at every release, no fixable critical or high vulnerability \\
+Virtualization attack        & hardened images, each service isolated in its own instances with minimal privileges \\
 Overlapping trust boundaries & separate perimeters, two firewalls, isolated identity zone \\
-Malicious insider            & encryption at rest, pseudonymized training data, audit monitor, no direct access of administrators to the data \\
+Malicious insider            & encryption at rest with separately managed keys, encrypted backups, pseudonymized training data, administrator access limited to what their role needs and recorded by the audit monitor \\
 \bottomrule
 \end{tabularx}
 \caption{Security threats and countermeasures.}
@@ -103,4 +118,9 @@ The most relevant threats to this architecture are \textit{denial of service} an
 The first would leave the patient without support before a meal, so
 the protection is provided at different levels through the firewall, load balancer and automatic scaling.
 
-The second could expose sensitive health data. For this reason, the user's role is checked at the entry point, the diabetologist service verifies the patient's assignment, and all accesses are logged.
+The second could expose sensitive health data. For this reason, the user's role is checked at the entry point and again by each service, the diabetologist service verifies the patient's assignment, and all accesses are logged.
+
+A third threat is specific to this application: false sensor readings would
+not expose any data, but would change the outcome given to the patient before
+a meal. For this reason every sample must come from the device registered for
+that patient.

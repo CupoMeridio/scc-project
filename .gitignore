@@ -93,6 +93,7 @@ Diabetes/**/*.png
 Diabetes/**/*_classes.txt
 Diabetes/ohio_analysis/
 Diabetes/*.ipynb
+Diabetes/main.py
 
 # Checkpoint PyTorch: riproducibile con `make train`; non serve a runtime.
 model/*.pt

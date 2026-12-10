@@ -1,261 +1,311 @@
 # FILE: k8s/ingress.yaml
-# RUOLO: Gateway NGINX Ingress separato per zona con TLS end-to-end verso le API (/api/* -> HTTPS:443).
-# NOTE: Zero snippet-annotations (P3 / CVE-2021-25742), /api/cgm/ingest mai esposto sull'Ingress.
+# RUOLO: Gateway F5 NGINX Ingress Controller con VirtualServer + Policy CRD-native.
+# Sostituisce i 6 Ingress community (archiviati) con configurazione strutturata.
 #
-# Rate limit per IP (punto 10), prima barriera contro il DoS, anche per chi non è autenticato.
-# Lo SLA è 5000 richieste/min in totale (~83/s): un IP ha 10 richieste/s sostenute con raffiche
-# fino a 50 (limit-burst-multiplier) e 20 connessioni, abbastanza per un ambulatorio con più
-# utenti dietro lo stesso NAT. Il limite per singolo utente è nell'applicazione (120/min,
-# 6 pasti/min), con la chiave sull'utente autenticato e non sull'IP. Le richieste oltre il
-# limite ricevono 429 (limit-req-status-code nella ConfigMap del controller).
-# In KinD tutto il traffico dall'host arriva dallo stesso IP del gateway Docker: in locale il
-# limite per IP vale per tutti insieme. Lo stress test fullpath usa un'eccezione temporanea
-# (scripts/run_stress_test.sh), registrata nel report.
+# MIGRAZIONE: community ingress-nginx v1.15.1 (29C/107H, archiviato)
+#             -> F5 5.8.1-alpine (0C/3H: busybox fixable, musl fixable, protobuf not-fixed).
+# Paradigma: CRD-native (VirtualServer, Policy) al posto di annotation-driven
+# (nginx.ingress.kubernetes.io/*). Zero snippet arbitrari (-enable-snippets=false nel
+# Deployment del controller; ConfigMap server-tokens: "false").
 #
-# Instradamento per ruolo (punto 11, cloud_mechanisms "Load balancer"): prima di inoltrare
-# una richiesta a /api/patient, /api/doctor o /api/manager, NGINX chiede allo IAM
-# (auth-url -> GET /api/auth/verify?role=...) se la sessione è valida, l'account attivo e il
-# ruolo quello del servizio. 401/403 vengono restituiti al client e la richiesta non arriva
-# al servizio: un paziente non raggiunge mai il servizio del medico o del manager.
-# - auth-cache: il "sì" dello IAM vale 30 secondi per cookie e ruolo (solo risposte 200).
-#   Un account disattivato smette di funzionare entro 30 s invece che alla scadenza del
-#   token (10 min). Il logout resta immediato: i servizi controllano la revoca su Redis.
-# - fail-closed: se lo IAM non risponde, NGINX rifiuta la richiesta.
-# - annotation standard, nessuno snippet. I servizi rifanno i propri controlli.
+# RATE LIMIT per IP (punto 10), prima barriera contro il DoS, anche per chi non e'
+# autenticato. Lo SLA e' 5000 richieste/min (~83/s): un IP ha 10 r/s sostenute con
+# raffiche fino a 50 (burst) e 20 connessioni, abbastanza per un ambulatorio con piu'
+# utenti dietro lo stesso NAT. Il limite per singolo utente e' nell'applicazione
+# (120/min, 6 pasti/min), con la chiave sull'utente autenticato e non sull'IP.
+# Le richieste oltre il limite ricevono 429 (rejectCode esplicito in ogni Policy).
+# In KinD tutto il traffico dall'host arriva dallo stesso IP del gateway Docker: in
+# locale il limite per IP vale per tutti insieme. Lo stress test fullpath usa
+# un'eccezione temporanea (scripts/run_stress_test.sh), registrata nel report.
+#
+# INSTRADAMENTO PER RUOLO (punto 11, cloud_mechanisms "Load balancer"): prima di
+# inoltrare una richiesta a /api/patient, /api/doctor o /api/manager, NGINX chiede
+# allo IAM (externalAuth Policy -> GET /api/auth/verify?role=...) se la sessione e'
+# valida, l'account attivo e il ruolo quello del servizio. 401/403 vengono
+# restituiti al client e la richiesta non arriva al servizio: un paziente non
+# raggiunge mai il servizio del medico o del manager.
+#
+# AUTENTICAZIONE ESTERNA — decisione Gate 1b:
+# F5 ExternalAuth Policy NON supporta caching integrato (auth-cache-key /
+# auth-cache-duration non hanno equivalente CRD). GO senza caching: la riduzione
+# CVE (29C/107H -> 0C/3H) e' decisiva; IAM fa verifica JWT Ed25519 (~1ms) + Redis
+# (~1ms), subrequest in-cluster ~5-10ms con 2 repliche IAM. La revoca JWT resta
+# immediata via Redis (la cache 30s del community era ottimizzazione, non controllo
+# di sicurezza). I servizi mantengono la verifica JWT locale.
+# - fail-closed: se lo IAM non risponde, NGINX rifiuta la richiesta (auth_request).
+# - sslEnabled: true (HTTPS verso diabetes-iam-service:443).
+# - sslVerify: false (certificato self-signed in KinD; equivalente al community
+#   backend-protocol:HTTPS che non verifica il certificato upstream).
+#   NOTA: per abilitare la verifica servirebbe trustedCertSecret + EgressMTLS Policy.
+# - Nessun authResponseHeaders: i servizi rifanno i propri controlli JWT.
+# Fallback documentato: se lo stress test fallisce p99 <=1000ms, aggiungere UN
+# location-snippet controllato in VirtualServer per proxy_cache (snippet CRD
+# strutturato, non annotation arbitraria).
 
-apiVersion: networking.k8s.io/v1
-kind: Ingress
+# ---------------------------------------------------------------------------
+# POLICY: rate limit API (10 r/s, burst 50)
+# Equivalente community: limit-rps:10 + limit-burst-multiplier:5
+# ---------------------------------------------------------------------------
+apiVersion: k8s.nginx.org/v1
+kind: Policy
 metadata:
-  name: diabetes-api-ingress
+  name: api-rate-limit
   namespace: default
-  annotations:
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
-    nginx.ingress.kubernetes.io/limit-rps: "10"
-    nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
-    nginx.ingress.kubernetes.io/limit-connections: "20"
-    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
-    nginx.ingress.kubernetes.io/proxy-buffer-size: "16k"
-    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "10"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "10"
-    nginx.ingress.kubernetes.io/server-tokens: "false"
 spec:
   ingressClassName: nginx
-  tls:
-    - hosts:
-        - localhost
-      secretName: diabetes-tls-cert
-  rules:
-    - http:
-        paths:
-          - path: /api/auth
-            pathType: Prefix
-            backend:
-              service:
-                name: diabetes-iam-service
-                port:
-                  number: 443
-          - path: /api/health
-            pathType: Exact
-            backend:
-              service:
-                name: diabetes-iam-service
-                port:
-                  number: 443
-          - path: /api/ready
-            pathType: Exact
-            backend:
-              service:
-                name: diabetes-iam-service
-                port:
-                  number: 443
+  rateLimit:
+    rate: 10r/s
+    burst: 50
+    key: ${binary_remote_addr}
+    rejectCode: 429
+    zoneSize: 10m
 ---
-# Servizio del ruolo "patient": raggiungibile solo dopo la verifica dello IAM.
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: diabetes-patient-ingress
-  namespace: default
-  annotations:
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
-    nginx.ingress.kubernetes.io/auth-url: "https://diabetes-iam-service.default.svc.cluster.local/api/auth/verify?role=patient"
-    nginx.ingress.kubernetes.io/auth-method: "GET"
-    nginx.ingress.kubernetes.io/auth-cache-key: "$http_cookie|patient"
-    nginx.ingress.kubernetes.io/auth-cache-duration: "200 30s"
-    nginx.ingress.kubernetes.io/limit-rps: "10"
-    nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
-    nginx.ingress.kubernetes.io/limit-connections: "20"
-    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
-    nginx.ingress.kubernetes.io/proxy-buffer-size: "16k"
-    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "10"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "10"
-    nginx.ingress.kubernetes.io/server-tokens: "false"
-spec:
-  ingressClassName: nginx
-  tls:
-    - hosts:
-        - localhost
-      secretName: diabetes-tls-cert
-  rules:
-    - http:
-        paths:
-          - path: /api/patient
-            pathType: Prefix
-            backend:
-              service:
-                name: diabetes-clinical-service
-                port:
-                  number: 443
----
-# Servizio del ruolo "doctor": raggiungibile solo dopo la verifica dello IAM.
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: diabetes-doctor-ingress
-  namespace: default
-  annotations:
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
-    nginx.ingress.kubernetes.io/auth-url: "https://diabetes-iam-service.default.svc.cluster.local/api/auth/verify?role=doctor"
-    nginx.ingress.kubernetes.io/auth-method: "GET"
-    nginx.ingress.kubernetes.io/auth-cache-key: "$http_cookie|doctor"
-    nginx.ingress.kubernetes.io/auth-cache-duration: "200 30s"
-    nginx.ingress.kubernetes.io/limit-rps: "10"
-    nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
-    nginx.ingress.kubernetes.io/limit-connections: "20"
-    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
-    nginx.ingress.kubernetes.io/proxy-buffer-size: "16k"
-    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "10"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "10"
-    nginx.ingress.kubernetes.io/server-tokens: "false"
-spec:
-  ingressClassName: nginx
-  tls:
-    - hosts:
-        - localhost
-      secretName: diabetes-tls-cert
-  rules:
-    - http:
-        paths:
-          - path: /api/doctor
-            pathType: Prefix
-            backend:
-              service:
-                name: diabetes-clinical-service
-                port:
-                  number: 443
----
-# Servizio del ruolo "manager": raggiungibile solo dopo la verifica dello IAM.
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: diabetes-manager-ingress
-  namespace: default
-  annotations:
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
-    nginx.ingress.kubernetes.io/auth-url: "https://diabetes-iam-service.default.svc.cluster.local/api/auth/verify?role=manager"
-    nginx.ingress.kubernetes.io/auth-method: "GET"
-    nginx.ingress.kubernetes.io/auth-cache-key: "$http_cookie|manager"
-    nginx.ingress.kubernetes.io/auth-cache-duration: "200 30s"
-    nginx.ingress.kubernetes.io/limit-rps: "10"
-    nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
-    nginx.ingress.kubernetes.io/limit-connections: "20"
-    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
-    nginx.ingress.kubernetes.io/proxy-buffer-size: "16k"
-    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "10"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "10"
-    nginx.ingress.kubernetes.io/server-tokens: "false"
-spec:
-  ingressClassName: nginx
-  tls:
-    - hosts:
-        - localhost
-      secretName: diabetes-tls-cert
-  rules:
-    - http:
-        paths:
-          - path: /api/manager
-            pathType: Prefix
-            backend:
-              service:
-                name: diabetes-manager-service
-                port:
-                  number: 443
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: diabetes-forecasting-ingress
-  namespace: default
-  annotations:
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-    # Portale statico: una pagina carica 10-15 file, quindi raffiche più ampie delle API.
-    nginx.ingress.kubernetes.io/limit-rps: "20"
-    nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
-    nginx.ingress.kubernetes.io/limit-connections: "20"
-    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
-    nginx.ingress.kubernetes.io/server-tokens: "false"
-spec:
-  ingressClassName: nginx
-  tls:
-    - hosts:
-        - localhost
-      secretName: diabetes-tls-cert
-  rules:
-    - http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: diabetes-frontend-service
-                port:
-                  number: 80
----
-# Login: limite più stretto e separato, applicato prima che la richiesta arrivi al calcolo
-# bcrypt dello IAM. 20 tentativi/min per IP, senza raffiche oltre il limite. Lo IAM aggiunge
+# POLICY: rate limit login (20 r/m, burst 20)
+# Equivalente community: limit-rpm:20 + limit-burst-multiplier:1
+# 20 tentativi/min per IP, senza raffiche oltre il limite. Lo IAM aggiunge
 # 12 tentativi/min per IP e per username, condivisi tra le repliche via Redis.
-apiVersion: networking.k8s.io/v1
-kind: Ingress
+apiVersion: k8s.nginx.org/v1
+kind: Policy
 metadata:
-  name: diabetes-login-ingress
+  name: login-rate-limit
   namespace: default
-  annotations:
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
-    nginx.ingress.kubernetes.io/limit-rpm: "20"
-    nginx.ingress.kubernetes.io/limit-burst-multiplier: "1"
-    nginx.ingress.kubernetes.io/limit-connections: "5"
-    nginx.ingress.kubernetes.io/proxy-body-size: "16k"
-    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "10"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "10"
-    nginx.ingress.kubernetes.io/server-tokens: "false"
 spec:
   ingressClassName: nginx
+  rateLimit:
+    rate: 20r/m
+    burst: 20
+    key: ${binary_remote_addr}
+    rejectCode: 429
+    zoneSize: 10m
+---
+# POLICY: rate limit frontend (20 r/s, burst 100)
+# Equivalente community: limit-rps:20 + limit-burst-multiplier:5
+# Portale statico: una pagina carica 10-15 file, quindi raffiche piu' ampie.
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: frontend-rate-limit
+  namespace: default
+spec:
+  ingressClassName: nginx
+  rateLimit:
+    rate: 20r/s
+    burst: 100
+    key: ${binary_remote_addr}
+    rejectCode: 429
+    zoneSize: 10m
+---
+# POLICY: connection limit API e frontend (20 connessioni per IP)
+# Equivalente community: limit-connections:20
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: api-conn-limit
+  namespace: default
+spec:
+  ingressClassName: nginx
+  connectionLimit:
+    connections: 20
+    key: ${binary_remote_addr}
+    rejectCode: 429
+---
+# POLICY: connection limit login (5 connessioni per IP)
+# Equivalente community: limit-connections:5
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: login-conn-limit
+  namespace: default
+spec:
+  ingressClassName: nginx
+  connectionLimit:
+    connections: 5
+    key: ${binary_remote_addr}
+    rejectCode: 429
+---
+# POLICY: external auth patient
+# Subrequest GET verso IAM: /api/auth/verify?role=patient con cookie inoltrato.
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: patient-auth
+  namespace: default
+spec:
+  ingressClassName: nginx
+  externalAuth:
+    authURI: /api/auth/verify?role=patient
+    authServiceName: diabetes-iam-service
+    authServicePorts:
+      - 443
+    sslEnabled: true
+    sslVerify: false
+---
+# POLICY: external auth doctor
+# Subrequest GET verso IAM: /api/auth/verify?role=doctor con cookie inoltrato.
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: doctor-auth
+  namespace: default
+spec:
+  ingressClassName: nginx
+  externalAuth:
+    authURI: /api/auth/verify?role=doctor
+    authServiceName: diabetes-iam-service
+    authServicePorts:
+      - 443
+    sslEnabled: true
+    sslVerify: false
+---
+# POLICY: external auth manager
+# Subrequest GET verso IAM: /api/auth/verify?role=manager con cookie inoltrato.
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: manager-auth
+  namespace: default
+spec:
+  ingressClassName: nginx
+  externalAuth:
+    authURI: /api/auth/verify?role=manager
+    authServiceName: diabetes-iam-service
+    authServicePorts:
+      - 443
+    sslEnabled: true
+    sslVerify: false
+---
+# VIRTUALSERVER: gateway unico per host localhost con TLS e routing per zona.
+# Sostituisce i 6 Ingress community con 8 route e 5 upstream.
+# /predict, /metrics e /api/cgm/ingest non sono esposti (nessuna route li definisce).
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServer
+metadata:
+  name: diabetes-gateway
+  namespace: default
+spec:
+  host: localhost
+  ingressClassName: nginx
   tls:
-    - hosts:
-        - localhost
-      secretName: diabetes-tls-cert
-  rules:
-    - http:
-        paths:
-          - path: /api/auth/login
-            pathType: Exact
-            backend:
-              service:
-                name: diabetes-iam-service
-                port:
-                  number: 443
+    secret: diabetes-tls-cert
+    redirect:
+      enable: true
+      code: 308
+  upstreams:
+    # IAM (API): /api/auth, /api/health, /api/ready.
+    # TLS upstream abilitato (HTTPS:443). Verifica certificato non abilitata
+    # (equivale a backend-protocol:HTTPS del community; per abilitarla serve
+    # EgressMTLS Policy con trustedCertSecret).
+    - name: iam
+      service: diabetes-iam-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+    # IAM (login): body 16k (piu' restrittivo), stessi timeout.
+    # Upstream separato per applicare client-max-body-size diverso sulla stessa
+    # service:port.
+    - name: iam-login
+      service: diabetes-iam-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+    # Clinical: /api/patient, /api/doctor.
+    - name: clinical
+      service: diabetes-clinical-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+    # Manager: /api/manager.
+    - name: manager
+      service: diabetes-manager-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+    # Frontend: / (HTTP:80, body 1m, timeout default).
+    - name: frontend
+      service: diabetes-frontend-service
+      port: 80
+      client-max-body-size: 1m
+  routes:
+    # Login: exact match (=/api/auth/login). Limite piu' stretto (20/min, 5
+    # connessioni, body 16k). Deve precedere /api/auth (prefix) per specificita'
+    # nginx: exact (=) > prefix.
+    - path: =/api/auth/login
+      policies:
+        - name: login-rate-limit
+        - name: login-conn-limit
+      action:
+        pass: iam-login
+    # Health/Ready: exact match, rate limit API standard.
+    - path: =/api/health
+      policies:
+        - name: api-rate-limit
+        - name: api-conn-limit
+      action:
+        pass: iam
+    - path: =/api/ready
+      policies:
+        - name: api-rate-limit
+        - name: api-conn-limit
+      action:
+        pass: iam
+    # IAM API: prefix match per /api/auth (login escluso via exact sopra).
+    # Auth non richiesta: /api/auth/* include login, refresh, logout — lo IAM
+    # gestisce autonomamente la verifica sessione/token.
+    - path: /api/auth
+      policies:
+        - name: api-rate-limit
+        - name: api-conn-limit
+      action:
+        pass: iam
+    # Patient: prefix match, external auth con ruolo patient.
+    # Un cookie patient non accede alle API doctor o manager (route distinte
+    # con Policy auth diverse; i servizi rifanno i propri controlli JWT).
+    - path: /api/patient
+      policies:
+        - name: patient-auth
+        - name: api-rate-limit
+        - name: api-conn-limit
+      action:
+        pass: clinical
+    # Doctor: prefix match, external auth con ruolo doctor.
+    - path: /api/doctor
+      policies:
+        - name: doctor-auth
+        - name: api-rate-limit
+        - name: api-conn-limit
+      action:
+        pass: clinical
+    # Manager: prefix match, external auth con ruolo manager.
+    - path: /api/manager
+      policies:
+        - name: manager-auth
+        - name: api-rate-limit
+        - name: api-conn-limit
+      action:
+        pass: manager
+    # Frontend: prefix match per / (portale statico, rate limit piu' ampio).
+    - path: /
+      policies:
+        - name: frontend-rate-limit
+        - name: api-conn-limit
+      action:
+        pass: frontend

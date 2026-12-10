@@ -37,7 +37,7 @@ help:
 	@echo "  make test-pg          - Esegue i test di sicurezza PostgreSQL 18 reali (ruoli, viste, trigger)"
 	@echo "  make build            - Compila le immagini Docker multi-stage non-root (Passo C; DOCKER_BUILD_FLAGS=--no-cache per ignorare la cache)"
 	@echo "  make scan             - Esegue Docker Scout sulle vulnerabilita CVE (Passi D, E)"
-	@echo "  make cluster-up       - Crea il cluster KinD (1 master + 2 workers) con Ingress (Passo F)"
+	@echo "  make cluster-up       - Crea il cluster KinD (1 master + 2 workers) con F5 NGINX Ingress (Passo F)"
 	@echo "  make cluster-start    - Avvia manualmente i nodi KinD precedentemente fermati"
 	@echo "  make cluster-stop     - Ferma i nodi KinD senza distruggere dati/stato (0 CPU/RAM)"
 	@echo "  make deploy           - Elimina e ricrea il cluster KinD, poi esegue il deployment completo"
@@ -127,27 +127,30 @@ scan:
 	  echo "[✓] Output grezzo Docker Scout salvato in $$REPORT"'
 
 # 6. CREAZIONE DEL CLUSTER KIND:
-# Crea il cluster multi-nodo e installa il controller NGINX dal manifest vendorizzato.
-# Non scarica nulla da Internet a runtime: usa k8s/vendor/ingress-nginx-controller-v1.15.1.yaml
-# con il controller pinnato per digest. allow-snippet-annotations=false e' un requisito di
-# sicurezza (CVE-2021-25742), non opzionale: il target fallisce se non viene applicato.
-# Richiede Docker attivo e i comandi kind/kubectl disponibili nel PATH.
+# Crea il cluster multi-nodo e installa il controller F5 NGINX Ingress dal manifest vendorizzato.
+# Non scarica nulla da Internet a runtime: usa k8s/vendor/nginx-ingress-f5-v5.8.1.yaml
+# con immagine 5.8.1-alpine pinnata per digest. -enable-snippets=false e server-tokens=false
+# sono preconfigurati nel manifest (helm template con valori KinD).
+# Richiede Docker attivo e i comandi kind/kubectl/sha256sum disponibili nel PATH.
 cluster-up:
 	kind create cluster --name $(CLUSTER_NAME) --config k8s/kind-config.yaml
 	docker update --restart=no $$(kind get nodes --name $(CLUSTER_NAME)) >/dev/null
-	sha256sum -c k8s/vendor/ingress-nginx-controller-v1.15.1.yaml.sha256
-	@TMP_ING=$$(mktemp); \
-	trap "rm -f $$TMP_ING" EXIT; \
-	patch -s -o "$$TMP_ING" k8s/vendor/ingress-nginx-controller-v1.15.1.yaml < k8s/vendor/kind-ingress-ready.patch; \
-	kubectl apply -f "$$TMP_ING"
-	kubectl wait --namespace ingress-nginx --for=condition=ready pod --selector=app.kubernetes.io/component=controller --timeout=180s
-	kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge -p '{"data":{"allow-snippet-annotations":"false","server-tokens":"false"}}'
-	@SNIPPETS=$$(kubectl get cm ingress-nginx-controller -n ingress-nginx -o jsonpath='{.data.allow-snippet-annotations}'); \
-	if [ "$$SNIPPETS" != "false" ]; then \
-	  echo "[-] allow-snippet-annotations atteso 'false', trovato '$${SNIPPETS:-vuoto}'." >&2; \
+	sha256sum -c k8s/vendor/nginx-ingress-f5-v5.8.1.yaml.sha256
+	kubectl apply -f k8s/vendor/nginx-ingress-f5-v5.8.1.yaml
+	kubectl wait --namespace nginx-ingress --for=condition=ready pod \
+	  --selector=app.kubernetes.io/name=nginx-ingress --timeout=600s
+	@SNIPPETS=$$(kubectl get deployment nginx-ingress-controller -n nginx-ingress \
+	  -o jsonpath='{.spec.template.spec.containers[0].args}' 2>/dev/null); \
+	if ! echo "$$SNIPPETS" | grep -q -- "-enable-snippets=false"; then \
+	  echo "[-] -enable-snippets=false non trovato negli arg del Deployment." >&2; \
 	  exit 1; \
 	fi; \
-	echo "[✓] allow-snippet-annotations=false confermato sulla ConfigMap del controller."
+	SERVER_TOKENS=$$(kubectl get cm nginx-ingress -n nginx-ingress -o jsonpath='{.data.server-tokens}' 2>/dev/null); \
+	if [ "$$SERVER_TOKENS" != "false" ]; then \
+	  echo "[-] server-tokens=false atteso, trovato '$${SERVER_TOKENS:-vuoto}'." >&2; \
+	  exit 1; \
+	fi; \
+	echo "[✓] Hardening F5 verificato: -enable-snippets=false, server-tokens=false."
 
 # 7. DEPLOYMENT DISTRUTTIVO DA ZERO:
 # deploy_k8s.sh elimina il cluster KinD esistente, se presente, e lo ricrea senza preservare dati o credenziali.
@@ -300,7 +303,7 @@ cluster-start:
 	    sleep 2; \
 	  done; \
 	  kubectl wait --for=condition=Ready nodes --all --timeout=120s; \
-	  kubectl wait --namespace ingress-nginx --for=condition=ready pod --selector=app.kubernetes.io/component=controller --timeout=120s; \
+	  kubectl wait --namespace nginx-ingress --for=condition=ready pod --selector=app.kubernetes.io/name=nginx-ingress --timeout=120s; \
 	  kubectl wait --for=condition=Ready cluster/diabetes-pg --timeout=180s; \
 	  kubectl wait --for=condition=Available deployment/diabetes-redis deployment/diabetes-model-repo deployment/diabetes-forecasting-api deployment/diabetes-iam-api deployment/diabetes-clinical-api deployment/diabetes-manager-api deployment/diabetes-ingest-api deployment/diabetes-ingestion-worker deployment/diabetes-frontend --timeout=180s; \
 	  echo "[✓] Cluster '\''$(CLUSTER_NAME)'\'' avviato e pronto (tutti i servizi Ready)."'

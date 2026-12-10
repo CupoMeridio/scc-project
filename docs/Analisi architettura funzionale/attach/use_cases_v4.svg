@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="600" viewBox="0 0 1180 600"><rect width="100%" height="100%" fill="white"/>
+<defs><marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M0,0 L10,5 L0,10" fill="none" stroke="#333" stroke-width="1.4"/></marker><marker id="s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect x="185" y="125" width="840" height="440" rx="3" fill="#FAFAFA" stroke="#333" stroke-width="1"/>
+<text x="605" y="147" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="15" font-weight="bold" fill="#222">Diabetic Patient Monitoring System</text>
+<line x1="370.4" y1="223.1" x2="534.6" y2="276.9" stroke="#333" stroke-width="1.3" stroke-dasharray="7,5" marker-end="url(#o)"/>
+<text x="452.5" y="244.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#222" stroke="#FAFAFA" stroke-width="5" paint-order="stroke">«include»</text>
+<line x1="390.0" y1="300.0" x2="515.0" y2="300.0" stroke="#333" stroke-width="1.3" stroke-dasharray="7,5" marker-end="url(#o)"/>
+<text x="452.5" y="294.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#222" stroke="#FAFAFA" stroke-width="5" paint-order="stroke">«include»</text>
+<line x1="835.1" y1="223.3" x2="674.9" y2="276.7" stroke="#333" stroke-width="1.3" stroke-dasharray="7,5" marker-end="url(#o)"/>
+<text x="755.0" y="244.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#222" stroke="#FAFAFA" stroke-width="5" paint-order="stroke">«include»</text>
+<line x1="815.0" y1="300.0" x2="695.0" y2="300.0" stroke="#333" stroke-width="1.3" stroke-dasharray="7,5" marker-end="url(#o)"/>
+<text x="755.0" y="294.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#222" stroke="#FAFAFA" stroke-width="5" paint-order="stroke">«include»</text>
+<line x1="833.7" y1="372.4" x2="676.3" y2="322.6" stroke="#333" stroke-width="1.3" stroke-dasharray="7,5" marker-end="url(#o)"/>
+<text x="755.0" y="341.5" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#222" stroke="#FAFAFA" stroke-width="5" paint-order="stroke">«include»</text>
+<line x1="605.0" y1="458.0" x2="605.0" y2="337.0" stroke="#333" stroke-width="1.3" stroke-dasharray="7,5" marker-end="url(#o)"/>
+<text x="605.0" y="391.5" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#222" stroke="#FAFAFA" stroke-width="5" paint-order="stroke">«include»</text>
+<line x1="815.0" y1="495.0" x2="695.0" y2="495.0" stroke="#333" stroke-width="1.3" stroke-dasharray="7,5" marker-end="url(#o)"/>
+<text x="755.0" y="489.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#222" stroke="#FAFAFA" stroke-width="5" paint-order="stroke">«extend»</text>
+<ellipse cx="300" cy="200" rx="90" ry="37" fill="#FEF7C0" stroke="#B5A33A" stroke-width="1.3"/>
+<text x="300" y="189.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">UC02</text>
+<text x="300" y="205.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">Declare a meal</text>
+<text x="300" y="221.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">and get feedback</text>
+<ellipse cx="300" cy="300" rx="90" ry="37" fill="#FEF7C0" stroke="#B5A33A" stroke-width="1.3"/>
+<text x="300" y="297.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">UC03</text>
+<text x="300" y="313.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">View own history</text>
+<ellipse cx="605" cy="300" rx="90" ry="37" fill="#FEF7C0" stroke="#B5A33A" stroke-width="1.3"/>
+<text x="605" y="297.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">UC01</text>
+<text x="605" y="313.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">Authenticate</text>
+<ellipse cx="905" cy="200" rx="90" ry="37" fill="#FEF7C0" stroke="#B5A33A" stroke-width="1.3"/>
+<text x="905" y="189.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">UC08</text>
+<text x="905" y="205.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">View service</text>
+<text x="905" y="221.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">dashboard</text>
+<ellipse cx="905" cy="300" rx="90" ry="37" fill="#FEF7C0" stroke="#B5A33A" stroke-width="1.3"/>
+<text x="905" y="289.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">UC07</text>
+<text x="905" y="305.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">Register a</text>
+<text x="905" y="321.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">new patient</text>
+<ellipse cx="905" cy="395" rx="90" ry="37" fill="#FEF7C0" stroke="#B5A33A" stroke-width="1.3"/>
+<text x="905" y="392.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">UC04</text>
+<text x="905" y="408.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">View patient list</text>
+<ellipse cx="605" cy="495" rx="90" ry="37" fill="#FEF7C0" stroke="#B5A33A" stroke-width="1.3"/>
+<text x="605" y="484.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">UC05</text>
+<text x="605" y="500.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">Analyze a patient&#39;s</text>
+<text x="605" y="516.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">glucose trend</text>
+<ellipse cx="905" cy="495" rx="90" ry="37" fill="#FEF7C0" stroke="#B5A33A" stroke-width="1.3"/>
+<text x="905" y="484.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">UC06</text>
+<text x="905" y="500.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">Record an</text>
+<text x="905" y="516.0" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">intervention</text>
+<g stroke="#333" stroke-width="1.5" fill="none"><circle cx="70" cy="225" r="10" fill="white"/><line x1="70" y1="235" x2="70" y2="263"/><line x1="54" y1="245" x2="86" y2="245"/><line x1="70" y1="263" x2="57" y2="283"/><line x1="70" y1="263" x2="83" y2="283"/></g>
+<text x="70" y="303" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">Patient</text>
+<g stroke="#333" stroke-width="1.5" fill="none"><circle cx="1120" cy="175" r="10" fill="white"/><line x1="1120" y1="185" x2="1120" y2="213"/><line x1="1104" y1="195" x2="1136" y2="195"/><line x1="1120" y1="213" x2="1107" y2="233"/><line x1="1120" y1="213" x2="1133" y2="233"/></g>
+<text x="1120" y="253" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">Center manager</text>
+<g stroke="#333" stroke-width="1.5" fill="none"><circle cx="1120" cy="375" r="10" fill="white"/><line x1="1120" y1="385" x2="1120" y2="413"/><line x1="1104" y1="395" x2="1136" y2="395"/><line x1="1120" y1="413" x2="1107" y2="433"/><line x1="1120" y1="413" x2="1133" y2="433"/></g>
+<text x="1120" y="453" text-anchor="middle" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#111">Diabetologist</text>
+<line x1="92" y1="255" x2="224.3" y2="220.0" stroke="#333" stroke-width="1.3" marker-end="url(#s)"/>
+<line x1="92" y1="260" x2="218.5" y2="284.3" stroke="#333" stroke-width="1.3" marker-end="url(#s)"/>
+<line x1="1098" y1="205" x2="994.8" y2="202.3" stroke="#333" stroke-width="1.3" marker-end="url(#s)"/>
+<line x1="1098" y1="400" x2="960.9" y2="329.0" stroke="#333" stroke-width="1.3" marker-end="url(#s)"/>
+<line x1="1098" y1="408" x2="993.8" y2="401.0" stroke="#333" stroke-width="1.3" marker-end="url(#s)"/>
+<path d="M1100,420 C1090,585 820,590 683,512" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#s)"/>
+<path d="M110,12 L600,12 L612,24 L612,96 L110,96 Z" fill="#EEF4FD" stroke="#6C8EBF"/><path d="M600,12 L600,24 L612,24" fill="none" stroke="#6C8EBF"/>
+<text x="120" y="32" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#111">Internal steps of UC02: reads the recent glucose and insulin values,</text>
+<text x="120" y="51" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#111">predicts glucose at +30 min and gives one of five outcomes (regular,</text>
+<text x="120" y="70" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#111">warning, hyperglycemia risk, hypoglycemia risk, not available).</text>
+<text x="120" y="89" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#111">Hyper/hypo risks are flagged to the doctor.</text>
+<line x1="300" y1="96" x2="300" y2="163" stroke="#6C8EBF" stroke-width="1.2" stroke-dasharray="4,3"/>
+</svg>

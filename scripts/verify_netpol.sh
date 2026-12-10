@@ -5,7 +5,13 @@
 #   2. Pod Application Clinical (`app=diabetes-clinical-api`): raggiunge IAM/PG/ML, bloccato da Redis/ModelRepo.
 #   3. Pod Application Manager (`app=diabetes-manager-api`): raggiunge IAM/PG/ML, bloccato da Redis/ModelRepo.
 #   4. Pod Training Zone (`app=diabetes-model-trainer`): raggiunge PG/ModelRepo, bloccato da Redis/IAM/ML.
+#   5. Gateway F5 NGINX Ingress (namespace nginx-ingress, label app.kubernetes.io/name=nginx-ingress):
+#      raggiunge frontend/IAM/Clinical/Manager, bloccato verso Ingest interno/Redis/PG.
 #   - Rileva e verifica gli IP cablati per kube-apiserver + subnet kind.
+#   - NOTA hostNetwork: il controller F5 gira con hostNetwork:true (necessario in KinD per il
+#     port-mapping), quindi l'enforcement L3/L4 sul suo traffico reale può essere esentato dal CNI.
+#     La prova con pod etichettato verifica la CORRETTEZZA della regola di uscita; la reachability
+#     end-to-end del gateway reale è coperta da `make test-endpoint`.
 # Esce con codice 1 se qualunque assert fallisce. Output in docs/audit_reports/netpol_<data>.txt.
 
 set -euo pipefail
@@ -97,16 +103,17 @@ fi
 
 run_zone_probe() {
   local pod_name="$1"
-  local label="$2"
+  local label_selector="$2"
   local allow_list="$3"
   local deny_list="$4"
   local expected_summary="$5"
+  local probe_ns="${6:-$NAMESPACE}"
 
   say ""
-  say "[+] Probe zona '${label}'..."
+  say "[+] Probe zona '${label_selector}' (namespace ${probe_ns})..."
   local out
   out="$(kubectl run "$pod_name" --rm -i --restart=Never --image=busybox:1.36 \
-    --namespace "$NAMESPACE" --timeout=60s --labels="app=${label}" -- \
+    --namespace "$probe_ns" --timeout=60s --labels="${label_selector}" -- \
     sh -c "
       allow_ok=0; allow_fail=0; deny_ok=0; deny_fail=0;
       for pair in ${allow_list}; do
@@ -131,30 +138,45 @@ run_zone_probe() {
   local summary
   summary="$(printf '%s\n' "$out" | grep 'ZONE SUMMARY' || true)"
   if [ "$summary" = "$expected_summary" ]; then
-    say "    [OK] ${label}: ${summary}"
+    say "    [OK] ${label_selector}: ${summary}"
   else
-    say "    [FAIL] ${label}: atteso '${expected_summary}', trovato '${summary:-nessuno}'"
+    say "    [FAIL] ${label_selector}: atteso '${expected_summary}', trovato '${summary:-nessuno}'"
     FAILED=1
   fi
 }
 
 # Step 2: Clinical API -> accede IAM(provisioning)/PG/ML/Redis(revoca RO), bloccata da ModelRepo
-run_zone_probe "np-test-clinical" "diabetes-clinical-api" \
+run_zone_probe "np-test-clinical" "app=diabetes-clinical-api" \
   "diabetes-iam-service:443 diabetes-pg-rw:5432 diabetes-forecasting-service:443 redis-service:6379" \
   "diabetes-model-repo:443" \
   "ZONE SUMMARY allow_ok=4 allow_fail=0 deny_ok=1 deny_fail=0"
 
 # Step 3: Manager API -> accede PG/ML/Redis(revoca RO); BLOCCATA da IAM e ModelRepo (V1)
-run_zone_probe "np-test-manager" "diabetes-manager-api" \
+run_zone_probe "np-test-manager" "app=diabetes-manager-api" \
   "diabetes-pg-rw:5432 diabetes-forecasting-service:443 redis-service:6379" \
   "diabetes-iam-service:443 diabetes-model-repo:443" \
   "ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=2 deny_fail=0"
 
 # Step 4: Training Zone -> accede PG/ModelRepo, bloccata da Redis/IAM/ML
-run_zone_probe "np-test-trainer" "diabetes-model-trainer" \
+run_zone_probe "np-test-trainer" "app=diabetes-model-trainer" \
   "diabetes-pg-rw:5432 diabetes-model-repo:443" \
   "redis-service:6379 diabetes-iam-service:443 diabetes-forecasting-service:443" \
   "ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=3 deny_fail=0"
+
+# Step 5: Gateway F5 NGINX Ingress (namespace + label del controller) -> raggiunge i servizi
+# esposti, non raggiunge l'Ingest interno (DMZ non esposta), Redis e PostgreSQL.
+say ""
+say "[+] Step 5: controller F5 NGINX Ingress (namespace nginx-ingress)..."
+if kubectl get namespace nginx-ingress >/dev/null 2>&1; then
+  say_cmd "$(kubectl get pods -n nginx-ingress -o wide 2>&1 || true)"
+  run_zone_probe "np-test-gateway" "app.kubernetes.io/name=nginx-ingress" \
+    "diabetes-frontend-service:80 diabetes-iam-service:443 diabetes-clinical-service:443 diabetes-manager-service:443" \
+    "diabetes-ingest-service:443 redis-service:6379 diabetes-pg-rw:5432" \
+    "ZONE SUMMARY allow_ok=4 allow_fail=0 deny_ok=3 deny_fail=0" \
+    "nginx-ingress"
+else
+  say "    [SKIP] namespace nginx-ingress assente: controller F5 non installato (gateway in fase di migrazione)."
+fi
 
 say ""
 if [ "$FAILED" -eq 0 ]; then

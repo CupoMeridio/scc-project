@@ -6,18 +6,22 @@
 #     consentita da NetworkPolicy) verso https://diabetes-forecasting-service/predict,
 #     monitorando l'HPA durante l'esecuzione (V2).
 #   - Target 'fullpath': esegue il login su https://localhost/api/auth/login e
-#     lancia `wrk` sul percorso end-to-end Ingress -> clinical -> ML -> PostgreSQL
-#     (/api/patient/meals) con cookie HttpOnly __Host-access_token.
+#     lancia `wrk` sul percorso end-to-end gateway (VirtualServer) -> clinical -> ML -> PostgreSQL
+#     (/api/patient/meals) con cookie HttpOnly.
 #   - Salva l'output grezzo in docs/audit_reports/wrk_<data>.txt.
+#   - Gateway F5 NGINX Ingress: routing e limiti sono definiti dalle CRD VirtualServer
+#     `diabetes-gateway` e Policy (`api-rate-limit`, `api-conn-limit`, `patient-auth`), non più
+#     da annotazioni. Lo script modifica le CRD e le ripristina all'uscita.
 #   - Rate limit (punto 10): lo SLA è un carico aggregato di molti utenti, mentre wrk usa un
 #     solo IP e un solo account. Nel target 'fullpath' lo script applica un'eccezione
-#     temporanea e dichiarata: alza i limiti per IP dell'Ingress API e disattiva quelli per
+#     temporanea e dichiarata: alza i limiti per IP delle Policy API e disattiva quelli per
 #     utente su clinical, poi li ripristina all'uscita (anche su errore o Ctrl-C). L'eccezione
 #     è scritta nel report. Con STRESS_KEEP_LIMITS=1 il test gira con i limiti reali e mostra
 #     le risposte 429.
 #   - Instradamento per ruolo (punto 11): con STRESS_NO_GATEWAY_AUTH=1 lo script toglie
-#     temporaneamente auth-url dall'Ingress del paziente, per misurare la latenza con e
-#     senza la verifica dello IAM sullo stesso cluster. Ripristinato all'uscita.
+#     temporaneamente la Policy `patient-auth` dalla route /api/patient del VirtualServer, per
+#     misurare la latenza con e senza la verifica dello IAM sullo stesso cluster. Ripristinata
+#     all'uscita.
 
 set -euo pipefail
 export LC_ALL=C
@@ -34,61 +38,85 @@ CM_NAME="wrk-lua-bench"
 POD_NAME="wrk-bench"
 TMP_LUA=""
 LIMITS_RELAXED=0
-ORIG_LIMIT_RPS=""
-ORIG_LIMIT_CONN=""
-API_INGRESS="diabetes-patient-ingress"
+ORIG_RL_RATE=""
+ORIG_RL_BURST=""
+ORIG_CONN=""
+VS_NAME="diabetes-gateway"
+API_RL_POLICY="api-rate-limit"
+API_CONN_POLICY="api-conn-limit"
+PATIENT_AUTH_POLICY="patient-auth"
+PATIENT_ROUTE_PATH="/api/patient"
 GATEWAY_AUTH_REMOVED=0
-ORIG_AUTH_URL=""
-ORIG_AUTH_CACHE_KEY=""
-ORIG_AUTH_CACHE_DURATION=""
+AUTH_ROUTE_IDX0=""
+AUTH_POLICY_IDX0=""
+
+# Indice (0-based) della route con il path indicato dentro il VirtualServer.
+route_index0() {
+    local path="$1" idx
+    idx=$(kubectl get virtualserver "$VS_NAME" \
+          -o jsonpath='{range .spec.routes[*]}{.path}{"\n"}{end}' | grep -nxF "$path" | cut -d: -f1)
+    [ -n "$idx" ] && echo "$((idx - 1))"
+}
+
+# Indice (0-based) della Policy indicata fra quelle referenziate da una route.
+policy_index0() {
+    local ridx="$1" name="$2" idx
+    idx=$(kubectl get virtualserver "$VS_NAME" \
+          -o jsonpath="{.spec.routes[$ridx].policies[*].name}" | tr ' ' '\n' | grep -nxF "$name" | cut -d: -f1)
+    [ -n "$idx" ] && echo "$((idx - 1))"
+}
 
 remove_gateway_auth() {
-    ORIG_AUTH_URL=$(kubectl get ingress "$API_INGRESS" -o jsonpath='{.metadata.annotations.nginx\.ingress\.kubernetes\.io/auth-url}')
-    ORIG_AUTH_CACHE_KEY=$(kubectl get ingress "$API_INGRESS" -o jsonpath='{.metadata.annotations.nginx\.ingress\.kubernetes\.io/auth-cache-key}')
-    ORIG_AUTH_CACHE_DURATION=$(kubectl get ingress "$API_INGRESS" -o jsonpath='{.metadata.annotations.nginx\.ingress\.kubernetes\.io/auth-cache-duration}')
+    AUTH_ROUTE_IDX0=$(route_index0 "$PATIENT_ROUTE_PATH")
+    if [ -z "$AUTH_ROUTE_IDX0" ]; then
+        echo "[-] Route $PATIENT_ROUTE_PATH non trovata nel VirtualServer $VS_NAME." >&2
+        exit 1
+    fi
+    AUTH_POLICY_IDX0=$(policy_index0 "$AUTH_ROUTE_IDX0" "$PATIENT_AUTH_POLICY")
+    if [ -z "$AUTH_POLICY_IDX0" ]; then
+        echo "[-] Policy $PATIENT_AUTH_POLICY non referenziata dalla route $PATIENT_ROUTE_PATH." >&2
+        exit 1
+    fi
     GATEWAY_AUTH_REMOVED=1
-    echo "[!] Misura di confronto: verifica IAM all'ingresso (auth-url) sospesa fino alla fine del test."
-    kubectl annotate ingress "$API_INGRESS" \
-      nginx.ingress.kubernetes.io/auth-url- \
-      nginx.ingress.kubernetes.io/auth-method- \
-      nginx.ingress.kubernetes.io/auth-cache-key- \
-      nginx.ingress.kubernetes.io/auth-cache-duration- >/dev/null
-    sleep 3  # ricarica della configurazione NGINX
+    echo "[!] Misura di confronto: Policy externalAuth ($PATIENT_AUTH_POLICY) rimossa dalla route $PATIENT_ROUTE_PATH fino alla fine del test."
+    kubectl patch virtualserver "$VS_NAME" --type=json \
+      -p "[{\"op\":\"remove\",\"path\":\"/spec/routes/$AUTH_ROUTE_IDX0/policies/$AUTH_POLICY_IDX0\"}]" >/dev/null
+    sleep 3  # ricarica della configurazione NGINX (F5)
 }
 
 restore_gateway_auth() {
     [ "$GATEWAY_AUTH_REMOVED" -eq 1 ] || return 0
     GATEWAY_AUTH_REMOVED=0
-    kubectl annotate ingress "$API_INGRESS" --overwrite \
-      nginx.ingress.kubernetes.io/auth-url="$ORIG_AUTH_URL" \
-      nginx.ingress.kubernetes.io/auth-method="GET" \
-      nginx.ingress.kubernetes.io/auth-cache-key="$ORIG_AUTH_CACHE_KEY" \
-      nginx.ingress.kubernetes.io/auth-cache-duration="$ORIG_AUTH_CACHE_DURATION" >/dev/null 2>&1 || true
-    echo "[✓] Verifica IAM all'ingresso ripristinata su $API_INGRESS."
+    kubectl patch virtualserver "$VS_NAME" --type=json \
+      -p "[{\"op\":\"add\",\"path\":\"/spec/routes/$AUTH_ROUTE_IDX0/policies/$AUTH_POLICY_IDX0\",\"value\":{\"name\":\"$PATIENT_AUTH_POLICY\"}}]" >/dev/null 2>&1 || true
+    echo "[✓] Policy externalAuth ($PATIENT_AUTH_POLICY) ripristinata sulla route $PATIENT_ROUTE_PATH."
 }
 
 relax_rate_limits() {
-    ORIG_LIMIT_RPS=$(kubectl get ingress "$API_INGRESS" -o jsonpath='{.metadata.annotations.nginx\.ingress\.kubernetes\.io/limit-rps}')
-    ORIG_LIMIT_CONN=$(kubectl get ingress "$API_INGRESS" -o jsonpath='{.metadata.annotations.nginx\.ingress\.kubernetes\.io/limit-connections}')
+    ORIG_RL_RATE=$(kubectl get policies.k8s.nginx.org "$API_RL_POLICY" -o jsonpath='{.spec.rateLimit.rate}')
+    ORIG_RL_BURST=$(kubectl get policies.k8s.nginx.org "$API_RL_POLICY" -o jsonpath='{.spec.rateLimit.burst}')
+    ORIG_CONN=$(kubectl get policies.k8s.nginx.org "$API_CONN_POLICY" -o jsonpath='{.spec.connectionLimit.connections}')
     LIMITS_RELAXED=1
-    echo "[!] Eccezione stress test: limiti per IP dell'Ingress e per utente su clinical sospesi fino alla fine del test."
-    kubectl annotate ingress "$API_INGRESS" --overwrite \
-      nginx.ingress.kubernetes.io/limit-rps=1000 \
-      nginx.ingress.kubernetes.io/limit-connections=1000 >/dev/null
+    echo "[!] Eccezione stress test: limiti per IP delle Policy ($API_RL_POLICY, $API_CONN_POLICY) e limiti per utente su clinical sospesi fino alla fine del test."
+    kubectl patch policies.k8s.nginx.org "$API_RL_POLICY" --type=merge \
+      -p '{"spec":{"rateLimit":{"rate":"1000r/s","burst":1000}}}' >/dev/null
+    kubectl patch policies.k8s.nginx.org "$API_CONN_POLICY" --type=merge \
+      -p '{"spec":{"connectionLimit":{"connections":1000}}}' >/dev/null
     kubectl set env deployment/diabetes-clinical-api USER_RATE_LIMIT_PER_MIN=0 MEAL_RATE_LIMIT_PER_MIN=0 >/dev/null
     kubectl rollout status deployment/diabetes-clinical-api --timeout=180s >/dev/null
-    sleep 3  # ricarica della configurazione NGINX
+    sleep 3  # ricarica della configurazione NGINX (F5)
 }
 
 restore_rate_limits() {
     [ "$LIMITS_RELAXED" -eq 1 ] || return 0
     LIMITS_RELAXED=0
-    kubectl annotate ingress "$API_INGRESS" --overwrite \
-      nginx.ingress.kubernetes.io/limit-rps="${ORIG_LIMIT_RPS:-10}" \
-      nginx.ingress.kubernetes.io/limit-connections="${ORIG_LIMIT_CONN:-20}" >/dev/null 2>&1 || true
+    kubectl patch policies.k8s.nginx.org "$API_RL_POLICY" --type=merge \
+      -p "{\"spec\":{\"rateLimit\":{\"rate\":\"${ORIG_RL_RATE:-10r/s}\",\"burst\":${ORIG_RL_BURST:-50}}}}" >/dev/null 2>&1 || true
+    kubectl patch policies.k8s.nginx.org "$API_CONN_POLICY" --type=merge \
+      -p "{\"spec\":{\"connectionLimit\":{\"connections\":${ORIG_CONN:-20}}}}" >/dev/null 2>&1 || true
     kubectl set env deployment/diabetes-clinical-api USER_RATE_LIMIT_PER_MIN- MEAL_RATE_LIMIT_PER_MIN- >/dev/null 2>&1 || true
     kubectl rollout status deployment/diabetes-clinical-api --timeout=180s >/dev/null 2>&1 || true
-    echo "[✓] Rate limit ripristinati (Ingress limit-rps=${ORIG_LIMIT_RPS:-10}, limiti per utente su clinical)."
+    echo "[✓] Rate limit ripristinati (Policy $API_RL_POLICY rate=${ORIG_RL_RATE:-10r/s} burst=${ORIG_RL_BURST:-50}, limiti per utente su clinical)."
 }
 
 cleanup() {
@@ -212,15 +240,15 @@ HPA_LOG=$(mktemp)
   echo "Command: wrk -t${THREADS} -c${CONNECTIONS} -d${DURATION} -s ${LUA_SCRIPT} --latency ${WRK_URL}"
   echo "Target mode: ${TARGET_HOST}"
   if [ "$LIMITS_RELAXED" -eq 1 ]; then
-    echo "Rate limit: ECCEZIONE TEMPORANEA attiva (Ingress limit-rps 1000 al posto di ${ORIG_LIMIT_RPS}, limiti per utente su clinical disattivati); ripristinati a fine test."
+    echo "Rate limit: ECCEZIONE TEMPORANEA attiva (Policy $API_RL_POLICY a 1000r/s al posto di ${ORIG_RL_RATE}, limite connessioni a 1000, limiti per utente su clinical disattivati); ripristinati a fine test."
   else
     echo "Rate limit: limiti reali attivi."
   fi
   if [ "$TARGET_HOST" = "fullpath" ]; then
     if [ "$GATEWAY_AUTH_REMOVED" -eq 1 ]; then
-      echo "Verifica IAM all'ingresso (auth-url): SOSPESA per la misura di confronto."
+      echo "Verifica IAM all'ingresso (externalAuth): SOSPESA per la misura di confronto."
     else
-      echo "Verifica IAM all'ingresso (auth-url): attiva, cache 30 s."
+      echo "Verifica IAM all'ingresso (externalAuth): attiva, nessuna cache (eccezione Gate 1b)."
     fi
   fi
   if command -v kubectl >/dev/null 2>&1; then

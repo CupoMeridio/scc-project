@@ -155,14 +155,16 @@ Queste immagini non sono costruite dal progetto: sono scaricate già pronte e fi
 
 | Immagine | Ruolo | C / H / M / L |
 |---|---|---|
-| `registry.k8s.io/ingress-nginx/controller:v1.15.1` | NGINX Ingress Controller (load balancer, TLS, autenticazione) | **29** / **107** / 58 / 10 |
-| `ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie` | PostgreSQL HA gestito da CloudNativePG | **0** / **0** / 8 / 124 |
-| `postgres:18-alpine` | Client `pg_dump`/`pg_restore` del backup cifrato | **4** / **30** / 25 / 2 |
-| `redis:7.4-alpine` | Coda, revoca sessioni, rate limit | **1** / **10** / 4 / 0 |
+| `nginx/nginx-ingress:5.8.1-alpine` | **F5** NGINX Ingress Controller (gateway: load balancer, TLS, rate limit, auth) — **sostituisce** il controller community archiviato | **0** / **3** / 0 / 1 |
+| ~~`registry.k8s.io/ingress-nginx/controller:v1.15.1`~~ | Controller community `kubernetes/ingress-nginx` archiviato il 24 marzo 2026 — **ritirato** | ~~29 / 107 / 58 / 10~~ |
+| `ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie` | PostgreSQL HA gestito da CloudNativePG + client `pg_dump` del CronJob | **0** / **0** / 8 / 124 |
+| `redis:8-alpine` | Coda, revoca sessioni, rate limit | **0** / **1** / 1 / 0 |
 
 Misure rifatte l'8 dicembre 2026 dopo l'aggiornamento, con `docker scout quickview` e
 `docker scout cves --only-severity critical,high`; output grezzo in
-`docs/audit_reports/scout_thirdparty_20261208-215026Z.txt`.
+`docs/audit_reports/scout_thirdparty_20261208-215026Z.txt`. Il conteggio del controller F5 è stato
+riacquisito il **9 dicembre 2026** sullo stesso digest dell'immagine in uso (`sha256:2eaf40bb…`);
+output grezzo in `docs/audit_reports/scout_f5_nginx-ingress_5.8.1-alpine_20261209-000245Z.txt`.
 
 > **Prima delle correzioni** (scansione del 27 novembre, `scout_thirdparty_20261208-180216Z.txt`):
 > `postgresql:16.4` 10 C / 97 H / 76 M / 14 L e `postgres:16-alpine` 4 / 42 / 34 / 8.
@@ -173,23 +175,25 @@ Misure rifatte l'8 dicembre 2026 dopo l'aggiornamento, con `docker scout quickvi
 > `18.7-minimal-bookworm` 0 C / **54 H**; `18.7-minimal-bullseye` non esiste. La base `bullseye`
 > è fuori LTS, quindi la scelta è `18.7-minimal-trixie`, l'unica variante minimal a 0 C / 0 H.
 >
-> **Client `pg_dump`:** le 4 CRITICAL / 30 HIGH di `postgres:18-alpine` sono nella Go stdlib
-> inclusa nell'immagine (1.24.6) e riguardano un container effimero che esegue solo
-> `pg_dump`/`pg_restore`, senza porta esposta e senza traffico in ingresso.
+> **Client `pg_dump`:** le 4 CRITICAL / 30 HIGH di `postgres:18-alpine` (Go stdlib 1.24.6 in `gosu`)
+> sono state rimosse dal cluster sostituendo l'initContainer del CronJob con l'immagine CNPG
+> minimal (`ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie`, 0C/0H), che contiene
+> `pg_dump` 18.7. I soli punti che mantengono `postgres:18-alpine` sono locali (non nel cluster):
+> `make test-pg` e `scripts/verify_backup.sh` (server PG temporaneo per il restore test).
 
 **Osservazioni:**
-- **NGINX Ingress Controller.** Le CRITICAL sono nei pacchetti di sistema inclusi nel controller (curl, OpenSSL, zlib, brotli, grpc) e nelle librerie Go con cui è compilato. Il progetto *ingress-nginx* di Kubernetes ha annunciato il **ritiro** a fine 2025, con supporto solo *best-effort* fino a marzo 2026, quindi non sono previste nuove versioni con le correzioni (da riverificare sul blog di Kubernetes). La traccia richiede NGINX: l'alternativa mantenuta è **NGINX Ingress Controller di F5/NGINX** (`nginx/nginx-ingress`), che però ha una sintassi di configurazione diversa.
+- **NGINX Ingress Controller (migrato al F5 il 9 dicembre 2026).** Il controller community `kubernetes/ingress-nginx` v1.15.1 (29 C / 107 H, progetto archiviato il 24 marzo 2026) è stato sostituito con l'**F5 NGINX Ingress Controller** (`nginx/nginx-ingress`) **5.8.1-alpine**, pinnato per digest. La scansione del 9 dicembre 2026 sullo stesso digest restituisce **0 C / 3 H / 0 M / 1 L**: le tre HIGH sono `protobuf` CVE-2026-0994 (*not fixed* a monte), `musl` CVE-2026-107891 (fix in 1.2.6-r6) e `busybox` CVE-2026-140044 (fix in 1.38.0-r9). Le due correggibili dipendono da un aggiornamento della base Alpine da parte del vendor e vanno riverificate a ogni release. Routing, TLS, rate limit e autenticazione sono dichiarati con le CRD `VirtualServer`/`Policy` (nessuno snippet arbitrario; `-enable-snippets=false`).
 - **PostgreSQL 16.4 → 18.7 minimal (fatto l'8 dicembre 2026).** La 16.4 era una minor di maggio 2024: il problema non era la major ma i due anni e mezzo di patch mancanti.
   - **Operatore:** CloudNativePG **1.24.2 → 1.30.2**, l'ultima release stabile (la 1.31 è in RC). La 1.24 era EOL da maggio 2025.
   - **Perché 18.7 e perché trixie:** le release note di CNPG 1.30.2 (17 novembre 2026) indicano 18.7 come immagine di default e invitano a portare i cluster esistenti per le correzioni CVE. `18.7-minimal-bullseye` non esiste e bullseye è fuori LTS; `18.7-minimal-bookworm` ha 54 HIGH, quindi la scelta è **`18.7-minimal-trixie`** (0 C / 0 H).
   - **Matrice:** l'operatore 1.30 supporta PostgreSQL **15–18** (la 14 non riceve più fix dal 12 novembre 2026) e Kubernetes 1.34–1.36.
   - **Perché minimal:** il tag semplice include Python e Barman Cloud, che il progetto non usa (i backup sono un CronJob con `pg_dump`); la variante `minimal` ha gli stessi binari PostgreSQL, `pg_basebackup`/`pg_rewind` compresi, e passa da 2 CRITICAL / 21 HIGH a **0 / 0**.
-  - **Cascata gestita:** i client `pg_dump`/`pg_restore` devono essere almeno della major del server, quindi il CronJob di backup, `scripts/verify_backup.sh` e `make test-pg` sono passati a `postgres:18-alpine` (fissato per digest). Con un client 16 il dump da un server 18 fallisce.
+  - **Cascata gestita:** i client `pg_dump`/`pg_restore` devono essere almeno della major del server. Il CronJob di backup usa ora l'immagine CNPG minimal (`ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie`, 0C/0H). I soli punti che mantengono `postgres:18-alpine` sono locali: `scripts/verify_backup.sh` e `make test-pg` (server PG temporaneo, non nel cluster).
   - **Verificato a runtime:** il salto di major 16 → 18 è avvenuto ricreando il cluster (deploy distruttivo): CNPG non fa upgrade di major in-place. Il passaggio 18.4 → 18.7 è invece un **rolling update** sul cluster esistente, senza migrazioni: entrambe le istanze su PostgreSQL 18.7, cluster `2/2` sano, conteggi invariati (15 utenti / 12 pazienti / 6912 letture), `make verify-db-roles`, `make verify-backup` (parità righe 100%, manomissione rifiutata), `make test-endpoint` e `make verify-netpol` (`allow_fail=0`, `deny_fail=0`) verdi.
   - **Residuo:** 8 MEDIUM / 124 LOW nella minimal, pacchetti Debian marcati *not fixed*.
-- **Redis.** La CRITICAL è in zlib. Un digest più recente di `redis:7.4-alpine` dovrebbe includere la correzione.
+- **Redis 7.4 → 8 (9 dicembre 2026).** `redis:7.4-alpine` (1C/10H: zlib CRITICAL, 9 HIGH OpenSSL, 1 HIGH busybox) sostituita con `redis:8-alpine` (0C/1H: solo busybox CVE-2026-140044, fix disponibile in 1.37.0-r31). Redis 8 mantiene compatibilità con ACL, TLS e tutti i comandi usati dal progetto (`rpush`, `lpop`, `get`, `mget`, `incr`, `incrby`, `expire`, `multi`, `exec`, `ping`).
 
-Queste immagini sono comunque raggiungibili solo dall'interno del cluster, con NetworkPolicy *default-deny*, TLS interno e autenticazione. Fa eccezione il controller Ingress, che è il punto esposto all'esterno ed è quindi **la priorità più alta** tra le azioni future.
+Queste immagini sono comunque raggiungibili solo dall'interno del cluster, con NetworkPolicy *default-deny*, TLS interno e autenticazione. Il controller Ingress è il punto esposto all'esterno: dopo la migrazione al controller F5 (0 C / 3 H) le HIGH residue sono non correggibili a monte o in attesa dell'aggiornamento della base Alpine da parte del vendor.
 
 ---
 

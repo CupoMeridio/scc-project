@@ -21,7 +21,7 @@ apply_tagged() {
   sed "s/:1\.0\.0/:${IMAGE_TAG}/g" "$1" | kubectl apply -f -
 }
 
-for cmd in docker kubectl kind openssl patch sha256sum; do
+for cmd in docker kubectl kind openssl sha256sum; do
   if ! command -v "$cmd" &>/dev/null; then
     echo "[-] Errore: il comando '$cmd' non è presente nel PATH. Installare i prerequisiti elencati nel README (sezione prerequisiti)." >&2
     exit 1
@@ -49,25 +49,28 @@ kind load docker-image "diabetes-saas-api:${IMAGE_TAG}" --name "$CLUSTER_NAME"
 kind load docker-image "diabetes-frontend:${IMAGE_TAG}" --name "$CLUSTER_NAME"
 kind load docker-image "diabetes-trainer:${IMAGE_TAG}" --name "$CLUSTER_NAME"
 
-echo "[+] Step 4: Verifica checksum vendor Ingress NGINX v1.15.1 + patch KinD (V7)..."
-sha256sum -c k8s/vendor/ingress-nginx-controller-v1.15.1.yaml.sha256
-TMP_ING=$(mktemp)
-patch -s -o "$TMP_ING" k8s/vendor/ingress-nginx-controller-v1.15.1.yaml < k8s/vendor/kind-ingress-ready.patch
-kubectl apply -f "$TMP_ING"
-rm -f "$TMP_ING"
-# 600s e non 180s: la creazione del Secret di admission del webhook + il pull dell'immagine
-# del controller superano spesso i 3 minuti, e il wait falliva con "timed out waiting for the
-# condition" a deploy altrimenti riuscito.
-kubectl wait --namespace ingress-nginx --for=condition=ready pod --selector=app.kubernetes.io/component=controller --timeout=600s
-
-kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge \
-  -p '{"data":{"allow-snippet-annotations":"false","server-tokens":"false","limit-req-status-code":"429","limit-conn-status-code":"429"}}'
-SNIPPETS=$(kubectl get cm ingress-nginx-controller -n ingress-nginx -o jsonpath='{.data.allow-snippet-annotations}')
-if [ "$SNIPPETS" != "false" ]; then
-  echo "[-] allow-snippet-annotations atteso 'false', trovato '${SNIPPETS:-vuoto}'." >&2
+echo "[+] Step 4: Verifica checksum vendor F5 NGINX Ingress Controller 5.8.1-alpine..."
+sha256sum -c k8s/vendor/nginx-ingress-f5-v5.8.1.yaml.sha256
+kubectl apply -f k8s/vendor/nginx-ingress-f5-v5.8.1.yaml
+# 600s: il pull dell'immagine del controller su KinD supera spesso i 3 minuti.
+kubectl wait --namespace nginx-ingress --for=condition=ready pod \
+  --selector=app.kubernetes.io/name=nginx-ingress --timeout=600s
+# Verifica hardening: -enable-snippets=false nel Deployment, server-tokens nella ConfigMap.
+SNIPPETS=$(kubectl get deployment nginx-ingress-controller -n nginx-ingress \
+  -o jsonpath='{.spec.template.spec.containers[0].args}' 2>/dev/null || true)
+if echo "$SNIPPETS" | grep -q -- "-enable-snippets=false"; then
+  echo "[✓] -enable-snippets=false confermato negli arg del controller F5."
+else
+  echo "[-] -enable-snippets=false non trovato negli arg del Deployment." >&2
   exit 1
 fi
-echo "[✓] allow-snippet-annotations=false confermato sulla ConfigMap del controller."
+SERVER_TOKENS=$(kubectl get cm nginx-ingress -n nginx-ingress -o jsonpath='{.data.server-tokens}' 2>/dev/null || true)
+if [ "$SERVER_TOKENS" = "false" ]; then
+  echo "[✓] server-tokens=false confermato sulla ConfigMap del controller F5."
+else
+  echo "[-] server-tokens=false atteso, trovato '${SERVER_TOKENS:-vuoto}'." >&2
+  exit 1
+fi
 
 # metrics-server per Automated Scaling Listener (HPA) su ML e Clinical
 kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml

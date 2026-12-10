@@ -16,7 +16,7 @@ apiVersion: kind.x-k8s.io/v1alpha4
 # VERSIONE KUBERNETES PINNATA PER DIGEST su ogni nodo: kind usa per default la versione del
 # binario installato, quindi un aggiornamento di kind cambierebbe silenziosamente il cluster.
 # v1.34.11 e' la scelta perche' rientra nella matrice supportata da CloudNativePG 1.30.x
-# (1.34-1.36) ed e' compatibile con l'Ingress NGINX v1.15.1 pinnato in k8s/vendor/.
+# (1.34-1.36) ed e' compatibile con l'F5 NGINX Ingress Controller 5.8.1-alpine pinnato in k8s/vendor/.
 # Digest ufficiale da: https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0
 # Richiede kind >= v0.33 (verifica fatta con 0.33.0; il binario 0.25 non conosce Kubernetes 1.34).
 nodes:

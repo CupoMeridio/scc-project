@@ -16,7 +16,7 @@ must meet the one-second response time requirement.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=\linewidth,height=0.92\textheight,keepaspectratio]{attach/arch.pdf}
+\includegraphics[width=\linewidth,height=0.92\textheight,keepaspectratio]{attach/arch_v2.png}
 \caption{Logical cloud architecture of the glucose forecasting service.}
 \label{fig:architecture}
 \end{figure}
@@ -44,18 +44,18 @@ internal zones, allowing only the connections required by the system.
 \rowcolor{accent}
 \tablehead{Zone} & \tablehead{Content} & \tablehead{Reachable from} \\
 \midrule
-DMZ                       & load balancer, CGM ingestion queue
+DMZ                       & load balancer, web front-end (static pages), CGM ingestion endpoint
                           & Internet, through the external firewall \\
 Identity                  & IAM
-                          & load balancer only \\
-Application               & stateless services and ingestion worker
+                          & load balancer; diabetologist service, only to create patient accounts \\
+Application               & stateless services, ingestion queue and ingestion worker
                           & DMZ, through the internal firewall \\
 Data                      & encrypted and replicated storage devices
-                          & application zone \\
-Training                  & pseudonymized copy, training batch
-                          & nobody (receives exports, publishes models) \\
+                          & application zone; training zone, read-only on the pseudonymized view and to publish models \\
+Training                  & training batch
+                          & nobody \\
 Management and monitoring & hardened images, failover, scaling, SLA and
-                            audit monitors
+                            audit monitors, promotion of new models
                           & administrators \\
 \bottomrule
 \end{tabularx}

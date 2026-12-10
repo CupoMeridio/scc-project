@@ -12,13 +12,14 @@ The main steps of the prediction process are shown in
 
 \begin{enumerate}
 \item The patient enters the carbohydrate amount of the meal.
-\item The load balancer contacts the IAM to verify the user's identity
-and role.
+\item The load balancer has the IAM check the user's token, issued at
+login, which states the identity and the role.
 \item Based on the result, the patient is forwarded to the patient service.
-\item The patient service retrieves the most recent glucose readings
-from the time series.
-\item It then sends the glucose window, together with the carbohydrate
-amount, to the prediction service.
+\item The patient service retrieves the most recent glucose readings and
+insulin records from the time series. If they are missing or too old, no forecast is
+requested and the patient is told that the outcome is not available.
+\item It then sends the glucose window and the insulin records, together with
+the carbohydrate amount, to the prediction service.
 \item The prediction service returns the glucose forecast at thirty minutes.
 \item The meal information and the forecast are stored in the relational
 database. A flag is also added for the doctor if hyperglycemia or
@@ -27,17 +28,19 @@ hypoglycemia is predicted.
 \end{enumerate}
 
 To stay within one second, the model is loaded from the repository only when
-an instance starts or when a new version is published, never during a request. 
+an instance starts or when a new version is published, never during a request,
+and the token check of step 2 is a light operation that does not read the
+stored credentials.
 
 
 \section{Ingestion of the glucose readings}
 \label{sec:flow-ingestion}
 
-In a real deployment, the sensors of about 50 000 patients generate around 10 000 samples per minute. The CGM ingestion component in the DMZ places each sample in a queue before storing it. The ingestion workers then take the samples from the queue and write them to the time series. If the storage slows down or a worker fails, the samples simply remain in the queue until they can be processed. This prevents data loss and keeps the ingestion process separate from the prediction path.
+In a real deployment, the devices of about 50 000 patients generate around 10 000 samples per minute, each with the latest glucose reading and the insulin delivered by the pump, around the clock and not only during the service window. In this project the sensors are simulated by replaying the dataset, and the simulator follows the same path as a real device. Each sample carries the signed token of the device that sent it. The CGM ingestion endpoint in the DMZ checks the token and places each valid sample in a queue in the application zone, so that no health data is kept in the DMZ. The ingestion workers then take the samples from the queue, check that the device is still associated with the patient, and write them to the time series. If the storage slows down or a worker fails, the samples simply remain in the queue until they can be processed. This prevents data loss and keeps the ingestion process separate from the prediction path.
 
 \section{Doctor access}
 
-The doctor accesses the system through the diabetologist service and can only view the patients assigned to them. The service retrieves patient information, flags and forecasts from the relational database, as well as the measured glucose values from the time series. This gives the doctor the possibility to compare the forecasts with the actual readings. The doctor can also manage diets and interventions and register new patients. All accesses to health data are recorded by the audit monitor.
+The doctor accesses the system through the diabetologist service and can only view the patients assigned to them. The service retrieves patient information, flags and forecasts from the relational database, as well as the measured glucose values from the time series. This gives the doctor the possibility to compare the forecasts with the actual readings. The doctor can also manage diets, target ranges and interventions, and register new patients: in that case the service asks the IAM to create the patient's account and associates the patient's CGM device. All accesses to health data are recorded by the audit monitor.
 
 \section{Manager access}
 
@@ -45,9 +48,16 @@ The manager reaches only the manager service. It provides the aggregated view, w
 
 \section{Training and publication of a new model}
 
-The data zone periodically exports a pseudonymized copy of the data to the
-training zone. The training batch runs periodically on this copy to update
-the unified global model and publishes the new model version in the model
-repository (newly registered patients do not require per-patient retraining).
-The prediction instances load the new version one at a time, while the others
-keep serving, so the service remains available during the update.
+The training batch runs periodically, at night, and reads the pseudonymized
+view of the data through a read-only account. It uses these data to update
+the single global model shared by all patients, and publishes the new model
+version, with its signed checksum, in the model repository. No model is ever
+trained for a single patient, so a newly registered patient does not wait for
+any training. A published version is not used until an operator, after
+checking the result of the quality check, promotes it from the management
+zone. The training zone has no permission on the running services, so a
+compromised training process cannot put a model into service. After the
+promotion, the prediction instances load the new version one at a time,
+while the others keep serving, so the service remains available during the
+update; if the new version turns out to be worse, the previous one can be
+restored in the same way.

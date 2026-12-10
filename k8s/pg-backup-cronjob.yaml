@@ -48,9 +48,9 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: pgdump
-              # pg_dump deve essere della stessa major o piu' recente del server (18.7): un
-              # client 16 non puo' fare dump da un server 18.
-              image: postgres:18-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411
+              # pg_dump 18.7 dall'immagine CNPG minimal (0C/0H Docker Scout): stessa major del server,
+              # nessuna CVE critica/alta a differenza di postgres:18-alpine (4C/30H da Go stdlib in gosu).
+              image: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie@sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9
               command:
                 - sh
                 - -c

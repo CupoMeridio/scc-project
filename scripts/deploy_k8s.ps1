@@ -56,32 +56,29 @@ kind load docker-image "diabetes-saas-api:$ImageTag" --name $ClusterName
 kind load docker-image "diabetes-frontend:$ImageTag" --name $ClusterName
 kind load docker-image "diabetes-trainer:$ImageTag" --name $ClusterName
 
-Write-Host "[+] Step 4: Verifica checksum vendor Ingress NGINX v1.15.1 + patch KinD (V7)..." -ForegroundColor Yellow
-$expectedHash = (Get-Content -Raw "k8s/vendor/ingress-nginx-controller-v1.15.1.yaml.sha256").Trim().Split()[0].ToLower()
-$actualHash = (Get-FileHash -Algorithm SHA256 "k8s/vendor/ingress-nginx-controller-v1.15.1.yaml").Hash.ToLower()
+Write-Host "[+] Step 4: Verifica checksum vendor F5 NGINX Ingress Controller 5.8.1-alpine..." -ForegroundColor Yellow
+$expectedHash = (Get-Content -Raw "k8s/vendor/nginx-ingress-f5-v5.8.1.yaml.sha256").Trim().Split()[0].ToLower()
+$actualHash = (Get-FileHash -Algorithm SHA256 "k8s/vendor/nginx-ingress-f5-v5.8.1.yaml").Hash.ToLower()
 if ($actualHash -ne $expectedHash) {
-    Write-Error "Checksum vendor Ingress NGINX non valido ($actualHash != $expectedHash)."
+    Write-Error "Checksum vendor F5 NGINX non valido ($actualHash != $expectedHash)."
     exit 1
 }
-$patchedIngress = Join-Path ([System.IO.Path]::GetTempPath()) "ingress-nginx-patched.yaml"
-if (Get-Command patch -ErrorAction SilentlyContinue) {
-    cmd /c "patch -s -o `"$patchedIngress`" k8s\vendor\ingress-nginx-controller-v1.15.1.yaml < k8s\vendor\kind-ingress-ready.patch"
-    kubectl apply -f $patchedIngress
-    Remove-Item -Path $patchedIngress -Force -ErrorAction SilentlyContinue
-} else {
-    Write-Warning "Comando 'patch' assente su PATH Windows: uso k8s/vendor/ingress-nginx-controller-v1.15.1.yaml con patch manuale controller."
-    kubectl apply -f k8s/vendor/ingress-nginx-controller-v1.15.1.yaml
-}
-# 600s e non 180s: admission webhook + pull dell'immagine del controller superano i 3 minuti.
-kubectl wait --namespace ingress-nginx --for=condition=ready pod --selector=app.kubernetes.io/component=controller --timeout=600s
+kubectl apply -f k8s/vendor/nginx-ingress-f5-v5.8.1.yaml
+# 600s: il pull dell'immagine del controller su KinD supera spesso i 3 minuti.
+kubectl wait --namespace nginx-ingress --for=condition=ready pod --selector=app.kubernetes.io/name=nginx-ingress --timeout=600s
 
-$patchJson = '{"data":{"allow-snippet-annotations":"false","server-tokens":"false","limit-req-status-code":"429","limit-conn-status-code":"429"}}'
-kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge -p $patchJson
-$snippets = kubectl get cm ingress-nginx-controller -n ingress-nginx -o jsonpath='{.data.allow-snippet-annotations}'
-if ($snippets -ne "false") {
-    Write-Error "allow-snippet-annotations atteso 'false', trovato '$snippets'. Deploy interrotto."
+# Verifica hardening: -enable-snippets=false nel Deployment, server-tokens nella ConfigMap.
+$deployArgs = kubectl get deployment nginx-ingress-controller -n nginx-ingress -o jsonpath='{.spec.template.spec.containers[0].args}' 2>$null
+if ($deployArgs -notmatch "-enable-snippets=false") {
+    Write-Error "-enable-snippets=false non trovato negli arg del Deployment F5."
     exit 1
 }
+$serverTokens = kubectl get cm nginx-ingress -n nginx-ingress -o jsonpath='{.data.server-tokens}' 2>$null
+if ($serverTokens -ne "false") {
+    Write-Error "server-tokens=false atteso, trovato '$serverTokens'. Deploy interrotto."
+    exit 1
+}
+Write-Host "[ok] Hardening F5 verificato: -enable-snippets=false, server-tokens=false." -ForegroundColor Green
 
 kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
 kubectl -n kube-system patch deployment metrics-server --type=json -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]' 2>$null | Out-Null

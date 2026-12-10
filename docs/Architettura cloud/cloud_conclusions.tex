@@ -4,12 +4,61 @@
 \chapter{Conclusions}
 \label{ch:conclusions}
 
+\section{Traceability}
+
+\Cref{tab:traceability} links each component of the functional architecture
+to the cloud mechanisms that implement it and to the requirements it
+satisfies (identifiers from the functional architecture document).
+
+\begin{table}[H]
+\centering
+\small
+\rowcolors{2}{white}{softgrey}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.2cm} Y >{\raggedright\arraybackslash}p{3.4cm}}
+\toprule
+\rowcolor{accent}
+\tablehead{Functional component} & \tablehead{Cloud mechanisms} & \tablehead{Requirements} \\
+\midrule
+Access control         & load balancer, replicated IAM issuing and checking signed tokens, token verified again by each service
+                       & RF01, RF02, RNF08, RNF14 \\
+Patient service        & stateless patient service in the application zone, automated scaling
+                       & RF03, RF05--RF08, RNF01, RNF07 \\
+Prediction service     & stateless prediction service with the model in memory, model integrity check
+                       & RF05, RF20, RNF01, RNF02 \\
+Diabetologist service  & stateless diabetologist service, assignment check, audit monitor
+                       & RF09--RF15, RF21, RNF08, RNF12 \\
+Center Manager service & manager service reading only the aggregated view
+                       & RF16--RF18, RNF09 \\
+Service monitoring     & SLA monitor
+                       & RF18, RNF01, RNF05, RNF06 \\
+CGM sensor             & external device (simulated by replaying the dataset), device authentication
+                       & RF04 \\
+Ingestion              & CGM ingestion endpoint in the DMZ checking the device token, ingestion queue and workers in the application zone
+                       & RF04, RNF04 \\
+Data archive           & time series, relational database, aggregated view; encryption at rest, replication, backup
+                       & RF03--RF18, RNF04, RNF09, RNF11 \\
+Model repository       & versioned model repository with signed checksums
+                       & RF19, RNF10 \\
+Offline training       & isolated training zone, read-only pseudonymized view, training batch, promotion by an operator
+                       & RF19, RF20, RNF13 \\
+\bottomrule
+\end{tabularx}
+\caption{Traceability from the functional components to the cloud mechanisms.}
+\label{tab:traceability}
+\end{table}
+
+\section{Summary and next phase}
+
 The architecture separates the system into zones protected by two firewalls,
 isolates the identities and the training data, keeps the services stateless so
 that they can be balanced and scaled, and treats the requests of the users and
-the samples of the sensors on two different paths. Redundancy and automatic
-recovery remove the single points of failure required by the SLA.
+the samples of the sensors on two different paths. Every component that holds
+state is replicated, the storage replicas are promoted automatically, and
+backups protect against the errors that replicas would copy.
 
 The next phase will choose the concrete technologies for each mechanism, fix
-the scaling thresholds with a stress test, and scan the images for critical
-and high vulnerabilities.
+the scaling thresholds with a stress test, and scan the images for
+vulnerabilities. It will also have to state clearly the limits of the
+environment used for the demonstration, which may not offer the same
+redundancy as a production deployment (for example, a cluster with a single
+control node, as required by the assignment).
