@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="980" viewBox="0 0 1400 980" font-family="DejaVu Sans, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#3D5A80"/>
+    </marker>
+    <style>
+      .t{font-size:14px;fill:#1d2733}
+      .s{font-size:12px;fill:#44505e}
+      .h{font-size:15px;font-weight:bold;fill:#1d2733}
+      .ns{font-size:13px;font-weight:bold;fill:#3D5A80}
+      .box{fill:#ffffff;stroke:#3D5A80;stroke-width:1.4}
+      .ln{fill:none;stroke:#3D5A80;stroke-width:1.6;marker-end:url(#a)}
+      .dl{fill:none;stroke:#3D5A80;stroke-width:1.6;stroke-dasharray:6 4;marker-end:url(#a)}
+    </style>
+  </defs>
+  <rect width="1400" height="980" fill="#ffffff"/>
+
+  <!-- ============ PHYSICAL VIEW ============ -->
+  <text x="20" y="28" class="h">Physical view: KinD cluster on Docker Desktop (Kubernetes 1.34)</text>
+  <rect x="20" y="45" width="440" height="130" rx="8" fill="#E3EAF3" stroke="#3D5A80" stroke-width="1.6"/>
+  <text x="40" y="75" class="h">Control node</text>
+  <text x="40" y="105" class="t">API server · scheduler · controller manager · etcd</text>
+  <text x="40" y="135" class="t">NGINX Ingress Controller</text>
+  <text x="40" y="157" class="s">bound to host ports 80 and 443 · no application pods</text>
+
+  <rect x="480" y="45" width="440" height="130" rx="8" fill="#F3F5F8" stroke="#3D5A80" stroke-width="1.6"/>
+  <text x="500" y="75" class="h">Worker node 1</text>
+  <text x="500" y="105" class="t">application pods</text>
+  <text x="500" y="135" class="s">replicas of each service spread over the two workers</text>
+  <text x="500" y="157" class="s">by anti-affinity rules</text>
+
+  <rect x="940" y="45" width="440" height="130" rx="8" fill="#F3F5F8" stroke="#3D5A80" stroke-width="1.6"/>
+  <text x="960" y="75" class="h">Worker node 2</text>
+  <text x="960" y="105" class="t">application pods</text>
+  <text x="960" y="135" class="s">if one worker fails, every service keeps at least</text>
+  <text x="960" y="157" class="s">one running replica on the other</text>
+
+  <line x1="20" y1="232" x2="1380" y2="232" stroke="#b8c2ce" stroke-dasharray="4 4"/>
+  <text x="20" y="262" class="h">Logical view: namespaces (zones) and allowed flows</text>
+
+  <!-- ============ EXTERNAL ============ -->
+  <rect x="20" y="440" width="150" height="80" rx="6" class="box"/>
+  <text x="95" y="467" class="t" text-anchor="middle">Users</text>
+  <text x="95" y="487" class="s" text-anchor="middle">patient · doctor</text>
+  <text x="95" y="504" class="s" text-anchor="middle">center manager</text>
+  <text x="20" y="545" class="s">HTTPS from the browser;</text>
+  <text x="20" y="562" class="s">the patient's channel also</text>
+  <text x="20" y="579" class="s">carries the CGM samples</text>
+  <text x="20" y="596" class="s">(simulated, OhioT1DM)</text>
+  <rect x="20" y="888" width="150" height="55" rx="6" class="box"/>
+  <text x="95" y="912" class="t" text-anchor="middle">Administrator</text>
+  <text x="95" y="931" class="s" text-anchor="middle">management zone</text>
+
+  <!-- ============ NAMESPACES ============ -->
+  <!-- nginx-ingress -->
+  <rect x="195" y="370" width="160" height="260" rx="8" fill="#E3EAF3" stroke="#3D5A80" stroke-dasharray="5 3"/>
+  <text x="205" y="390" class="ns">nginx-ingress</text>
+  <rect x="210" y="400" width="130" height="200" rx="6" class="box"/>
+  <text x="275" y="470" class="t" text-anchor="middle">NGINX</text>
+  <text x="275" y="490" class="t" text-anchor="middle">gateway</text>
+  <text x="275" y="518" class="s" text-anchor="middle">TLS · rate limits</text>
+  <text x="275" y="535" class="s" text-anchor="middle">IAM sub-request</text>
+  <text x="275" y="552" class="s" text-anchor="middle">size limits</text>
+
+  <!-- dmz -->
+  <rect x="400" y="285" width="220" height="175" rx="8" fill="#FDF1E4" stroke="#3D5A80" stroke-dasharray="5 3"/>
+  <text x="410" y="305" class="ns">dmz</text>
+  <rect x="420" y="315" width="180" height="45" rx="6" class="box"/>
+  <text x="510" y="343" class="t" text-anchor="middle">Web front-end</text>
+  <rect x="420" y="390" width="180" height="50" rx="6" class="box"/>
+  <text x="510" y="411" class="t" text-anchor="middle">Ingestion endpoint</text>
+  <text x="510" y="429" class="s" text-anchor="middle">checks device token</text>
+
+  <!-- identity -->
+  <rect x="400" y="520" width="220" height="175" rx="8" fill="#EDE7F6" stroke="#3D5A80" stroke-dasharray="5 3"/>
+  <text x="410" y="540" class="ns">identity</text>
+  <rect x="420" y="550" width="180" height="45" rx="6" class="box"/>
+  <text x="510" y="578" class="t" text-anchor="middle">IAM</text>
+  <rect x="420" y="625" width="180" height="50" rx="6" class="box"/>
+  <text x="510" y="646" class="t" text-anchor="middle">Identity store</text>
+  <text x="510" y="664" class="s" text-anchor="middle">revocations, counters</text>
+
+  <!-- app -->
+  <rect x="660" y="285" width="300" height="410" rx="8" fill="#E6F2EA" stroke="#3D5A80" stroke-dasharray="5 3"/>
+  <text x="670" y="305" class="ns">app</text>
+  <rect x="680" y="318" width="260" height="45" rx="6" class="box"/>
+  <text x="810" y="346" class="t" text-anchor="middle">Patient service (HPA 2–4)</text>
+  <rect x="680" y="390" width="260" height="45" rx="6" class="box"/>
+  <text x="810" y="418" class="t" text-anchor="middle">Prediction service (HPA 3–6)</text>
+  <rect x="680" y="455" width="260" height="40" rx="6" class="box"/>
+  <text x="810" y="480" class="t" text-anchor="middle">Doctor service</text>
+  <rect x="680" y="505" width="260" height="40" rx="6" class="box"/>
+  <text x="810" y="530" class="t" text-anchor="middle">Manager service</text>
+  <rect x="680" y="565" width="260" height="40" rx="6" class="box"/>
+  <text x="810" y="590" class="t" text-anchor="middle">Ingestion queue (Redis)</text>
+  <rect x="680" y="635" width="260" height="40" rx="6" class="box"/>
+  <text x="810" y="660" class="t" text-anchor="middle">Ingestion worker</text>
+
+  <!-- data -->
+  <rect x="1000" y="285" width="380" height="250" rx="8" fill="#FBE9EC" stroke="#3D5A80" stroke-dasharray="5 3"/>
+  <text x="1010" y="305" class="ns">data</text>
+  <rect x="1020" y="315" width="340" height="95" rx="6" class="box"/>
+  <text x="1190" y="338" class="t" text-anchor="middle">PostgreSQL (CloudNativePG)</text>
+  <text x="1190" y="358" class="s" text-anchor="middle">primary + synchronous standby</text>
+  <text x="1190" y="377" class="s" text-anchor="middle">one role per service</text>
+  <text x="1190" y="396" class="s" text-anchor="middle">aggregated and pseudonymized views</text>
+  <rect x="1020" y="450" width="150" height="60" rx="6" class="box"/>
+  <text x="1095" y="475" class="t" text-anchor="middle">Model repository</text>
+  <text x="1095" y="495" class="s" text-anchor="middle">signed versions</text>
+  <rect x="1230" y="450" width="130" height="60" rx="6" class="box"/>
+  <text x="1295" y="475" class="t" text-anchor="middle">Backup</text>
+  <text x="1295" y="495" class="s" text-anchor="middle">03:00, encrypted</text>
+
+  <!-- training -->
+  <rect x="1000" y="575" width="380" height="120" rx="8" fill="#FFF8DC" stroke="#3D5A80" stroke-dasharray="5 3"/>
+  <text x="1010" y="595" class="ns">training</text>
+  <rect x="1020" y="610" width="340" height="60" rx="6" class="box"/>
+  <text x="1190" y="635" class="t" text-anchor="middle">Training job (CronJob, weekly)</text>
+  <text x="1190" y="655" class="s" text-anchor="middle">champion vs challenger, publishes signed version</text>
+
+  <!-- management -->
+  <rect x="1000" y="775" width="380" height="185" rx="8" fill="#EEF0F3" stroke="#3D5A80" stroke-dasharray="5 3"/>
+  <text x="1010" y="795" class="ns">monitoring · cnpg-system · kube-system</text>
+  <rect x="1020" y="810" width="160" height="50" rx="6" class="box"/>
+  <text x="1100" y="840" class="t" text-anchor="middle">SLA monitor</text>
+  <rect x="1200" y="810" width="160" height="50" rx="6" class="box"/>
+  <text x="1280" y="840" class="t" text-anchor="middle">CNPG operator</text>
+  <rect x="1020" y="885" width="160" height="50" rx="6" class="box"/>
+  <text x="1100" y="915" class="t" text-anchor="middle">Metrics server</text>
+
+  <!-- ============ FLOWS ============ -->
+  <path class="ln" d="M170,470 L208,470"/>
+  <path class="dl" d="M170,505 L208,505"/>
+  <!-- gateway to services -->
+  <path class="ln" d="M340,410 L418,340"/>
+  <path class="ln" d="M340,430 L418,415"/>
+  <path class="ln" d="M340,580 L418,575"/>
+  <text x="352" y="604" class="s">auth</text>
+  <path class="ln" d="M340,505 L658,505"/>
+  <text x="360" y="495" class="s">patient · doctor · center manager routes</text>
+  <!-- ingestion to queue -->
+  <path class="ln" d="M600,415 L648,415 L648,585 L678,585"/>
+  <!-- inside app -->
+  <path class="ln" d="M810,363 L810,388"/>
+  <path class="ln" d="M810,605 L810,633"/>
+  <!-- app to identity store -->
+  <path class="ln" d="M658,650 L602,650"/>
+  <!-- app to PostgreSQL -->
+  <path class="ln" d="M960,340 L1018,340"/>
+  <!-- IAM to PostgreSQL -->
+  <path class="ln" d="M600,572 L632,572 L632,740 L972,740 L972,382 L1018,382"/>
+  <text x="680" y="732" class="s">IAM → accounts</text>
+  <!-- prediction to model repository -->
+  <path class="ln" d="M940,412 L988,412 L988,480 L1018,480"/>
+  <!-- backup and training -->
+  <path class="ln" d="M1295,450 L1295,412"/>
+  <path class="ln" d="M1200,608 L1200,412"/>
+  <text x="1206" y="560" class="s">pseudonymized view</text>
+  <path class="ln" d="M1095,608 L1095,512"/>
+  <text x="1101" y="560" class="s">publish</text>
+  <!-- SLA probe from outside -->
+  <path class="dl" d="M1018,835 L275,835 L275,602"/>
+  <text x="560" y="827" class="s">SLA monitor measures the prediction path through the gateway</text>
+  <!-- operator promotion -->
+  <path class="dl" d="M170,915 L998,915"/>
+  <text x="400" y="907" class="s">manual promotion and rollback of model versions</text>
+</svg>

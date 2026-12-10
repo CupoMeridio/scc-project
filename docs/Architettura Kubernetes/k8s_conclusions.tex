@@ -1,0 +1,46 @@
+% =====================================================================
+%  k8s_conclusions.tex
+% =====================================================================
+\chapter{Conclusions}
+\label{ch:conclusions}
+
+This document completed the design of the service by mapping every component
+and mechanism of the cloud architecture onto containers, Kubernetes objects
+and the NGINX gateway. \Cref{tab:trace-k8s} extends the traceability of the
+previous documents down to the objects of the cluster.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\rowcolors{2}{white}{softgrey}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{3.4cm} Y}
+\toprule
+\rowcolor{accent}
+\tablehead{Requirement} & \tablehead{Cloud mechanism} & \tablehead{Kubernetes implementation} \\
+\midrule
+Forecast before a meal & prediction service, model in memory & Deployment with 3--6 replicas, HPA, ONNX Runtime \\
+Data from the device   & ingestion endpoint and queue & Deployment in the DMZ, Redis queue, ingestion worker \\
+Separate roles         & separate services and IAM & one Deployment per role, authentication sub-request on every route, database roles \\
+Statistics for the center manager & aggregated view & materialized views readable only by the role of the manager service \\
+Offline training       & isolated training zone & weekly CronJob, pseudonymized view, signed model versions \\
+Model update without interruption & versioned model repository & rolling update with \texttt{maxUnavailable: 0} \\
+Response time          & elastic scaling & HPA, stress test with \texttt{wrk} \\
+Availability and fault duration & replication, failover & replicas on two workers, PDB, probes, CloudNativePG standby \\
+Confidentiality        & TLS, firewalls & TLS on the gateway and inside the cluster, default-deny network policies \\
+Protection from DoS    & rate limits, queue & NGINX rate limits, limits per user and per device \\
+Software without known vulnerabilities & hardened images & Docker Scout, patches, pinned images \\
+Backup                 & encrypted backup & CronJob with encryption by public key \\
+Audit                  & append-only log & database trigger refusing updates and deletions \\
+\bottomrule
+\end{tabularx}
+\caption{Traceability from requirements to Kubernetes objects.}
+\label{tab:trace-k8s}
+\end{table}
+
+The architecture covers the tasks of the assignment and counters the main
+threats of the application identified in the cloud architecture. The
+mechanisms that need a real cloud provider or more resources than a single
+computer are stated in \cref{ch:limits}, together with the way they are
+realized in production. The next step is the implementation of this
+architecture, verified with the vulnerability scan, the stress test and the
+fault tests described in this document.

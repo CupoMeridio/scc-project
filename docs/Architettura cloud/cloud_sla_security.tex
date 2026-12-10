@@ -45,13 +45,14 @@ solutions adopted to meet the SLA requirements.
 \tablehead{SLA parameter} & \tablehead{Mechanisms and architectures} \\
 \midrule
 Availability $\geq$ 99.5\%   & active-active failover, redundant storage,
-                               at least two instances per service, IAM and ingestion queue replicated \\
+                               at least two instances per service, IAM, identity store and ingestion queue replicated,
+                               copies spread over different hosts and availability zones \\
 Outage max 30 min, avg 3 min & automatic failure detection and recovery,
                                automatic promotion of the storage replica,
                                model updates one instance at a time  \\
 Reliability $\geq$ 99.5\%    & stateless services (a failed request can be
                                repeated), queue that holds samples until stored,
-                               backups for the recovery of lost data \\
+                               backups for the recovery of lost data (RPO and RTO stated) \\
 Response time $\leq$ 1 s (99th percentile) & model in memory, short prediction path,
                                light token check by the replicated IAM,
                                dynamic horizontal scaling, SLA monitor \\
@@ -85,7 +86,7 @@ The system is exposed to different possible threat agents:
 
 \begin{table}[H]
 \centering
-\small
+\footnotesize
 \rowcolors{2}{white}{softgrey}
 \begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.8cm} Y}
 \toprule
@@ -94,19 +95,21 @@ The system is exposed to different possible threat agents:
 \midrule
 Traffic eavesdropping        & TLS on every connection, both from the Internet and between internal components, internal traffic limited to the allowed flows by the internal firewall \\
 Malicious intermediary       & TLS with server certificate verified by the client, on external and internal connections\\
-Denial of service            & external firewall, rate limiting per user, per source address and global, automated scaling,
+Denial of service            & external firewall, rate limiting per user, per source address and global (the global limit set above the peak load), automated scaling,
                                queue for the sample readings \\
 Insufficient authorization   & role-based routing on the load balancer, token verified again by each service, least privilege, check of the doctor-patient
-                               assignment, aggregated view without personal data, audit monitor \\
-Credential guessing          & limit on failed logins per account and per source address, passwords stored only as hashes \\
+                               assignment, aggregated view without personal data and without groups of fewer than five patients, audit monitor \\
+Credential guessing          & limit on failed logins per account and per source address, passwords stored only as hashes, second authentication factor for doctors, managers and administrators \\
 Session theft                & short-lived tokens, revocation at logout and when an account is disabled \\
-False sensor readings        & signed token per device, checked in the DMZ and again before storing, samples accepted only for the patient the device belongs to, rate limit per device, token revocation \\
-Model tampering              & signed checksum of every model version, quality check before publication, promotion by an operator, model refused if the signature is not valid, no permission of the training zone on the running services \\
+False sensor readings        & signed token per device, checked in the DMZ and again before storing, samples accepted only for the patient the device belongs to, rate limit per device, token revocation, device tokens with limited validity \\
+Model tampering              & signed checksum of every model version, quality check before publication, promotion by an administrator, model refused if the signature is not valid, no permission of the training zone on the running services \\
 Injection and malicious input & validation of every input on the server, no input used directly in queries or pages \\
 Vulnerable software          & hardened images, vulnerability scanning at every release, no fixable critical or high vulnerability \\
 Virtualization attack        & hardened images, each service isolated in its own instances with minimal privileges \\
 Overlapping trust boundaries & separate perimeters, two firewalls, isolated identity zone \\
-Malicious insider            & encryption at rest with separately managed keys, encrypted backups, pseudonymized training data, administrator access limited to what their role needs and recorded by the audit monitor \\
+Malicious insider            & encryption at rest with separately managed keys, encrypted backups, pseudonymized training data, administrator access limited to what their role needs, with a second authentication factor, and recorded by the audit monitor in a log copied outside their reach, immutable backup copy \\
+Re-identification from statistics & aggregated view without identifiers, no statistic on groups of fewer than five patients \\
+Loss of a data center           & copies of every component in different hosts and availability zones, automatic promotion of the replicas, encrypted backups outside the data zone \\
 \bottomrule
 \end{tabularx}
 \caption{Security threats and countermeasures.}
@@ -118,7 +121,7 @@ The most relevant threats to this architecture are \textit{denial of service} an
 The first would leave the patient without support before a meal, so
 the protection is provided at different levels through the firewall, load balancer and automatic scaling.
 
-The second could expose sensitive health data. For this reason, the user's role is checked at the entry point and again by each service, the diabetologist service verifies the patient's assignment, and all accesses are logged.
+The second could expose sensitive health data. For this reason, the user's role is checked at the entry point and again by each service, the doctor service verifies the patient's assignment, and all accesses are logged.
 
 A third threat is specific to this application: false sensor readings would
 not expose any data, but would change the outcome given to the patient before

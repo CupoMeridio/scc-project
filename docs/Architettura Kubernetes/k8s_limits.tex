@@ -1,0 +1,42 @@
+% =====================================================================
+%  k8s_limits.tex
+% =====================================================================
+\chapter{Local cluster and production}
+\label{ch:limits}
+
+The architecture of this document is designed for a production cloud. The
+service is demonstrated on a local cluster that runs on a single computer,
+which cannot reproduce some mechanisms: they need resources that a single
+computer does not have, or guarantees that only an organization and a cloud
+provider can give. These mechanisms remain part of the design.
+\Cref{tab:limits} lists them, with what happens on the local cluster and how
+they are realized in production.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\rowcolors{2}{white}{softgrey}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{4.4cm} Y}
+\toprule
+\rowcolor{accent}
+\tablehead{Mechanism} & \tablehead{On the local cluster} & \tablehead{In production} \\
+\midrule
+Control plane         & one control node, as required by the assignment & three control nodes, or a control plane managed by the provider \\
+Availability zones    & all nodes on one computer & nodes in at least two zones of the same EU region \\
+Redundant gateway     & one ingress controller, bound to the ports of the control node & several replicas behind the load balancer of the provider \\
+Highly available queue and identity store & one instance each & a primary with replicas and automatic failover \\
+Encryption at rest    & backups encrypted; database volume on the local disk & storage class with encrypted volumes \\
+Immutable backups     & encrypted backups on a volume of the cluster & a copy in object storage with immutability (write-once) \\
+Audit log out of reach of administrators & append-only in the database; a database administrator could still alter it & hash chain and copy of the log to a separate account \\
+Administrators and data & whoever administers the cluster can read the data & separation of duties, access only through audited procedures \\
+Cloud provider and GDPR & no provider: the service runs locally & EU provider with a data processing agreement (art.~28) \\
+Several diabetes centers & one center & one tenant per center, with separate data \\
+\bottomrule
+\end{tabularx}
+\caption{Mechanisms that the local cluster cannot reproduce.}
+\label{tab:limits}
+\end{table}
+
+None of these differences changes the services, the zones or the flows: they
+concern the infrastructure under the cluster or the organization around it,
+and are added in production without changing the application.

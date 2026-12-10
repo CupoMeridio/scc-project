@@ -1,0 +1,191 @@
+% =====================================================================
+%  k8s_security.tex
+% =====================================================================
+\chapter{Security of the cluster}
+\label{ch:security}
+
+The security measures follow from the nature of the application: the system
+processes health data of many patients, and its outcome influences what a
+patient eats. The cloud architecture identified as the most relevant threats
+the denial of service, which would leave patients without support before a
+meal, the insufficient authorization, which would expose health data, and the
+false sensor readings, which would alter the outcomes. This chapter shows how
+each measure is implemented, starting from the NGINX gateway, which the
+assignment requires.
+
+\section{The NGINX gateway}
+
+The \textbf{NGINX Ingress Controller} is the only entry point of the
+cluster and plays the roles of the load balancer and of the external
+firewall. Routes and security rules are declared as Kubernetes resources, and
+the insertion of arbitrary NGINX configuration (\emph{snippets}) is
+disabled: a mistake or an attacker who can edit a route cannot inject
+directives that would bypass the checks.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\rowcolors{2}{white}{softgrey}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.6cm} Y}
+\toprule
+\rowcolor{accent}
+\tablehead{Measure} & \tablehead{Implementation on the gateway} \\
+\midrule
+HTTPS only             & TLS terminated with the server certificate; every HTTP request is redirected to HTTPS; Strict-Transport-Security tells the browsers to use only HTTPS from then on \\
+Encryption to the services & the gateway connects to every service over TLS (upstream TLS), so traffic is never in clear text inside the cluster \\
+Role-based routing     & one route per service: \texttt{/api/patient}, \texttt{/api/doctor}, \texttt{/api/manager}, \texttt{/api/auth}, \texttt{/api/ingest} and \texttt{/} for the static pages; nothing else is reachable \\
+Identity and role check & on the routes of patients, doctors and the center manager, an authentication sub-request is sent to the IAM with the role required by the route; the request is forwarded only if the IAM confirms a valid, unrevoked token with that role; if the IAM does not answer, the request is refused (fail-closed) \\
+Rate limits per address & API: 10 requests/s with bursts of 50; login: 20 requests/minute; static pages: 20 requests/s; connection limits per address; requests over the limit receive status 429 \\
+Request size           & at most 1\,MB per request, and 16\,KB on the login route, so that large bodies cannot exhaust the memory of the services \\
+Security headers       & the front-end adds Content-Security-Policy (only resources of the site itself), X-Frame-Options (no embedding in other pages), X-Content-Type-Options and Referrer-Policy \\
+\bottomrule
+\end{tabularx}
+\caption{Security measures implemented with NGINX.}
+\label{tab:nginx}
+\end{table}
+
+\paragraph{Why a check at every request.} The result of the identity check
+is not kept in a cache, so the IAM is asked at every request. The check only
+verifies the signature, the expiry, the revocation and the role of the token,
+without reading the stored credentials; it takes a few milliseconds inside the
+cluster, and the IAM runs in two replicas. In exchange, a revoked token or a
+disabled account stops working immediately, instead of at the expiry of a
+cache.
+
+\paragraph{Rate limits per user.} A limit per address alone would block
+patients who share an address, as happens on mobile networks. The services
+therefore apply a second limit per user, 120 requests per minute and six
+meal declarations per minute, with counters kept in the identity store and
+shared by all replicas. The limits on the gateway stop a single source; the
+limits per user stop a single account; the global capacity is protected by
+the autoscaling and is set above the expected peak, so that a single attacker
+reaches their own limit first.
+
+\section{The internal firewall: network policies}
+
+The internal firewall of the cloud architecture is implemented with
+\textbf{network policies}. In every namespace a first policy denies all
+incoming and outgoing traffic; further policies then allow only the
+connections of \cref{tab:flows}, and the name resolution (DNS).
+
+\begin{table}[H]
+\centering
+\footnotesize
+\rowcolors{2}{white}{softgrey}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{4.2cm} >{\raggedright\arraybackslash}p{4.2cm} Y}
+\toprule
+\rowcolor{accent}
+\tablehead{From} & \tablehead{To} & \tablehead{Purpose} \\
+\midrule
+gateway                     & front-end, IAM, patient, doctor and manager services, ingestion endpoint & routing of the requests \\
+ingestion endpoint          & ingestion queue                     & samples to be stored \\
+patient service             & prediction service, PostgreSQL, identity store & forecast, data, revocations and counters \\
+doctor service       & PostgreSQL, identity store, IAM (account creation only) & data, revocations, new patients \\
+manager service             & PostgreSQL (aggregated view only), identity store & statistics \\
+IAM                         & PostgreSQL (accounts only), identity store & login, tokens \\
+ingestion worker            & ingestion queue, PostgreSQL         & storage of the samples \\
+prediction service          & model repository                    & loading of the model \\
+training job              & PostgreSQL (pseudonymized view only), model repository & training data, publication \\
+backup job                  & PostgreSQL                          & dump of the database \\
+\bottomrule
+\end{tabularx}
+\caption{Connections allowed by the network policies.}
+\label{tab:flows}
+\end{table}
+
+Network policies filter by address and port, not by content: they decide
+\emph{who} can talk to \emph{whom}. What can be done over an allowed
+connection is limited by the database roles, the token checks and TLS.
+
+\section{TLS inside the cluster}
+\label{sec:internal-tls}
+
+At deployment an \textbf{internal certificate authority} is generated, and
+every service receives a certificate signed by it. The gateway, the services,
+PostgreSQL and Redis accept only TLS connections, and every client verifies
+the certificate of the server and its name (for PostgreSQL with the mode
+\texttt{verify-full}). The certificate of the internal authority is trusted
+only by the components of the system. In this way a program that manages to
+run inside the cluster cannot read or alter the health data exchanged between
+two allowed components.
+
+\section{Database roles}
+\label{sec:db-roles}
+
+Each service connects to PostgreSQL with its own role, which has only the
+privileges it needs, down to single columns:
+
+\begin{itemize}
+    \item the \textbf{manager service} can read only the materialized views of
+          the aggregated statistics, which exclude any group of fewer than
+          five patients;
+    \item the \textbf{training job} can read only the pseudonymized view,
+          which contains no identifiers;
+    \item the \textbf{ingestion worker} can only insert samples and read the
+          association between devices and patients;
+    \item the \textbf{audit log} accepts only insertions: a trigger refuses
+          every update or deletion, even by the services that write it.
+\end{itemize}
+
+\section{Identity store}
+
+The identity store is a Redis instance separate from the ingestion queue, in
+the identity namespace. It has distinct users with different permissions:
+the IAM can read and write every key; the services can read the list of
+revoked tokens and update only the rate-limit counters. The ingestion
+endpoint, which is in the DMZ, has no access to it. If the identity store
+cannot be reached, a token whose revocation cannot be checked is refused.
+
+\section{Pods and permissions}
+
+All the namespaces of the application enforce the \texttt{restricted} level
+of the \textbf{Pod Security Standards}, and every pod declares:
+
+\begin{itemize}
+    \item execution as a non-root user, and no privilege escalation;
+    \item a read-only root file system, with writable space only where needed;
+    \item all Linux capabilities removed and the default seccomp profile,
+          which restricts the system calls a container can make;
+    \item no Kubernetes token mounted, because no service needs to talk to
+          the Kubernetes API.
+\end{itemize}
+
+Each service also has CPU and memory requests and limits, so that a service
+under attack or with a fault cannot take the resources of the others.
+
+No workload of the application has permissions on the Kubernetes API
+(RBAC). In particular, the training job can publish a model in the
+repository but cannot restart the prediction pods: the promotion is
+performed by the administrator (\cref{sec:retraining}).
+
+\section{Threats and their implementation}
+
+\Cref{tab:threat-impl} connects the threats of the cloud architecture to the
+objects that implement their countermeasures.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\rowcolors{2}{white}{softgrey}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.4cm} Y}
+\toprule
+\rowcolor{accent}
+\tablehead{Threat} & \tablehead{Implementation} \\
+\midrule
+Traffic eavesdropping, malicious intermediary & TLS on the gateway and inside the cluster, internal certificate authority, verification of the server certificate \\
+Denial of service      & rate limits and connection limits on the gateway, limits per user and per device, request size limits, autoscaling, queue for the samples \\
+Insufficient authorization & role-based routes, authentication sub-request to the IAM, token verified again by each service, doctor-patient assignment checked by the doctor service, database roles \\
+Credential guessing, session theft & login rate limit, short-lived tokens in HttpOnly cookies, revocation in the identity store \\
+False sensor readings  & device token signed by the IAM, checked by the ingestion endpoint and again by the worker, rate limit per device \\
+Model tampering        & Ed25519-signed manifest, hashes checked before loading, promotion by the administrator, no Kubernetes permissions for the training job \\
+Injection and malicious input & validation of every input in the services, parametrized queries, Content-Security-Policy on the pages \\
+Vulnerable software    & hardened images, Docker Scout at every release, pinned base images and dependencies \\
+Virtualization attack  & Pod Security \texttt{restricted}, non-root containers, no capabilities, seccomp, resource limits \\
+Overlapping trust boundaries & one namespace per zone, default-deny network policies, separate identity store \\
+Malicious insider      & encrypted backups with the private key outside the cluster, append-only audit log, separate database roles \\
+Re-identification from statistics & aggregated views without groups of fewer than five patients \\
+\bottomrule
+\end{tabularx}
+\caption{Threats of the cloud architecture and objects that implement the countermeasures.}
+\label{tab:threat-impl}
+\end{table}

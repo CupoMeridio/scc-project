@@ -25,21 +25,19 @@ Patient service        & stateless patient service in the application zone, auto
                        & RF03, RF05--RF08, RNF01, RNF07 \\
 Prediction service     & stateless prediction service with the model in memory, model integrity check
                        & RF05, RF20, RNF01, RNF02 \\
-Diabetologist service  & stateless diabetologist service, assignment check, audit monitor
+Doctor service  & stateless doctor service, assignment check, audit monitor
                        & RF09--RF15, RF21, RNF08, RNF12 \\
-Center Manager service & manager service reading only the aggregated view
+Manager service & manager service reading only the aggregated view
                        & RF16--RF18, RNF09 \\
-Service monitoring     & SLA monitor
+SLA monitor     & SLA monitor
                        & RF18, RNF01, RNF05, RNF06 \\
-CGM sensor             & external device (simulated by replaying the dataset), device authentication
-                       & RF04 \\
-Ingestion              & CGM ingestion endpoint in the DMZ checking the device token, ingestion queue and workers in the application zone
+Ingestion component    & ingestion endpoint in the DMZ checking the device token, ingestion queue and workers in the application zone; devices simulated by replaying the dataset
                        & RF04, RNF04 \\
 Data archive           & time series, relational database, aggregated view; encryption at rest, replication, backup, consent and retention
                        & RF03--RF18, RNF04, RNF09, RNF11, RNF13 \\
 Model repository       & versioned model repository with signed checksums
                        & RF19, RNF10 \\
-Offline training       & isolated training zone, read-only pseudonymized view, training batch, promotion by an operator
+Offline training       & isolated training zone, read-only pseudonymized view, training job, promotion by an administrator
                        & RF19, RF20, RNF13 \\
 \bottomrule
 \end{tabularx}

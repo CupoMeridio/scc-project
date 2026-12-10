@@ -1,0 +1,115 @@
+% =====================================================================
+%  k8s_sla.tex
+% =====================================================================
+\chapter{Service Level Agreement and stress test}
+\label{ch:sla}
+
+\section{How each objective is obtained}
+
+The cloud architecture defined the objectives of the Service Level Agreement
+and the mechanisms that reach them. \Cref{tab:sla-k8s} shows the Kubernetes
+objects that implement those mechanisms.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\rowcolors{2}{white}{softgrey}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.8cm} Y}
+\toprule
+\rowcolor{accent}
+\tablehead{Objective} & \tablehead{Implementation} \\
+\midrule
+Availability $\geq$ 99.5\% (06:00--22:00) & at least two replicas of every service, spread over the two workers by anti-affinity rules; PodDisruptionBudgets keep at least one replica running during maintenance; PostgreSQL primary and synchronous standby \\
+Reliability $\geq$ 99.5\% & readiness probes send traffic only to ready pods; the ingestion queue keeps the samples while the worker is unavailable and retries them \\
+Fault duration: max 30 min, average 3 min & liveness probes restart a stuck container within seconds; Kubernetes recreates a failed pod on the other worker; CloudNativePG promotes the standby automatically \\
+Response time: p99 $\leq$ 1\,s at 5\,000 requests/min & model kept in memory, autoscaling of the prediction service (3--6 replicas) and of the patient service (2--4 replicas) at 70\% CPU \\
+Updates without interruption & rolling updates with \texttt{maxUnavailable: 0}: a new pod must be ready before an old one is removed \\
+\bottomrule
+\end{tabularx}
+\caption{Objectives of the SLA and Kubernetes objects that implement them.}
+\label{tab:sla-k8s}
+\end{table}
+
+\section{Updating the model without interruption}
+\label{sec:rollout}
+
+When the administrator promotes a version, the pointer to the active version in
+the model repository is changed and a rolling update of the prediction
+service is started. Each new pod downloads the active version, checks its
+signature and hashes and becomes ready only after the model is loaded; only
+then is an old pod removed. At every moment at least three pods are
+answering, so the update is invisible to patients. If the new version does
+not pass the check, the new pod never becomes ready, the old pods stay in
+service, and the administrator can restore the previous version with a single
+command.
+
+\section{Plan of the stress test}
+
+The stress test, task G of the assignment, is run with \texttt{wrk} and
+verifies the objective on the response time. A Lua script makes
+\texttt{wrk} send valid requests with the cookie of an authenticated patient,
+so that every request is checked as a real one. Two paths are measured:
+
+\begin{itemize}
+    \item the \textbf{prediction service alone}, from inside the cluster, to
+          know the capacity of the model;
+    \item the \textbf{complete path} of a meal declaration, the one the SLA
+          refers to: gateway (TLS, rate limit, identity check), patient
+          service, prediction service and PostgreSQL. During this test the
+          limit per address of the gateway is raised, because all requests
+          of \texttt{wrk} come from one address; the limit per user is
+          unchanged.
+\end{itemize}
+
+Each run lasts at least 60 seconds after a warm-up, and the target load is
+5\,000 requests per minute (about 84 per second). The test reports the
+throughput, the error rate and the latency distribution, of which the 99th
+percentile is the value compared with the SLA, together with the 95th
+percentile and the mean. During the test the number of replicas chosen by the
+autoscaler is recorded.
+
+\section{Acceptance criteria}
+
+The test is passed when, on the complete path and at the target load, all the
+values of \cref{tab:wrk} are met. The prediction service alone must reach a
+much higher throughput, so that the model is never the bottleneck of the
+complete path.
+
+\begin{table}[H]
+\centering
+\small
+\rowcolors{2}{white}{softgrey}
+\begin{tabularx}{\linewidth}{Y >{\raggedleft\arraybackslash}p{4.6cm}}
+\toprule
+\rowcolor{accent}
+\tablehead{Quantity} & \tablehead{Required value} \\
+\midrule
+Throughput                      & $\geq$ 83.3 requests/s (5\,000/min) \\
+99th percentile of the latency  & $\leq$ 1\,000\,ms \\
+Error rate                      & $\leq$ 0.5\% \\
+\bottomrule
+\end{tabularx}
+\caption{Acceptance criteria of the stress test with \texttt{wrk}.}
+\label{tab:wrk}
+\end{table}
+
+If a criterion is not met, the bottleneck is found from the resource usage of
+the pods recorded during the test, and the limits of resources, the number of
+replicas or the thresholds of the autoscaler are corrected before the test is
+repeated.
+
+\section{Fault tests}
+
+The SLA also depends on what happens during faults, which are measured with
+\texttt{wrk} running in parallel:
+
+\begin{itemize}
+    \item deletion of a pod of the prediction and of the patient service;
+    \item deletion of the PostgreSQL primary, and the time until the standby
+          is promoted;
+    \item stop of a worker node;
+    \item rolling update of the prediction service with a new model version.
+\end{itemize}
+
+For each test the error rate and the time to recovery are compared with the
+limits of the SLA (30 minutes at most, 3 minutes on average).

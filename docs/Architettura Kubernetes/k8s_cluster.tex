@@ -1,0 +1,183 @@
+% =====================================================================
+%  k8s_cluster.tex
+% =====================================================================
+\chapter{Kubernetes cluster}
+\label{ch:cluster}
+
+\section{Nodes}
+
+As required by the assignment, the cluster has one control node and two
+worker nodes, created with KinD on Docker Desktop. All nodes use the same
+Kubernetes version (1.34), pinned by digest.
+
+\begin{itemize}
+    \item The \textbf{control node} runs the components of Kubernetes (API
+          server, scheduler, controller manager and etcd) and the ingress
+          controller, which receives the traffic of ports 80 and 443 of the
+          host.
+    \item The two \textbf{worker nodes} run the application. Two workers are
+          the minimum that allows the replicas of each service to be placed
+          on different nodes: if one worker fails, every service still has at
+          least one running replica on the other.
+\end{itemize}
+
+\Cref{fig:cluster} shows the nodes of the cluster (top) and, below, the
+namespaces with the flows allowed between them. The connections of each
+service are listed in detail in \cref{tab:flows}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,keepaspectratio]{attach/cluster.png}
+\caption{Nodes, namespaces and allowed flows of the Kubernetes cluster.}
+\label{fig:cluster}
+\end{figure}
+
+\section{From zones to namespaces}
+
+Each zone of the cloud architecture becomes a Kubernetes \textbf{namespace}
+(\cref{tab:namespaces}). A namespace is the unit to which Kubernetes applies
+permissions (RBAC), the pod security level and resource quotas, so placing a
+zone in its own namespace lets every rule of the zone be written once, and
+makes the network policies between zones easier to read and to check.
+
+\begin{table}[H]
+\centering
+\small
+\rowcolors{2}{white}{softgrey}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3cm} >{\raggedright\arraybackslash}p{2.6cm} Y}
+\toprule
+\rowcolor{accent}
+\tablehead{Zone} & \tablehead{Namespace} & \tablehead{Workloads} \\
+\midrule
+DMZ (gateway)    & \texttt{nginx-ingress} & NGINX Ingress Controller \\
+DMZ              & \texttt{dmz}           & web front-end, ingestion endpoint \\
+Identity         & \texttt{identity}      & IAM, identity store \\
+Application      & \texttt{app}           & patient, doctor and manager services, prediction service, ingestion queue, ingestion worker \\
+Data             & \texttt{data}          & PostgreSQL cluster, model repository, backup job \\
+Training         & \texttt{training}      & training job \\
+Management       & \texttt{monitoring}, \texttt{cnpg-system}, \texttt{kube-system} & SLA monitor, CloudNativePG operator, metrics server \\
+\bottomrule
+\end{tabularx}
+\caption{Zones of the cloud architecture and Kubernetes namespaces.}
+\label{tab:namespaces}
+\end{table}
+
+\section{Workloads}
+
+\Cref{tab:workloads} lists the workloads. The stateless services are
+\textbf{Deployments}, the periodic tasks are \textbf{CronJobs}, and the
+PostgreSQL cluster is managed by the CloudNativePG operator.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\rowcolors{2}{white}{softgrey}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.3cm} >{\raggedright\arraybackslash}p{2.4cm} >{\raggedright\arraybackslash}p{2.2cm} Y}
+\toprule
+\rowcolor{accent}
+\tablehead{Workload} & \tablehead{Kind} & \tablehead{Replicas} & \tablehead{Role} \\
+\midrule
+Web front-end            & Deployment & 2 & static pages, security headers \\
+Ingestion endpoint       & Deployment & 2 & checks the device token, puts samples in the queue \\
+IAM                      & Deployment & 2 & login, tokens, token check for the gateway, patient accounts \\
+Identity store           & Redis      & 1 (2 in production) & revoked tokens, rate-limit counters \\
+Patient service          & Deployment & 2--4 (autoscaled) & meals, outcomes, flags, history \\
+Doctor service    & Deployment & 2 & patients, trends, diets, interventions, registration \\
+Manager service          & Deployment & 2 & aggregated statistics and SLA metrics \\
+Prediction service       & Deployment & 3--6 (autoscaled) & model in memory, forecasts \\
+Ingestion queue          & Redis      & 1 (2 in production) & samples waiting to be stored \\
+Ingestion worker         & Deployment & 2 & stores samples, refreshes the aggregated view \\
+PostgreSQL               & CloudNativePG cluster & 2 (primary and standby) & relational data, time series, aggregated and pseudonymized views \\
+Model repository         & Deployment and volume & 1 & signed model versions, active version \\
+Backup                   & CronJob, 03:00 & -- & encrypted dump of the database \\
+Training job             & CronJob, weekly & -- & trains and publishes a challenger \\
+SLA monitor                & CronJob    & -- & measures the prediction path from outside \\
+\bottomrule
+\end{tabularx}
+\caption{Workloads of the cluster.}
+\label{tab:workloads}
+\end{table}
+
+The patient service and the doctor service run from the same image but
+as two separate Deployments, as in the cloud architecture. Only the patient
+service is on the prediction path, so only it is autoscaled; and a fault or
+an attack on the patient service does not give access to the data of the
+patients of all doctors, which only the doctor service can read.
+
+\section{Storage}
+
+The five logical storage devices of the cloud architecture are realized with
+fewer physical components:
+
+\begin{itemize}
+    \item \textbf{PostgreSQL} holds the relational data and the time series.
+          About 167 writes per second are well within the capacity of a
+          single PostgreSQL cluster, and keeping the measured and the
+          predicted glucose in the same database lets them be compared with a
+          simple query. The \textbf{aggregated view} and the
+          \textbf{pseudonymized view} are views of the same database, each
+          readable only by a dedicated role (\cref{sec:db-roles}). The cluster
+          has a primary and a standby with synchronous replication: a write is
+          confirmed only when the standby has it, so the failure of the
+          primary loses no data, and the CloudNativePG operator promotes the standby
+          automatically.
+    \item The \textbf{model repository} stores the versions on a persistent
+          volume, each in its own immutable directory, with a pointer to the
+          active version.
+    \item \textbf{Redis} holds the ingestion queue and, in a separate
+          instance, the identity store.
+\end{itemize}
+
+In production the time series can be moved to a dedicated store, for example
+with TimescaleDB, without changing the services, which access it through the
+same interface.
+
+\section{Configuration and secrets}
+
+Configuration that is not secret is passed to the containers as environment
+variables. Passwords and keys are \textbf{Kubernetes Secrets}, mounted only
+into the pods that need them:
+
+\begin{itemize}
+    \item the passwords of the database roles, one per service;
+    \item the Ed25519 key pair of the IAM, which signs the tokens of users and
+          devices; the services receive only the public key;
+    \item the Ed25519 key pair of the model manifest: the private key only in
+          the training job, the public key in the prediction service;
+    \item the certificates of the internal certificate authority
+          (\cref{sec:internal-tls});
+    \item the \emph{public} key used to encrypt the backups. The private key
+          that decrypts them is never stored in the cluster.
+\end{itemize}
+
+All secrets are generated again at every deployment, so no password or key
+is shared between two installations.
+
+\section{Ingestion and device simulator}
+\label{sec:ingestion-sim}
+
+The CGM devices are simulated by a program that runs \emph{outside} the
+cluster, on the host, and replays the OhioT1DM series of each simulated
+patient. It sends every sample through the gateway, on the route of the
+ingestion endpoint, with the token of its device. The samples therefore
+follow the same path as those of a real device and pass through TLS, the rate
+limits, the token check and the network policies of the DMZ. The simulator
+can also run many patients in parallel and generate the 10\,000 samples per
+minute of the worst case, so that the stress test can measure the
+predictions while the ingestion is at full load.
+
+\section{Deployment}
+
+The whole system is deployed by a single script, so that every installation
+is identical and can be repeated. The script:
+
+\begin{enumerate}
+    \item creates the KinD cluster from its configuration file;
+    \item builds the four images and loads them into the nodes;
+    \item generates the secrets and the internal certificates;
+    \item installs the NGINX Ingress Controller, the CloudNativePG operator and
+          the metrics server, each pinned to an exact version;
+    \item applies the namespaces, network policies, storage, services and
+          CronJobs, in this order;
+    \item waits until every Deployment is ready and loads the initial data.
+\end{enumerate}

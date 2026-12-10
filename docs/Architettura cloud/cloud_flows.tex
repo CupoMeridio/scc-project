@@ -36,24 +36,24 @@ stored credentials.
 \section{Ingestion of the glucose readings}
 \label{sec:flow-ingestion}
 
-In a real deployment, the devices of about 50 000 patients generate around 10 000 samples per minute, each with the latest glucose reading and the insulin delivered and scheduled by the pump, around the clock and not only during the service window. In this project the sensors are simulated by replaying the dataset, and the simulator follows the same path as a real device. Each sample carries the signed token of the device that sent it. The CGM ingestion endpoint in the DMZ checks the token and places each valid sample in a queue in the application zone, so that no health data is kept in the DMZ. The ingestion workers then take the samples from the queue, check that the device is still associated with the patient, and write them to the time series. If the storage slows down or a worker fails, the samples simply remain in the queue until they can be processed. This prevents data loss and keeps the ingestion process separate from the prediction path.
+In a real deployment, the devices of about 50 000 patients generate around 10 000 samples per minute, each with the latest glucose reading and the insulin delivered and scheduled by the pump, around the clock and not only during the service window. In this project the sensors are simulated by replaying the dataset, and the simulator follows the same path as a real device. Each sample carries the signed token of the device that sent it. The ingestion endpoint in the DMZ checks the token and places each valid sample in a queue in the application zone, so that no health data is kept in the DMZ. The ingestion workers then take the samples from the queue, check that the device is still associated with the patient, and write them to the time series. If the storage slows down or a worker fails, the samples simply remain in the queue until they can be processed. This prevents data loss and keeps the ingestion process separate from the prediction path.
 
 \section{Doctor access}
 
-The doctor accesses the system through the diabetologist service and can only view the patients assigned to them. The service retrieves patient information, flags and forecasts from the relational database, as well as the measured glucose values from the time series. This gives the doctor the possibility to compare the forecasts with the actual readings. The doctor can also manage diets, target ranges and interventions, and register new patients: in that case the service records the patient's consent to the processing of their data, asks the IAM to create the patient's account and associates the patient's CGM device. All accesses to health data are recorded by the audit monitor.
+The doctor accesses the system through the doctor service and can only view the patients assigned to them. The service retrieves patient information, flags and forecasts from the relational database, as well as the measured glucose values from the time series. This gives the doctor the possibility to compare the forecasts with the actual readings. The doctor can also manage diets, target ranges and interventions, and register new patients: in that case the service records the patient's consent to the processing of their data, asks the IAM to create the patient's account and associates the patient's CGM device. All accesses to health data are recorded by the audit monitor.
 
-\section{Manager access}
+\section{Center manager access}
 
-The manager reaches only the manager service. It provides the aggregated view, which is periodically generated from operational data after removing personal identifiers. The manager can also view the metrics collected by the SLA monitor. This service has no access to personal data or to the operational databases.
+The center manager reaches only the manager service. It provides the aggregated view, which is periodically generated from operational data after removing personal identifiers; statistics on groups of fewer than five patients are not shown, because they could point to a single person. The center manager can also view the metrics collected by the SLA monitor. This service has no access to personal data or to the operational databases.
 
 \section{Training and publication of a new model}
 
-The training batch runs periodically, at night, and reads the pseudonymized
+The training job runs once a week, at night, and reads the pseudonymized
 view of the data through a read-only account. It uses these data to update
 the single global model shared by all patients, and publishes the new model
 version, with its signed checksum, in the model repository. No model is ever
 trained for a single patient, so a newly registered patient does not wait for
-any training. A published version is not used until an operator, after
+any training. A published version is not used until an administrator, after
 checking the result of the quality check, promotes it from the management
 zone. The training zone has no permission on the running services, so a
 compromised training process cannot put a model into service. After the

@@ -21,7 +21,7 @@ provide. The last column reports the Priority.
 \midrule\endhead
 \reqrow{RF01}{The system shall authenticate every user before any operation.}{M}
 \rowcolor{softgrey}
-\reqrow{RF02}{The system shall assign each account a role (patient, doctor, manager) and enable only the functions and the views of that role.}{M}
+\reqrow{RF02}{The system shall assign each account a role (patient, doctor, center manager) and enable only the functions and the views of that role.}{M}
 \bottomrule
 \end{longtable}
 
@@ -68,7 +68,7 @@ provide. The last column reports the Priority.
 \toprule
 \rowcolor{accent}\tablehead{ID} & \tablehead{Requirement} & \tablehead{Priority}\\
 \midrule\endhead
-\reqrow{RF16}{The manager shall have a dashboard with aggregated statistics, without access to the personal data of single patients.}{M}
+\reqrow{RF16}{The center manager shall have a dashboard with aggregated statistics, without access to the personal data of single patients. No statistic shall be shown for a group so small that it could identify a single patient.}{M}
 \rowcolor{softgrey}
 \reqrow{RF17}{The dashboard shall show aggregated statistics on the follow-up of the patients by the doctors, such as the number of flags recorded and reviewed, the time between a flag and its review, and the interventions by cause, without identifying single patients.}{M}
 \reqrow{RF18}{The dashboard shall show the performance of the service, such as response times, availability and compliance with the service level agreement.}{M}
@@ -153,7 +153,7 @@ Sensor samples & One every 5 minutes per patient \\
 \reqrow{RNF06}{Each outage shall last at most 30 minutes, with an average duration of 3 minutes.}{M}
 \reqrow{RNF07}{Meals that are not declared or missing samples shall not cause errors. If the recent glucose window is incomplete or its latest sample is older than a maximum age, the system shall not produce a forecast and shall report the outcome as not available, so that no outcome is ever based on stale data.}{M}
 \rowcolor{softgrey}
-\reqrow{RNF11}{The data shall be backed up periodically in encrypted form. Backups shall be kept separately from the replicas and allow the data to be restored after an accidental deletion or a corruption, which replicas would copy.}{M}
+\reqrow{RNF11}{The data shall be backed up periodically in encrypted form. Backups shall be kept separately from the replicas and allow the data to be restored after an accidental deletion or a corruption, which replicas would copy. The maximum amount of data that can be lost (recovery point objective) and the time needed to restore them (recovery time objective) shall be stated and agreed with the center.}{M}
 \bottomrule
 \end{longtable}
 
@@ -162,13 +162,13 @@ Sensor samples & One every 5 minutes per patient \\
 \toprule
 \rowcolor{accent}\tablehead{ID} & \tablehead{Requirement} & \tablehead{Priority}\\
 \midrule\endhead
-\reqrow{RNF08}{Each user shall access only the data of their role, with a server-side control: a doctor does not read the data of patients who are not assigned, and the manager does not read personal data.}{M}
+\reqrow{RNF08}{Each user shall access only the data of their role, with a server-side control: a doctor does not read the data of patients who are not assigned, and the center manager does not read personal data.}{M}
 \rowcolor{softgrey}
 \reqrow{RNF09}{The security measures are defined according to the health nature of the processed data. In particular, health data are protected in transit and at rest, and the center manager accesses only aggregated statistics, without the personal data of single patients.}{M}
 \reqrow{RNF12}{Every access to health data shall be recorded (who accessed which data, and when) in an audit log that the application services cannot modify.}{M}
 \rowcolor{softgrey}
-\reqrow{RNF13}{Health data are a special category of personal data under the GDPR (art.~9). The patient's consent shall be collected at registration, a retention period shall be defined for the data, and the data used for training shall not contain direct identifiers.}{M}
-\reqrow{RNF14}{Repeated failed login attempts shall be limited, both per account and per source, and user sessions shall expire and be revocable.}{M}
+\reqrow{RNF13}{Health data are a special category of personal data under the GDPR (art.~9). The patient's consent shall be collected at registration, a retention period shall be defined for the data, and the data used for training shall not contain direct identifiers. The data shall be stored in the European Union, and a data breach shall be detectable so that it can be notified within 72 hours.}{M}
+\reqrow{RNF14}{Repeated failed login attempts shall be limited, both per account and per source, and user sessions shall expire and be revocable. Doctors, center managers and administrators shall log in with a second authentication factor.}{M}
 \bottomrule
 \end{longtable}
 
@@ -213,7 +213,7 @@ UC05 & Analyze the trend of a patient & Doctor & RF10, RF11, RF12, RF21, RNF12\\
 UC06 & Record an intervention & Doctor & RF14, RF15\\
 UC07 & Register a new patient & Doctor & RF13, RF20, RNF13\\
 \rowcolor{softgrey}
-UC08 & View the service dashboard & Manager & RF16, RF17, RF18, RNF09\\
+UC08 & View the service dashboard & Center manager & RF16, RF17, RF18, RNF09\\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -224,6 +224,6 @@ UC08 & View the service dashboard & Manager & RF16, RF17, RF18, RNF09\\
 \begin{figure}[H]
 \centering
     \includegraphics[width=1.0\linewidth]{attach/use_cases_v4.png}
-    \caption{Use case diagram illustrating the interactions between patients, diabetologists, and center managers with the system's core functionalities.}
+    \caption{Use case diagram illustrating the interactions between patients, doctors and center managers with the system's core functionalities.}
     \label{fig:placeholder}
 \end{figure}

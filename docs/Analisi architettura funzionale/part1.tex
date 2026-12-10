@@ -15,7 +15,7 @@ requirements, use cases, functional components and system behavior, and it
 leaves out implementation details and technology stacks, which belong to later phases.
 
 The system is used by three kinds of users: the patients, the doctors
-(diabetologists) who follow them, and the manager of the center that runs the
+(diabetologists) who follow them, and the center manager, who oversees the
 service. Requirements are prioritized using the MoSCoW scheme: \emph{Must}
 (M), \emph{Should} (S), \emph{Could} (C) and \emph{Won't} (W).
 
@@ -56,9 +56,18 @@ The system has three actors. Each of them accesses only the data and the
 functions related to their  role.
 
 Patient accounts are created by the doctor when registering a new patient
-(UC07). Doctor and manager accounts are created by the operator of the center
-through an administrative procedure outside the application, which is not part
-of the use cases described in this document.
+(UC07). Doctor and center manager accounts are created by an administrator of
+the service through an administrative procedure outside the application, which
+is not part of the use cases described in this document.
+
+The \textbf{administrators} are not a fourth actor. They belong to the
+provider of the service, not to a diabetes center, and they operate the
+platform: they create the accounts of doctors and center managers, put new
+versions of the prediction model into service and manage backups. They are
+distinct from the center manager because the model is shared by all the
+centers: a decision about it cannot be taken by the manager of a single
+center, and the center manager, who sees only the aggregated data of their
+own center, has no access to the platform.
 
 \begin{table}[H]
 \centering
@@ -83,5 +92,5 @@ Four streams of data enter the system:
   \item \textbf{Carbohydrates and meal announcements.} Entered manually by the patient at each meal, indicating the amount of carbohydrates (in grams) planned for the meal. A snack is declared in the same way, as a meal of its own.
   \item \textbf{Continuous glucose monitoring (CGM).} Measured by a wearable sensor that records interstitial glucose every 5 minutes without manual intervention, providing an autoregressive sliding window of recent readings ($t-12 \dots t$). The samples enter the system through a dedicated ingestion component, separate from the requests of the users, and are produced around the clock, also outside the service window. In this project there is no physical sensor: its behavior is simulated by replaying patient time series from the OhioT1DM dataset.
   \item \textbf{Insulin records.} Basal rates and bolus doses logged by the patient's continuous subcutaneous insulin infusion (CSII) pump or smart pen device, capturing physiological insulin-on-board, together with the insulin already scheduled by the pump for the next 30 minutes, which affects the glucose level at the time of the forecast. They are sent by the device together with the glucose samples, through the same ingestion component, and are never entered by the patient. In this project they are replayed from the OhioT1DM dataset together with the glucose readings.
-  \item \textbf{Prescribed diet.} Established by the diabetologist for each patient, specifying target ranges and maximum carbohydrate thresholds for each meal.
+  \item \textbf{Prescribed diet.} Established by the doctor for each patient, specifying target ranges and maximum carbohydrate thresholds for each meal.
 \end{itemize}

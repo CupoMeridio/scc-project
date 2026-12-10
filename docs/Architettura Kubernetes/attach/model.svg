@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="560" viewBox="0 0 1400 560" font-family="DejaVu Sans, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#3D5A80"/>
+    </marker>
+    <style>
+      .t{font-size:16px;fill:#1d2733;font-weight:bold}
+      .s{font-size:13px;fill:#44505e}
+      .d{font-size:13px;fill:#3D5A80;font-style:italic}
+      .in{fill:#FDF1E4;stroke:#3D5A80;stroke-width:1.5}
+      .rec{fill:#E6F2EA;stroke:#3D5A80;stroke-width:1.5}
+      .den{fill:#E3EAF3;stroke:#3D5A80;stroke-width:1.5}
+      .out{fill:#FBE9EC;stroke:#3D5A80;stroke-width:1.5}
+      .ln{fill:none;stroke:#3D5A80;stroke-width:1.8;marker-end:url(#a)}
+      .br{font-size:14px;fill:#3D5A80;font-weight:bold}
+    </style>
+  </defs>
+  <rect width="1400" height="560" fill="#ffffff"/>
+
+  <!-- branch labels -->
+  <text x="40" y="40" class="br">Recurrent branch</text>
+  <text x="40" y="330" class="br">Tabular branch</text>
+  <text x="790" y="190" class="br">Head</text>
+
+  <!-- recurrent branch -->
+  <rect x="40" y="70" width="190" height="110" rx="8" class="in"/>
+  <text x="135" y="105" class="t" text-anchor="middle">Glucose window</text>
+  <text x="135" y="130" class="s" text-anchor="middle">13 steps × 2 features</text>
+  <text x="135" y="150" class="s" text-anchor="middle">glucose G, variation dG</text>
+  <text x="135" y="170" class="s" text-anchor="middle">(last 60 minutes)</text>
+
+  <rect x="290" y="70" width="170" height="110" rx="8" class="rec"/>
+  <text x="375" y="110" class="t" text-anchor="middle">LSTM layer 1</text>
+  <text x="375" y="135" class="s" text-anchor="middle">64 units</text>
+  <text x="375" y="155" class="s" text-anchor="middle">dropout 0.2</text>
+
+  <rect x="520" y="70" width="170" height="110" rx="8" class="rec"/>
+  <text x="605" y="110" class="t" text-anchor="middle">LSTM layer 2</text>
+  <text x="605" y="135" class="s" text-anchor="middle">64 units</text>
+  <text x="605" y="155" class="s" text-anchor="middle">last hidden state</text>
+
+  <path class="ln" d="M230,125 L288,125"/>
+  <path class="ln" d="M460,125 L518,125"/>
+  <text x="745" y="113" class="d" text-anchor="middle">64</text>
+
+  <!-- tabular branch -->
+  <rect x="40" y="360" width="190" height="130" rx="8" class="in"/>
+  <text x="135" y="395" class="t" text-anchor="middle">Exogenous values</text>
+  <text x="135" y="420" class="s" text-anchor="middle">14 values</text>
+  <text x="135" y="440" class="s" text-anchor="middle">insulin I and carbs CHO</text>
+  <text x="135" y="460" class="s" text-anchor="middle">at t, t+1, …, t+6</text>
+  <text x="135" y="480" class="s" text-anchor="middle">(next 30 minutes)</text>
+
+  <rect x="520" y="370" width="170" height="110" rx="8" class="den"/>
+  <text x="605" y="410" class="t" text-anchor="middle">Dense</text>
+  <text x="605" y="435" class="s" text-anchor="middle">14 → 32 units</text>
+  <text x="605" y="455" class="s" text-anchor="middle">ReLU</text>
+
+  <path class="ln" d="M230,425 L518,425"/>
+  <text x="745" y="413" class="d" text-anchor="middle">32</text>
+
+  <!-- head -->
+  <rect x="790" y="210" width="140" height="130" rx="8" class="den"/>
+  <text x="860" y="260" class="t" text-anchor="middle">Concatenate</text>
+  <text x="860" y="285" class="s" text-anchor="middle">64 + 32 = 96</text>
+
+  <path class="ln" d="M690,125 L760,125 L760,250 L788,250"/>
+  <path class="ln" d="M690,425 L760,425 L760,300 L788,300"/>
+
+  <rect x="970" y="220" width="150" height="110" rx="8" class="den"/>
+  <text x="1045" y="260" class="t" text-anchor="middle">Dense</text>
+  <text x="1045" y="285" class="s" text-anchor="middle">96 → 32 units</text>
+  <text x="1045" y="305" class="s" text-anchor="middle">ReLU</text>
+
+  <rect x="1160" y="220" width="200" height="110" rx="8" class="out"/>
+  <text x="1260" y="258" class="t" text-anchor="middle">Dense (linear)</text>
+  <text x="1260" y="283" class="s" text-anchor="middle">32 → 1</text>
+  <text x="1260" y="305" class="s" text-anchor="middle">glucose variation ΔG</text>
+
+  <path class="ln" d="M930,275 L968,275"/>
+  <path class="ln" d="M1120,275 L1158,275"/>
+
+  <!-- forecast -->
+  <rect x="1060" y="410" width="300" height="70" rx="8" class="out"/>
+  <text x="1210" y="440" class="t" text-anchor="middle">Forecast at +30 min</text>
+  <text x="1210" y="463" class="s" text-anchor="middle">G(t+6) = G(t) + ΔG</text>
+  <path class="ln" d="M1260,330 L1260,408"/>
+</svg>

@@ -2,7 +2,7 @@
 \chapter{Functional architecture}
 % =====================================================================
 The architecture is described in two parts. The \emph{online} part is the
-service that handles requests from patients, doctors and the manager. The
+service that handles requests from patients, doctors and the center manager. The
 \emph{offline} part concerns the training of the prediction model, which
 supports the online service and is separate from the normal handling of
 requests.
@@ -12,8 +12,9 @@ Figure~\ref{fig:architecture} shows the functional components of the online
 service. The three actors reach the system through a single access control
 component, which sends each request only to the service the role is entitled
 to: the patient to their own data, the doctor to the assigned patients, and
-the manager to aggregated data only. The services read and write a common data
-archive. The CGM sensor sends the glucose samples to an ingestion component,
+the center manager to aggregated data only. The services read and write a common data
+archive. The glucose and insulin samples sent by the patient's devices reach an
+ingestion component,
 which checks that each sample comes from the device registered for the patient
 and stores it in the archive, in a flow that is separate from the prediction
 requests. The prediction service
@@ -21,7 +22,7 @@ uses the model made available by the offline training process.
 
 \begin{figure}[H]
     \centering
-    \includegraphics[width=1\linewidth]{attach/architecture.pdf}
+    \includegraphics[width=1\linewidth]{attach/architecture.png}
     \caption{Functional architecture of the online service.}
     \label{fig:architecture}
 \end{figure}
@@ -35,7 +36,7 @@ the online service, which uses it to generate glucose predictions.
 The training process is separate from the normal operation of the
 online service and does not interfere with patient requests (RF19, RNF10).
 
-The prediction engine relies on a single global model, shared by all
+The prediction service relies on a single global model, shared by all
 patients and trained on the historical data of the OhioT1DM dataset. No model
 is trained for a single patient: the model adapts to the metabolic state of
 each individual through their recent history (the preceding 60 minutes of
@@ -66,15 +67,13 @@ Access control & Authenticates every user, assigns the role and forwards each re
 Patient service & Receives the carbohydrates declared for a meal, reads the recent history of the patient, asks the prediction service for the 30-minute forecast (or reports the outcome as not available when the recent data are missing), returns the outcome message, records a flag for the doctor when hyperglycemia or hypoglycemia is predicted, and gives the patient access to their own history. & RF03, RF05--RF08, RNF01, RNF07\\
 Prediction service & Loads the global prediction model from the model repository, after checking its integrity, and computes the 30-minute glucose forecast from recent CGM measurements, the insulin records of the device and the declared carbohydrates. Serves all patients with the same model, without per-patient training. & RF05, RF20, RNF01, RNF02\\
 \rowcolor{softgrey}
-Diabetologist service & Shows the doctor the table of the assigned patients with their flags, the trend of each patient, the comparison between predicted and measured glucose with the deviations, and the detected trends. Allows registering new patients (account, diet, target range and CGM device), updating the diet, and recording interventions. & RF09--RF15, RF21, RNF08, RNF12\\
-Center Manager service & Builds the aggregated statistics shown in the dashboard, such as the interventions by cause, the accuracy of the predictions and the average regularity of the patients, without exposing the data of single patients. & RF16, RF17, RF18, RNF09\\
+Doctor service & Shows the doctor the table of the assigned patients with their flags, the trend of each patient, the comparison between predicted and measured glucose with the deviations, and the detected trends. Allows registering new patients (account, diet, target range and CGM device), updating the diet, and recording interventions. & RF09--RF15, RF21, RNF08, RNF12\\
+Manager service & Builds the aggregated statistics shown in the dashboard, such as the interventions by cause, the accuracy of the predictions and the average regularity of the patients, without exposing the data of single patients. & RF16, RF17, RF18, RNF09\\
 \rowcolor{softgrey}
-Service monitoring & Collects response times, availability and compliance with the service level agreement, and passes them to the Center Manager service. & RF18, RNF01, RNF05, RNF06\\
-CGM sensor & Produces one glucose sample every five minutes for each monitored patient, around the clock. In this project there is no physical sensor: it is simulated by replaying time series from the OhioT1DM dataset. & RF04, RNF04\\
+SLA monitor & Collects response times, availability and compliance with the service level agreement, and passes them to the Manager service. & RF18, RNF01, RNF05, RNF06\\
+Ingestion component & Receives the glucose and insulin samples that the devices of each patient send every five minutes, around the clock, accepts only those sent by the device registered for the patient and stores them in the data archive, without slowing down the prediction requests. In this project there are no physical devices: the samples are simulated by replaying time series from the OhioT1DM dataset. & RF04, RNF04\\
 \rowcolor{softgrey}
-Ingestion & Receives the samples of the sensors, accepts only those sent by the device registered for the patient and stores them in the data archive, without slowing down the prediction requests. & RF04, RNF04\\
 Data archive & Stores meals and carbohydrates, measured glucose, predictions and deviations, flags, diets and target ranges, assignments of patients to doctors, registered devices and interventions. It is backed up periodically. & RF03--RF18, RNF04, RNF11\\
-\rowcolor{softgrey}
 Model repository & Holds the validated versions and cryptographic checksums of the prediction model produced by offline training. A new version can be put into service without interrupting it, and the previous version can be restored. & RF19, RNF10\\
 \end{longtable}
 \endgroup
@@ -95,14 +94,14 @@ protected in transit and at rest (RNF09).
 \section{System behavior}
 % =====================================================================
 This section shows how the components interact in the main use cases through
-sequence diagrams. In every diagram the access component first checks the
+sequence diagrams. In every diagram the access control first checks the
 identity and the role of the user (UC01). 
 
 \subsection{The patient declares a meal (UC02)}
 Figure~\ref{fig:seq-meal} shows the core of the application. The patient logs
 in and enters the carbohydrates of the meal. The patient service reads the
 recent history of the patient from the data archive, passes a window of data
-and the declared carbohydrates to the model, and receives the glucose predicted
+and the declared carbohydrates to the prediction service, and receives the glucose predicted
 at thirty minutes. The meal and the prediction are saved, and the outcome
 depends on how the prediction compares with the target range of the patient:
 \begin{itemize}
@@ -127,7 +126,7 @@ values above the upper bound the \emph{hyperglycemia} risk.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=\linewidth,height=0.76\textheight,keepaspectratio]{attach/seq_patient_meal.pdf}
+\includegraphics[width=\linewidth,height=0.76\textheight,keepaspectratio]{attach/seq_patient_meal.png}
 \caption{Sequence diagram: the patient declares a meal and receives the outcome.}
 \label{fig:seq-meal}
 \end{figure}
@@ -144,7 +143,7 @@ the patient.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=\linewidth]{attach/seq_doctor_review.pdf}
+\includegraphics[width=\linewidth]{attach/seq_doctor_review.png}
 \caption{Sequence diagram: the doctor reviews the assigned patients.}
 \label{fig:seq-review}
 \end{figure}
@@ -168,16 +167,16 @@ acquired, the patient can receive predictions.
 \end{figure}
 
 \subsection{The center manager views the dashboard (UC08)}
-The manager (Figure~\ref{fig:seq-dashboard}) opens the dashboard of the service
+The center manager (Figure~\ref{fig:seq-dashboard}) opens the dashboard of the service
 after logging in. The manager service reads counts and aggregated metrics from
 the data archive: interventions by cause, accuracy of the predictions, average
 regularity of the patients, response times and availability. It aggregates them
 by period and by patient behavior, and returns aggregated statistics only. No
-clinical data of single patients reaches the manager.
+clinical data of single patients reaches the center manager.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]{attach/seq_manager_dashboard.pdf}
+\includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]{attach/seq_manager_dashboard.png}
 \caption{Sequence diagram: the center manager views the service dashboard.}
 \label{fig:seq-dashboard}
 \end{figure}

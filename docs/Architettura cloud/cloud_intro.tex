@@ -16,15 +16,16 @@ must meet the one-second response time requirement.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=\linewidth,height=0.92\textheight,keepaspectratio]{attach/arch_v2.png}
+\includegraphics[width=\linewidth,height=0.92\textheight,keepaspectratio]{attach/arch_v4.png}
 \caption{Logical cloud architecture of the glucose forecasting service.}
 \label{fig:architecture}
 \end{figure}
 
-The CGM sensor is represented as it would be in a real deployment: a separate
-device worn by the patient that sends a new glucose sample every five minutes.
-Since this project does not include a physical sensor, its behavior is simulated
-by reading the samples from the dataset.
+The CGM sensor and the insulin pump are not actors of the system: they are
+devices of the patient, so their samples are drawn on the patient's side, as a
+flow that reaches the ingestion endpoint every five minutes. Since this project
+does not include physical devices, the samples are simulated by reading them
+from the dataset.
 
 \section{Network zones}
 \label{sec:zones}
@@ -44,16 +45,18 @@ internal zones, allowing only the connections required by the system.
 \rowcolor{accent}
 \tablehead{Zone} & \tablehead{Content} & \tablehead{Reachable from} \\
 \midrule
-DMZ                       & load balancer, web front-end (static pages), CGM ingestion endpoint
+DMZ                       & load balancer, web front-end (static pages), ingestion endpoint
                           & Internet, through the external firewall \\
 Identity                  & IAM, identity store (revoked tokens, rate-limit counters)
-                          & load balancer; diabetologist service, only to create patient accounts; application services, read-only on the revoked tokens \\
+                          & load balancer; doctor service, only to create patient accounts; application services, read-only on the revoked tokens \\
 Application               & stateless services, ingestion queue and ingestion worker
                           & DMZ, through the internal firewall \\
 Data                      & encrypted and replicated storage devices
                           & application zone; training zone, read-only on the pseudonymized view and to publish models \\
-Training                  & training batch
+Training                  & training job
                           & nobody \\
+Backup                    & encrypted backup copies of the data zone, one of them immutable
+                          & only the nightly backup job of the data zone, and the restore procedure \\
 Management and monitoring & hardened images, failover, scaling, SLA and
                             audit monitors, promotion of new models
                           & administrators \\

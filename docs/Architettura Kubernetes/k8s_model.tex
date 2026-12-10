@@ -1,0 +1,146 @@
+% =====================================================================
+%  k8s_model.tex
+% =====================================================================
+\chapter{The machine learning model}
+\label{ch:model}
+
+\section{Data}
+
+The model is trained on the \textbf{OhioT1DM} dataset, which contains eight
+weeks of data of twelve patients with Type~1 diabetes: glucose measured by a
+CGM sensor every five minutes, insulin delivered by the pump (basal and
+bolus) and the carbohydrates of the meals. Each patient has a training part
+and a later testing part, which is never used during training.
+
+The same data are replayed by the simulator of the CGM device
+(\cref{sec:ingestion-sim}), so that the service receives the kind of data the
+model was trained on.
+
+\section{Inputs and output}
+
+The model receives two groups of inputs:
+
+\begin{itemize}
+    \item a \textbf{glucose window} of 13 samples, that is the last 60 minutes,
+          with two values per sample: the glucose level and its variation from
+          the previous sample, which describes how fast glucose is changing;
+    \item 14 \textbf{exogenous values}: the insulin and the carbohydrate
+          absorption at the current time $t$ and at the six following steps
+          $t+1, \dots, t+6$, which cover the 30 minutes of the forecast. The
+          insulin comes from the pump, which knows the doses already
+          scheduled; the declared carbohydrates are converted into an
+          absorption rate over time.
+\end{itemize}
+
+The output is the \textbf{variation} of glucose over the next 30 minutes; the
+forecast is the current glucose plus this variation. Predicting the variation
+instead of the absolute value lets the network concentrate on the effect of
+insulin and meals, since the current level is already known.
+
+\section{Network architecture}
+
+The network, called \emph{GlucoseHybridLSTM}, has two branches whose outputs
+are joined (\cref{fig:model}):
+
+\begin{itemize}
+    \item a \textbf{recurrent branch}: an LSTM with two layers of 64 units and
+          dropout 0.2 reads the glucose window and summarizes the recent
+          trend in its last hidden state;
+    \item a \textbf{tabular branch}: a fully connected layer with 32 units and
+          ReLU activation reads the 14 exogenous values;
+    \item a \textbf{head}: the two outputs are concatenated (64 + 32 values)
+          and pass through a layer of 32 units with ReLU and a final linear
+          unit, which returns the variation of glucose.
+\end{itemize}
+
+An LSTM is suited to the glucose window because it is a short time series in
+which the order of the samples matters. Insulin and carbohydrates are instead
+known in advance for the whole horizon, so a simple dense layer is enough.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,keepaspectratio]{attach/model.png}
+\caption{Layers of the GlucoseHybridLSTM network.}
+\label{fig:model}
+\end{figure}
+
+\section{Training}
+
+All inputs are normalized with the mean and the standard deviation computed
+on the training data only, and the same values are stored with the model and
+used when serving. For each patient the training part is split in time: the
+first 80\% of the samples is used for training and the remaining 20\% for
+validation, leaving a gap of 30 minutes between the two so that no target of
+the training set appears in the validation inputs. The samples are never
+shuffled across time, which would leak future information into training.
+
+The network is trained with the Adam optimizer (learning rate $10^{-3}$,
+weight decay $10^{-5}$), batches of 256 samples and the mean squared error as
+loss. Training stops when the error on the validation set has not improved
+for five epochs (early stopping).
+
+\section{Evaluation}
+\label{sec:evaluation}
+
+The model is evaluated on the testing part of the dataset, which follows the
+training part in time and is never used to choose the parameters. The
+following metrics are computed on the forecast at 30 minutes:
+
+\begin{itemize}
+    \item the \textbf{root mean squared error} (RMSE) and the \textbf{mean
+          absolute error} (MAE), in mmol/L and mg/dL, which measure how far
+          the forecast is from the measured glucose;
+    \item the \textbf{accuracy of the glucose band}: how often the forecast
+          falls in the same band as the measured value, using seven bands from
+          severe hypoglycemia (below 3.0\,mmol/L) to severe hyperglycemia
+          (above 13.9\,mmol/L). It shows whether the error changes the
+          clinical meaning of the forecast, which matters more than its size.
+\end{itemize}
+
+The metrics are compared with the \textbf{persistence} baseline, which assumes
+that glucose in 30 minutes will be the same as now. A model is accepted only
+if it is better than the baseline on both metrics, since otherwise the forecast
+would add nothing to the last measured value. The bands are used only to
+evaluate the model: the outcome given to the patient is computed by the
+patient service, which compares the forecast with the target range set by the
+doctor, as described in the functional architecture.
+
+\section{Packaging and serving}
+
+After training, the network is exported in the \textbf{ONNX} format and
+served with \textbf{ONNX Runtime}, which does not need PyTorch: the image of
+the prediction service is smaller and contains fewer packages that could be
+vulnerable. Each model version is published with a manifest that contains the
+version, the normalization values, the metrics and the SHA-256 hash of every
+file. The manifest is signed with an Ed25519 key held only by the training
+zone; the prediction service holds the public key, checks the signature and
+the hashes before loading a version, and refuses to start with a model that
+does not pass the check.
+
+\section{Retraining and promotion}
+\label{sec:retraining}
+
+A training job runs \textbf{once a week} in the training zone. A week of data
+adds about two thousand samples per patient, enough to make a difference in
+the comparison; a more frequent retraining would add little information and
+would consume resources for candidates that are almost identical to the
+current model. The job reads only the pseudonymized view of the data and
+trains a new candidate, the \emph{challenger}, which is compared with the
+model in service, the \emph{champion}, on data that the champion has never
+seen. The challenger is published only if:
+
+\begin{itemize}
+    \item its RMSE is lower than that of the champion by at least
+          0.005\,mmol/L;
+    \item its band accuracy is not lower by more than one percentage point;
+    \item both conditions hold over the 95\% confidence interval computed by a
+          paired bootstrap on the test samples, so that the improvement is not
+          due to chance.
+\end{itemize}
+
+A published version is not yet in service. An administrator of the service
+reviews the report of the comparison and promotes the version from the
+management zone; the prediction pods then load it one at a time
+(\cref{sec:rollout}). The training zone has no permission on the running
+services, so a compromised training job can publish a version but cannot put
+it into service.

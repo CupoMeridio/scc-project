@@ -1,0 +1,43 @@
+% =====================================================================
+%  k8s_intro.tex
+% =====================================================================
+\chapter{Introduction}
+\label{ch:intro}
+
+\section{Purpose and scope}
+
+The functional architecture described the actors, the requirements and the
+behavior of the service. The cloud architecture placed its components into
+network zones and mapped them onto cloud mechanisms, without choosing a
+provider or a technology. This document takes the last step: it decides how
+each mechanism is realized with containers and Kubernetes, and how the
+security measures are implemented with NGINX.
+
+The architecture of the previous documents is kept unchanged: the zones, the
+flows and the security mechanisms are the same, and every choice made here
+refers to them. Where the local cluster used for the demonstration cannot
+reproduce a mechanism, the difference is stated explicitly in
+\cref{ch:limits}.
+
+\section{Main technical choices}
+
+\begin{itemize}
+    \item \textbf{Docker} builds the images, and \textbf{Docker Desktop} runs
+          both the single containers and the nodes of the cluster.
+    \item \textbf{Kubernetes} orchestrates the services. The demonstration uses
+          \textbf{KinD} (Kubernetes in Docker), where every node of the cluster
+          is a container running on Docker Desktop: one control node and two
+          worker nodes.
+    \item An \textbf{NGINX Ingress Controller} is the load balancer and the
+          external firewall of the cloud architecture: it is the only entry
+          point of the cluster and applies TLS, rate limits and the identity
+          check.
+    \item \textbf{Network policies} implement the internal firewall:
+          every connection between pods is denied unless explicitly allowed.
+    \item \textbf{PostgreSQL}, managed by the \textbf{CloudNativePG} operator,
+          stores the relational data, the time series, the aggregated view
+          and the pseudonymized view; \textbf{Redis} implements the ingestion
+          queue and the identity store.
+    \item The model is trained with \textbf{PyTorch} and served with
+          \textbf{ONNX Runtime}.
+\end{itemize}

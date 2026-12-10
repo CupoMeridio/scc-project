@@ -34,7 +34,7 @@ and the level of security they require:
           registered CGM devices, meals, forecasts, flags and interventions;
     \item \textbf{model repository}: stores the different model versions with their checksums, so that every forecast
           can be traced to a model and a previous version can be restored;
-    \item \textbf{aggregated view}: contains statistics without personal information and is the only storage reachable by the manager service;
+    \item \textbf{aggregated view}: contains statistics without personal information, never computed on groups of fewer than five patients, and is the only storage reachable by the manager service;
     \item \textbf{pseudonymized view}: exposes the data needed for training without direct identifiers, and is the only data the training process can read.
 \end{itemize}
 
@@ -48,13 +48,32 @@ instances, the identity store keeps a synchronized replica, and the ingestion
 queue keeps a replica of the samples it holds, so that none of them becomes a
 single point of failure.
 
+The copies of the same component are placed in different \textbf{failure
+domains}: the instances of a service, and a storage device and its replica,
+never run on the same physical host, and they are spread over at least two
+availability zones of the provider. A replica in the same place as the
+primary would fail together with it, for example when a host or a whole data
+center loses power, and the outage would no longer stay within 30 minutes.
+
 \subsection{Backup}
 
 Replicas protect against the failure of a device, but not against an
 accidental deletion or a corruption of the data, which they would copy at
 once. For this reason the data zone is also backed up periodically. Backups
 are encrypted, kept outside the data zone and protected by a key that is not
-stored with them, and the restore procedure is tested.
+stored with them, and the restore procedure is tested. At least one copy is
+immutable for its whole retention period, so that not even an administrator
+or an attacker with administrative access can delete or alter it.
+
+Backups and replicas have different roles, and this is stated by two targets.
+The \textbf{recovery point objective} (RPO), the amount of data that can be
+lost, is zero for the failure of a device, thanks to the synchronized replica,
+and at most 24 hours when the data must be restored from a backup, which is
+taken every night outside the service window. The \textbf{recovery time
+objective} (RTO), the time needed to restore the data, is a few hours for a
+backup. A restore from backup is therefore not a way to meet the maximum
+outage of the SLA, which relies on the replicas, but the last resort after a
+deletion or a corruption. Both values will be agreed with the center.
 
 \section{Specialized mechanisms}
 
@@ -67,14 +86,18 @@ services. To help prevent denial-of-service
 attacks it applies rate limits per authenticated user, per source address and
 on the whole service. A limit per source address alone is not enough, because
 many patients connected through the same mobile network share one public
-address and would block each other.
+address and would block each other. The global limit only protects the
+capacity of the internal services: it is set above the expected peak load,
+while the limits per user and per address are reached first, so that a single
+attacker is stopped before they can fill the global limit and block everybody
+else.
 
 At login the IAM issues a short-lived signed token that states the identity
 and the role of the user. On every request the load balancer asks a
 verification function of the IAM to check the signature, the expiry and the
 revocation of the token, and forwards the request only to the service
 assigned to that role (for example, a patient can never reach the
-diabetologist or the manager service). The check does not read the stored
+doctor or the manager service). The check does not read the stored
 credentials and takes a few milliseconds; since the IAM runs in several
 instances, it does not become a bottleneck or a single point of failure.
 
@@ -114,11 +137,23 @@ It also sends an alert when a measured value gets close to its allowed limit.
 The collected metrics are available to the manager service and displayed
 in the center manager's dashboard.
 
+The monitor also follows the quality of the forecasts. Every forecast is
+compared with the glucose measured by the sensor thirty minutes later, and
+the average error is computed over time. If the error grows beyond a
+threshold, for example because the population of patients changes, the
+monitor sends an alert, so that the model can be retrained or a previous
+version restored before the outcomes given to the patients become unreliable.
+
 \subsection{Audit monitor}
 
 The audit monitor collects logs of all accesses to health data (who accessed which data, and
 when) in a log that the services cannot modify, making it easier to identify
 any improper access. Accesses made by the administrators are recorded as well.
+The log is copied, as soon as it is written, to an append-only storage outside
+the reach of the administrators of the system, so that an administrator
+cannot hide their own accesses. The audit log is also the starting point when a
+data breach is suspected: it shows which data were accessed and by whom, which
+is needed to notify the breach within the time required by the GDPR.
 
 \section{Security mechanisms}
 \label{sec:mech-security}
@@ -127,7 +162,7 @@ any improper access. Accesses made by the administrators are recorded as well.
 
 
 The external firewall allows only HTTPS traffic to reach the load balancer,
-and sensor traffic to reach the CGM ingestion component.
+and sensor traffic to reach the ingestion endpoint.
 
 The internal firewall, instead,
 controls the connections from the DMZ to the internal zones.
@@ -168,6 +203,12 @@ hashes. Repeated failed login attempts are limited both per account and per
 source address, tokens expire after a short time, and a token can be revoked
 before its expiry, for example at logout or when an account is disabled.
 
+Doctors, center managers and administrators must also use a second authentication
+factor, such as a one-time code generated by an app on their phone. A stolen
+password is not enough to enter with these roles, which reach the data of many
+patients or the whole system. For patients the second factor is optional,
+because their account only gives access to their own data.
+
 The list of revoked tokens and the counters used by the rate limits on users
 and login attempts are kept in an \textbf{identity store}, placed in the
 identity zone and separate from the ingestion queue. The IAM is the only
@@ -176,15 +217,23 @@ list of revoked tokens, to repeat the check before using a token. Keeping
 this store apart from the queue prevents a component of the DMZ, which writes
 into the queue, from reading or altering the revocations and the counters.
 
+If the identity store cannot be reached, a token whose revocation cannot be
+checked is refused: the system fails closed, because accepting it could let a
+revoked session, for example a stolen one, reach health data. This choice makes
+the identity store necessary for every request, and for this reason it keeps a
+synchronized replica in another failure domain, which is promoted
+automatically like the replicas of the data zone.
+
 The load balancer checks the user's role, and each service verifies the token
 again before using it, so that a request that bypasses the load balancer is
-still refused. The diabetologist service also performs an additional check to
+still refused. The doctor service also performs an additional check to
 make sure that the requested patient is actually assigned to that doctor.
 
-Patient accounts are created by the diabetologist service when a doctor
+Patient accounts are created by the doctor service when a doctor
 registers a new patient: this is the only operation that the service can
 request from the IAM, and it can only create accounts with the patient role.
-Doctor and manager accounts are created by the operator of the center.
+Doctor and center manager accounts are created by an administrator of the
+service.
 
 \subsection{Device authentication}
 
@@ -195,7 +244,10 @@ signature with the public key of the IAM, without accessing the data zone,
 rejects samples without a valid token and applies a rate limit to each device;
 the ingestion worker checks again, before storing a sample, that the device is
 still associated with that patient. A device token can be revoked, for
-example when a device is lost or replaced. Without these checks anyone could
+example when a device is lost or replaced. Device tokens also have a limited
+validity and are renewed automatically by the device before they expire, so
+that a token copied from a device stops working after a short time even if
+nobody notices the copy. Without these checks anyone could
 send false readings and change the outcome of the forecasts. In this project
 the devices are simulated by replaying the dataset, and the simulator
 authenticates exactly as a real device would.
@@ -205,7 +257,7 @@ authenticates exactly as a real device would.
 Every model version is published together with a cryptographic checksum
 signed by the training process. Before a new version is published, it must
 pass a quality check on data not used for training. Publishing a version does
-not put it into service: an operator promotes it from the management zone, so
+not put it into service: an administrator promotes it from the management zone, so
 the training zone has no permission to change the running services. The prediction service
 loads a model only if the signature is valid, and otherwise keeps the version
 it is already using: a tampered or corrupted model is never used for a
@@ -231,7 +283,7 @@ is compromised.
 \subsection{Consent and data retention}
 
 Health data are a special category of personal data under the GDPR. When the
-doctor registers a new patient, the diabetologist service records in the
+doctor registers a new patient, the doctor service records in the
 relational database the patient's consent to the processing of their data,
 with its date and the version of the information notice that was accepted.
 No sample of a device is accepted for a patient whose consent is not recorded.
@@ -242,3 +294,18 @@ the data of patients who withdraw their consent, and records each deletion
 in the audit log. Backups expire after a limited time as well, so that
 deleted data also disappear from them, and the pseudonymized view used for
 training only exposes data still within the retention period.
+
+All the data, including replicas and backups, are stored in data centers
+located in the European Union, and the cloud provider processes them only on
+behalf of the center, under a data processing agreement (GDPR, art.~28). If a
+data breach is detected, the center is informed so that it can notify the
+supervisory authority within 72 hours, using the audit log to establish which
+data were involved.
+
+\subsection{Protection of the aggregated statistics}
+
+Removing names and identifiers is not enough to protect the patients in the
+aggregated view: a statistic computed on a very small group, for example the
+patients of one doctor with many flags in a week, may point to a single
+person. For this reason the aggregated view never shows a group with fewer
+than five patients; smaller groups are merged with others or left out.
