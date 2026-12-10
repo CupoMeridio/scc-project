@@ -60,7 +60,7 @@ known in advance for the whole horizon, so a simple dense layer is enough.
 \begin{figure}[H]
 \centering
 \includegraphics[width=\linewidth,keepaspectratio]{attach/model.png}
-\caption{Layers of the GlucoseHybridLSTM network.}
+\caption{The GlucoseHybridLSTM network. The two LSTM layers are unrolled over the 13 steps of the glucose window, and only the last hidden state is passed on; for each layer only some of the units are drawn.}
 \label{fig:model}
 \end{figure}
 

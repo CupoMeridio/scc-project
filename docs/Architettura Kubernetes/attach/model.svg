@@ -1,88 +1,210 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="560" viewBox="0 0 1400 560" font-family="DejaVu Sans, Arial, sans-serif">
-  <defs>
-    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="M0,0 L10,5 L0,10 z" fill="#3D5A80"/>
-    </marker>
-    <style>
-      .t{font-size:16px;fill:#1d2733;font-weight:bold}
-      .s{font-size:13px;fill:#44505e}
-      .d{font-size:13px;fill:#3D5A80;font-style:italic}
-      .in{fill:#FDF1E4;stroke:#3D5A80;stroke-width:1.5}
-      .rec{fill:#E6F2EA;stroke:#3D5A80;stroke-width:1.5}
-      .den{fill:#E3EAF3;stroke:#3D5A80;stroke-width:1.5}
-      .out{fill:#FBE9EC;stroke:#3D5A80;stroke-width:1.5}
-      .ln{fill:none;stroke:#3D5A80;stroke-width:1.8;marker-end:url(#a)}
-      .br{font-size:14px;fill:#3D5A80;font-weight:bold}
-    </style>
-  </defs>
-  <rect width="1400" height="560" fill="#ffffff"/>
-
-  <!-- branch labels -->
-  <text x="40" y="40" class="br">Recurrent branch</text>
-  <text x="40" y="330" class="br">Tabular branch</text>
-  <text x="790" y="190" class="br">Head</text>
-
-  <!-- recurrent branch -->
-  <rect x="40" y="70" width="190" height="110" rx="8" class="in"/>
-  <text x="135" y="105" class="t" text-anchor="middle">Glucose window</text>
-  <text x="135" y="130" class="s" text-anchor="middle">13 steps × 2 features</text>
-  <text x="135" y="150" class="s" text-anchor="middle">glucose G, variation dG</text>
-  <text x="135" y="170" class="s" text-anchor="middle">(last 60 minutes)</text>
-
-  <rect x="290" y="70" width="170" height="110" rx="8" class="rec"/>
-  <text x="375" y="110" class="t" text-anchor="middle">LSTM layer 1</text>
-  <text x="375" y="135" class="s" text-anchor="middle">64 units</text>
-  <text x="375" y="155" class="s" text-anchor="middle">dropout 0.2</text>
-
-  <rect x="520" y="70" width="170" height="110" rx="8" class="rec"/>
-  <text x="605" y="110" class="t" text-anchor="middle">LSTM layer 2</text>
-  <text x="605" y="135" class="s" text-anchor="middle">64 units</text>
-  <text x="605" y="155" class="s" text-anchor="middle">last hidden state</text>
-
-  <path class="ln" d="M230,125 L288,125"/>
-  <path class="ln" d="M460,125 L518,125"/>
-  <text x="745" y="113" class="d" text-anchor="middle">64</text>
-
-  <!-- tabular branch -->
-  <rect x="40" y="360" width="190" height="130" rx="8" class="in"/>
-  <text x="135" y="395" class="t" text-anchor="middle">Exogenous values</text>
-  <text x="135" y="420" class="s" text-anchor="middle">14 values</text>
-  <text x="135" y="440" class="s" text-anchor="middle">insulin I and carbs CHO</text>
-  <text x="135" y="460" class="s" text-anchor="middle">at t, t+1, …, t+6</text>
-  <text x="135" y="480" class="s" text-anchor="middle">(next 30 minutes)</text>
-
-  <rect x="520" y="370" width="170" height="110" rx="8" class="den"/>
-  <text x="605" y="410" class="t" text-anchor="middle">Dense</text>
-  <text x="605" y="435" class="s" text-anchor="middle">14 → 32 units</text>
-  <text x="605" y="455" class="s" text-anchor="middle">ReLU</text>
-
-  <path class="ln" d="M230,425 L518,425"/>
-  <text x="745" y="413" class="d" text-anchor="middle">32</text>
-
-  <!-- head -->
-  <rect x="790" y="210" width="140" height="130" rx="8" class="den"/>
-  <text x="860" y="260" class="t" text-anchor="middle">Concatenate</text>
-  <text x="860" y="285" class="s" text-anchor="middle">64 + 32 = 96</text>
-
-  <path class="ln" d="M690,125 L760,125 L760,250 L788,250"/>
-  <path class="ln" d="M690,425 L760,425 L760,300 L788,300"/>
-
-  <rect x="970" y="220" width="150" height="110" rx="8" class="den"/>
-  <text x="1045" y="260" class="t" text-anchor="middle">Dense</text>
-  <text x="1045" y="285" class="s" text-anchor="middle">96 → 32 units</text>
-  <text x="1045" y="305" class="s" text-anchor="middle">ReLU</text>
-
-  <rect x="1160" y="220" width="200" height="110" rx="8" class="out"/>
-  <text x="1260" y="258" class="t" text-anchor="middle">Dense (linear)</text>
-  <text x="1260" y="283" class="s" text-anchor="middle">32 → 1</text>
-  <text x="1260" y="305" class="s" text-anchor="middle">glucose variation ΔG</text>
-
-  <path class="ln" d="M930,275 L968,275"/>
-  <path class="ln" d="M1120,275 L1158,275"/>
-
-  <!-- forecast -->
-  <rect x="1060" y="410" width="300" height="70" rx="8" class="out"/>
-  <text x="1210" y="440" class="t" text-anchor="middle">Forecast at +30 min</text>
-  <text x="1210" y="463" class="s" text-anchor="middle">G(t+6) = G(t) + ΔG</text>
-  <path class="ln" d="M1260,330 L1260,408"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="835" viewBox="0 0 1500 835" font-family="DejaVu Sans, Arial, sans-serif">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2F4B7C"/></marker></defs>
+<rect width="1500" height="835" fill="#ffffff"/>
+<rect x="25" y="92" width="720" height="353" rx="12" fill="#F4F7FB" stroke="#B8C6D9" stroke-width="1.4" stroke-dasharray="6,4"/>
+<text x="39" y="114" font-size="13" fill="#2F4B7C" font-weight="bold">Recurrent branch: glucose window of the last 60 minutes</text>
+<rect x="25" y="465" width="720" height="318" rx="12" fill="#F4F7FB" stroke="#B8C6D9" stroke-width="1.4" stroke-dasharray="6,4"/>
+<text x="39" y="487" font-size="13" fill="#2F4B7C" font-weight="bold">Tabular branch: insulin and carbohydrates of the next 30 minutes</text>
+<rect x="790" y="92" width="690" height="691" rx="12" fill="#F4F7FB" stroke="#B8C6D9" stroke-width="1.4" stroke-dasharray="6,4"/>
+<text x="804" y="114" font-size="13" fill="#2F4B7C" font-weight="bold">Head</text>
+<text x="115" y="52" font-size="14" fill="#2F4B7C" font-weight="bold" text-anchor="middle" letter-spacing="0.5">INPUT DATA</text>
+<text x="115" y="72" font-size="12" fill="#56657a" text-anchor="middle">one sample every 5 min</text>
+<text x="285" y="52" font-size="14" fill="#2F4B7C" font-weight="bold" text-anchor="middle" letter-spacing="0.5">INPUT</text>
+<text x="285" y="72" font-size="12" fill="#56657a" text-anchor="middle">2 features per step</text>
+<text x="425" y="52" font-size="14" fill="#2F4B7C" font-weight="bold" text-anchor="middle" letter-spacing="0.5">LSTM LAYER 1</text>
+<text x="425" y="72" font-size="12" fill="#56657a" text-anchor="middle">64 units, dropout 0.2</text>
+<text x="580" y="52" font-size="14" fill="#2F4B7C" font-weight="bold" text-anchor="middle" letter-spacing="0.5">LSTM LAYER 2</text>
+<text x="580" y="72" font-size="12" fill="#56657a" text-anchor="middle">64 units</text>
+<text x="845" y="52" font-size="14" fill="#2F4B7C" font-weight="bold" text-anchor="middle" letter-spacing="0.5">CONCATENATE</text>
+<text x="845" y="72" font-size="12" fill="#56657a" text-anchor="middle">64 + 32 = 96</text>
+<text x="1010" y="52" font-size="14" fill="#2F4B7C" font-weight="bold" text-anchor="middle" letter-spacing="0.5">DENSE</text>
+<text x="1010" y="72" font-size="12" fill="#56657a" text-anchor="middle">32 units, ReLU</text>
+<text x="1150" y="52" font-size="14" fill="#2F4B7C" font-weight="bold" text-anchor="middle" letter-spacing="0.5">OUTPUT</text>
+<text x="1150" y="72" font-size="12" fill="#56657a" text-anchor="middle">linear, 1 unit</text>
+<text x="1405" y="52" font-size="14" fill="#2F4B7C" font-weight="bold" text-anchor="middle" letter-spacing="0.5">FORECAST</text>
+<text x="1405" y="72" font-size="12" fill="#56657a" text-anchor="middle">at +30 min</text>
+<rect x="40.0" y="125.0" width="150" height="50" rx="6" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="115" y="147" font-size="14" fill="#fff" font-weight="bold" text-anchor="middle">G, dG</text>
+<text x="115" y="165" font-size="12" fill="#eaf2fb" text-anchor="middle">t − 60 min</text>
+<line x1="190" y1="150" x2="258" y2="150" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<circle cx="285" cy="150" r="25" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="285" y="155.4" font-size="15" fill="#ffffff" font-weight="bold" text-anchor="middle">x<tspan font-size="10" dy="4">1</tspan></text>
+<line x1="310" y1="150" x2="381" y2="150" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="383" y="126" width="84" height="48" rx="4" fill="#F6B26B" stroke="#C97A1E" stroke-width="2"/>
+<text x="425" y="155" font-size="15" fill="#5a3200" font-weight="bold" text-anchor="middle" letter-spacing="1">LSTM</text>
+<line x1="467" y1="150" x2="536" y2="150" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="538" y="126" width="84" height="48" rx="4" fill="#F6B26B" stroke="#C97A1E" stroke-width="2"/>
+<text x="580" y="155" font-size="15" fill="#5a3200" font-weight="bold" text-anchor="middle" letter-spacing="1">LSTM</text>
+<rect x="40.0" y="205.0" width="150" height="50" rx="6" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="115" y="227" font-size="14" fill="#fff" font-weight="bold" text-anchor="middle">G, dG</text>
+<text x="115" y="245" font-size="12" fill="#eaf2fb" text-anchor="middle">t − 55 min</text>
+<line x1="190" y1="230" x2="258" y2="230" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<circle cx="285" cy="230" r="25" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="285" y="235.4" font-size="15" fill="#ffffff" font-weight="bold" text-anchor="middle">x<tspan font-size="10" dy="4">2</tspan></text>
+<line x1="310" y1="230" x2="381" y2="230" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="383" y="206" width="84" height="48" rx="4" fill="#F6B26B" stroke="#C97A1E" stroke-width="2"/>
+<text x="425" y="235" font-size="15" fill="#5a3200" font-weight="bold" text-anchor="middle" letter-spacing="1">LSTM</text>
+<line x1="467" y1="230" x2="536" y2="230" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="538" y="206" width="84" height="48" rx="4" fill="#F6B26B" stroke="#C97A1E" stroke-width="2"/>
+<text x="580" y="235" font-size="15" fill="#5a3200" font-weight="bold" text-anchor="middle" letter-spacing="1">LSTM</text>
+<rect x="40.0" y="345.0" width="150" height="50" rx="6" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="115" y="367" font-size="14" fill="#fff" font-weight="bold" text-anchor="middle">G, dG</text>
+<text x="115" y="385" font-size="12" fill="#eaf2fb" text-anchor="middle">t (now)</text>
+<line x1="190" y1="370" x2="258" y2="370" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<circle cx="285" cy="370" r="25" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="285" y="375.4" font-size="15" fill="#ffffff" font-weight="bold" text-anchor="middle">x<tspan font-size="10" dy="4">13</tspan></text>
+<line x1="310" y1="370" x2="381" y2="370" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="383" y="346" width="84" height="48" rx="4" fill="#F6B26B" stroke="#C97A1E" stroke-width="2"/>
+<text x="425" y="375" font-size="15" fill="#5a3200" font-weight="bold" text-anchor="middle" letter-spacing="1">LSTM</text>
+<line x1="467" y1="370" x2="536" y2="370" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="538" y="346" width="84" height="48" rx="4" fill="#F6B26B" stroke="#C97A1E" stroke-width="2"/>
+<text x="580" y="375" font-size="15" fill="#5a3200" font-weight="bold" text-anchor="middle" letter-spacing="1">LSTM</text>
+<circle cx="115" cy="291" r="2.6" fill="#2F4B7C"/>
+<circle cx="115" cy="300" r="2.6" fill="#2F4B7C"/>
+<circle cx="115" cy="309" r="2.6" fill="#2F4B7C"/>
+<circle cx="285" cy="291" r="2.6" fill="#2F4B7C"/>
+<circle cx="285" cy="300" r="2.6" fill="#2F4B7C"/>
+<circle cx="285" cy="309" r="2.6" fill="#2F4B7C"/>
+<circle cx="425" cy="291" r="2.6" fill="#2F4B7C"/>
+<circle cx="425" cy="300" r="2.6" fill="#2F4B7C"/>
+<circle cx="425" cy="309" r="2.6" fill="#2F4B7C"/>
+<circle cx="580" cy="291" r="2.6" fill="#2F4B7C"/>
+<circle cx="580" cy="300" r="2.6" fill="#2F4B7C"/>
+<circle cx="580" cy="309" r="2.6" fill="#2F4B7C"/>
+<line x1="425" y1="174" x2="425" y2="204" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<text x="433" y="193" font-size="12" fill="#56657a" font-style="italic">h, c</text>
+<line x1="425" y1="254" x2="425" y2="283" stroke="#2F4B7C" stroke-width="1.8"/>
+<line x1="425" y1="317" x2="425" y2="344" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="580" y1="174" x2="580" y2="204" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<text x="588" y="193" font-size="12" fill="#56657a" font-style="italic">h, c</text>
+<line x1="580" y1="254" x2="580" y2="283" stroke="#2F4B7C" stroke-width="1.8"/>
+<line x1="580" y1="317" x2="580" y2="344" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="622" y1="370" x2="673" y2="370" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<circle cx="700" cy="370" r="25" fill="#F6B26B" stroke="#C97A1E" stroke-width="2"/>
+<text x="700" y="375.04" font-size="14" fill="#5a3200" font-weight="bold" text-anchor="middle">h<tspan font-size="10" dy="4">13</tspan></text>
+<text x="700" y="410" font-size="12" fill="#56657a" text-anchor="middle">last hidden</text>
+<text x="700" y="426" font-size="12" fill="#56657a" text-anchor="middle">state (64)</text>
+<rect x="40.0" y="560.0" width="150" height="50" rx="6" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="115" y="582" font-size="14" fill="#fff" font-weight="bold" text-anchor="middle">Insulin I</text>
+<text x="115" y="600" font-size="12" fill="#eaf2fb" text-anchor="middle">t, t+1, …, t+6</text>
+<rect x="40.0" y="685.0" width="150" height="50" rx="6" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="115" y="707" font-size="14" fill="#fff" font-weight="bold" text-anchor="middle">Carbs CHO</text>
+<text x="115" y="725" font-size="12" fill="#eaf2fb" text-anchor="middle">t, t+1, …, t+6</text>
+<line x1="190" y1="585" x2="264" y2="548" stroke="#2F4B7C" stroke-width="1.6"/>
+<circle cx="285" cy="548" r="20" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="285" y="552.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">e<tspan font-size="9" dy="4">1</tspan></text>
+<line x1="190" y1="585" x2="264" y2="624" stroke="#2F4B7C" stroke-width="1.6"/>
+<circle cx="285" cy="624" r="20" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="285" y="628.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">e<tspan font-size="9" dy="4">7</tspan></text>
+<line x1="190" y1="710" x2="264" y2="680" stroke="#2F4B7C" stroke-width="1.6"/>
+<circle cx="285" cy="680" r="20" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="285" y="684.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">e<tspan font-size="9" dy="4">8</tspan></text>
+<line x1="190" y1="710" x2="264" y2="756" stroke="#2F4B7C" stroke-width="1.6"/>
+<circle cx="285" cy="756" r="20" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="285" y="760.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">e<tspan font-size="9" dy="4">14</tspan></text>
+<circle cx="285" cy="576" r="2.6" fill="#2F4B7C"/>
+<circle cx="285" cy="585" r="2.6" fill="#2F4B7C"/>
+<circle cx="285" cy="594" r="2.6" fill="#2F4B7C"/>
+<circle cx="285" cy="701" r="2.6" fill="#2F4B7C"/>
+<circle cx="285" cy="710" r="2.6" fill="#2F4B7C"/>
+<circle cx="285" cy="719" r="2.6" fill="#2F4B7C"/>
+<line x1="305" y1="548" x2="478" y2="570" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="305" y1="548" x2="478" y2="630" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="305" y1="548" x2="478" y2="730" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="305" y1="624" x2="478" y2="570" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="305" y1="624" x2="478" y2="630" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="305" y1="624" x2="478" y2="730" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="305" y1="680" x2="478" y2="570" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="305" y1="680" x2="478" y2="630" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="305" y1="680" x2="478" y2="730" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="305" y1="756" x2="478" y2="570" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="305" y1="756" x2="478" y2="630" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="305" y1="756" x2="478" y2="730" stroke="#9AA7B8" stroke-width="1.0"/>
+<circle cx="500" cy="570" r="22" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="500" y="574.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">d<tspan font-size="9" dy="4">1</tspan></text>
+<circle cx="500" cy="630" r="22" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="500" y="634.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">d<tspan font-size="9" dy="4">2</tspan></text>
+<circle cx="500" cy="730" r="22" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="500" y="734.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">d<tspan font-size="9" dy="4">32</tspan></text>
+<circle cx="500" cy="671" r="2.6" fill="#2F4B7C"/>
+<circle cx="500" cy="680" r="2.6" fill="#2F4B7C"/>
+<circle cx="500" cy="689" r="2.6" fill="#2F4B7C"/>
+<text x="500" y="520" font-size="14" fill="#2F4B7C" font-weight="bold" text-anchor="middle">DENSE</text>
+<text x="500" y="538" font-size="12" fill="#56657a" text-anchor="middle">14 → 32 units, ReLU</text>
+<rect x="807" y="262" width="76" height="340" rx="10" fill="#ffffff" stroke="#2F4B7C" stroke-width="1.6"/>
+<circle cx="845" cy="295" r="20" fill="#F6B26B" stroke="#C97A1E" stroke-width="2"/>
+<text x="845" y="299.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle"></text>
+<circle cx="845" cy="350" r="20" fill="#F6B26B" stroke="#C97A1E" stroke-width="2"/>
+<text x="845" y="354.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle"></text>
+<circle cx="845" cy="430" r="20" fill="#F6B26B" stroke="#C97A1E" stroke-width="2"/>
+<text x="845" y="434.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle"></text>
+<circle cx="845" cy="381" r="2.6" fill="#2F4B7C"/>
+<circle cx="845" cy="390" r="2.6" fill="#2F4B7C"/>
+<circle cx="845" cy="399" r="2.6" fill="#2F4B7C"/>
+<circle cx="845" cy="485" r="20" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="845" y="489.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle"></text>
+<circle cx="845" cy="540" r="20" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="845" y="544.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle"></text>
+<circle cx="845" cy="569" r="2.6" fill="#2F4B7C"/>
+<circle cx="845" cy="578" r="2.6" fill="#2F4B7C"/>
+<circle cx="845" cy="587" r="2.6" fill="#2F4B7C"/>
+<text x="845" y="624" font-size="12" fill="#56657a" text-anchor="middle">64 from the LSTM</text>
+<text x="845" y="640" font-size="12" fill="#56657a" text-anchor="middle">+ 32 from the dense</text>
+<line x1="725" y1="370" x2="805" y2="370" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<path d="M522,570 C 690,570 700,495 805,495" stroke="#2F4B7C" stroke-width="1.8" fill="none" marker-end="url(#ar)"/>
+<path d="M522,630 C 690,630 700,512 805,512" stroke="#2F4B7C" stroke-width="1.8" fill="none" marker-end="url(#ar)"/>
+<path d="M522,730 C 690,730 700,529 805,529" stroke="#2F4B7C" stroke-width="1.8" fill="none" marker-end="url(#ar)"/>
+<line x1="865" y1="295" x2="988" y2="340" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="295" x2="988" y2="410" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="295" x2="988" y2="520" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="350" x2="988" y2="340" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="350" x2="988" y2="410" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="350" x2="988" y2="520" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="430" x2="988" y2="340" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="430" x2="988" y2="410" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="430" x2="988" y2="520" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="485" x2="988" y2="340" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="485" x2="988" y2="410" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="485" x2="988" y2="520" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="540" x2="988" y2="340" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="540" x2="988" y2="410" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="865" y1="540" x2="988" y2="520" stroke="#9AA7B8" stroke-width="1.0"/>
+<circle cx="1010" cy="340" r="22" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="1010" y="344.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">d<tspan font-size="9" dy="4">1</tspan></text>
+<circle cx="1010" cy="410" r="22" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="1010" y="414.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">d<tspan font-size="9" dy="4">2</tspan></text>
+<circle cx="1010" cy="520" r="22" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="1010" y="524.68" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">d<tspan font-size="9" dy="4">32</tspan></text>
+<circle cx="1010" cy="456" r="2.6" fill="#2F4B7C"/>
+<circle cx="1010" cy="465" r="2.6" fill="#2F4B7C"/>
+<circle cx="1010" cy="474" r="2.6" fill="#2F4B7C"/>
+<line x1="1032" y1="340" x2="1123" y2="430" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="1032" y1="410" x2="1123" y2="430" stroke="#9AA7B8" stroke-width="1.0"/>
+<line x1="1032" y1="520" x2="1123" y2="430" stroke="#9AA7B8" stroke-width="1.0"/>
+<circle cx="1150" cy="430" r="27" fill="#7CCB8F" stroke="#2E8B4A" stroke-width="2"/>
+<text x="1150" y="435.4" font-size="15" fill="#0f3d1f" font-weight="bold" text-anchor="middle">ΔG</text>
+<text x="1150" y="480" font-size="12" fill="#56657a" text-anchor="middle">variation</text>
+<text x="1150" y="496" font-size="12" fill="#56657a" text-anchor="middle">over 30 min</text>
+<line x1="1177" y1="430" x2="1248" y2="430" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<circle cx="1270" cy="430" r="20" fill="#ffffff" stroke="#2F4B7C" stroke-width="2"/>
+<text x="1270" y="437.92" font-size="22" fill="#2F4B7C" font-weight="bold" text-anchor="middle">+</text>
+<rect x="1212" y="290" width="116" height="46" rx="6" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="2"/>
+<text x="1270" y="310" font-size="14" fill="#fff" font-weight="bold" text-anchor="middle">G(t)</text>
+<text x="1270" y="327" font-size="12" fill="#eaf2fb" text-anchor="middle">current glucose</text>
+<line x1="1270" y1="336" x2="1270" y2="408" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="1290" y1="430" x2="1372" y2="430" stroke="#2F4B7C" stroke-width="1.8" marker-end="url(#ar)"/>
+<circle cx="1405" cy="430" r="32" fill="#7CCB8F" stroke="#2E8B4A" stroke-width="2"/>
+<text x="1405" y="437.92" font-size="22" fill="#0f3d1f" font-weight="bold" text-anchor="middle">Ŷ</text>
+<text x="1405" y="485" font-size="12" fill="#56657a" text-anchor="middle">G(t + 30 min)</text>
+<text x="1405" y="501" font-size="12" fill="#56657a" text-anchor="middle">= G(t) + ΔG</text>
+<circle cx="49" cy="810" r="9" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="1.5"/>
+<text x="66" y="815" font-size="12" fill="#3a4757">input value / dense unit</text>
+<rect x="270" y="802" width="18" height="16" rx="2" fill="#F6B26B" stroke="#C97A1E" stroke-width="1.5"/>
+<text x="296" y="815" font-size="12" fill="#3a4757">LSTM cell / hidden state</text>
+<circle cx="509" cy="810" r="9" fill="#7CCB8F" stroke="#2E8B4A" stroke-width="1.5"/>
+<text x="526" y="815" font-size="12" fill="#3a4757">output</text>
+<rect x="730" y="802" width="18" height="16" rx="3" fill="#3F8EDB" stroke="#1F5FA8" stroke-width="1.5"/>
+<text x="756" y="815" font-size="12" fill="#3a4757">input data</text>
+<line x1="960" y1="810" x2="990" y2="810" stroke="#9AA7B8" stroke-width="1.2"/>
+<text x="998" y="815" font-size="12" fill="#3a4757">full connection (only some units shown)</text>
 </svg>
