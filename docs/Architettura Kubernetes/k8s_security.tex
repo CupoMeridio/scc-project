@@ -101,8 +101,8 @@ replaced at every use: if a used refresh token is presented again, it has been
 copied, and the IAM closes the whole session. Refresh tokens are kept in
 PostgreSQL with the accounts, so they survive any restart. At logout, or when
 an account is disabled, the IAM deletes the refresh token and records the
-access token in the list of revocations of the identity store, where it stays
-until its expiry; with the check at every request, the revocation has
+revocation of the access token in PostgreSQL and in the identity store,
+where it stays until the expiry of the token; with the check at every request, the revocation has
 immediate effect. The tokens of the devices follow the rules of the cloud
 architecture: they are bound to one device and one patient, have a limited
 validity, are renewed by the device and are revoked when the device is lost.
@@ -128,12 +128,13 @@ ingestion endpoint & ingestion queue & samples to be stored \\
 patient service & prediction service, PostgreSQL, identity store & forecast, data, revocations and counters \\
 doctor service & PostgreSQL, identity store, IAM (account creation only) & data, revocations, new patients \\
 manager service & PostgreSQL (aggregated view only), identity store & statistics \\
-IAM & PostgreSQL (accounts and refresh tokens only), identity store & login, tokens \\
+IAM & PostgreSQL (accounts, refresh tokens and revocations only), identity store & login, tokens \\
 ingestion worker & ingestion queue, PostgreSQL & storage of the samples \\
 prediction service & model repository & loading of the model \\
 training job & PostgreSQL (pseudonymized view only), model repository & training data, publication \\
 backup job & PostgreSQL & dump of the database \\
 retention job & PostgreSQL & deletion of expired data \\
+SLA monitor & gateway, model repository (reports only), notification channel of the administrators & measurement of the prediction path, alerts \\
 \bottomrule
 \end{tabularx}
 \caption{Connections allowed by the network policies.}
@@ -189,13 +190,17 @@ permissions: the IAM can read and write every key; the services can read the
 list of revoked tokens and update only the rate-limit counters. The ingestion
 endpoint, which is in the DMZ, has no access to it.
 
-The instance writes every change to an append-only file on a persistent
-volume, flushed to disk every second. After a restart it reloads its data, so
-the revoked tokens do not become valid again; at most the changes of the last
-second before a crash can be lost, which concerns tokens that expire within
-15 minutes. If the identity store cannot be reached, a token whose revocation
-cannot be checked is refused: the service stops until Kubernetes restarts the
-pod, usually within seconds.
+The instance keeps its data only in memory, without a persistent volume
+(\cref{sec:storage}). Every revocation is also written by the IAM to
+PostgreSQL, which is replicated, and at the start the identity store reloads
+the revocations of the tokens not yet expired: a restart, even on the other
+worker, never makes a revoked token valid again. The counters are not
+reloaded and start again from zero, which at most gives an attacker a few
+more attempts, still limited by the gateway and by the second factor. If the
+identity store cannot be reached, a token whose revocation cannot be checked
+is refused: the service stops until the pod is running again, within seconds
+after a crash of the pod and within about a minute after the failure of its
+worker.
 
 \section{Pods and permissions}
 

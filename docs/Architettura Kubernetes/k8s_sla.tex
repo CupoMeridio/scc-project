@@ -20,8 +20,8 @@ objects that implement those mechanisms.
 \tablehead{Objective} & \tablehead{Implementation} \\
 \midrule
 Availability $\geq$ 99.5\% (06:00--22:00) & at least two replicas of every stateless service, spread over the two workers by anti-affinity rules; PodDisruptionBudgets keep at least one replica running during maintenance; PostgreSQL primary and standby, with a replication that does not stop the writes when the standby is missing \\
-Reliability $\geq$ 99.5\% & readiness probes send traffic only to ready pods; the ingestion queue keeps the samples on disk while the worker is unavailable and retries them \\
-Fault duration: max 30 min, average 3 min & liveness probes restart a stuck container within seconds; Kubernetes recreates a failed pod on the other worker; CloudNativePG promotes the standby automatically \\
+Reliability $\geq$ 99.5\% & readiness probes send traffic only to ready pods; the ingestion queue keeps the samples while the worker is unavailable and retries them; the devices send again the samples of the last hour, so a sample lost by the queue is stored with a later transmission \\
+Fault duration: max 30 min, average 3 min & liveness probes restart a stuck container within seconds; Kubernetes recreates a failed pod on the other worker, after 30 seconds for the single instances of Redis; CloudNativePG promotes the standby automatically \\
 Response time: p99 $\leq$ 1\,s at 5\,000 requests/min & model kept in memory, autoscaling at 70\% CPU of the prediction service (3--6 replicas), of the patient service (2--4 replicas) and of the IAM (2--4 replicas) \\
 Updates without interruption & rolling updates with \texttt{maxUnavailable: 0}: a new pod must be ready before an old one is removed \\
 \bottomrule
@@ -124,12 +124,17 @@ The SLA also depends on what happens during faults, which are measured with
     \item deletion of the identity store pod: requests are refused until it
           restarts, and afterwards the tokens revoked before the fault must
           still be refused;
-    \item deletion of the ingestion queue pod: no sample confirmed to the
-          simulator may be missing from PostgreSQL after the restart;
+    \item deletion of the ingestion queue pod: after the restart, the series
+          of every simulated patient must be complete again with the first
+          transmission;
     \item deletion of the model repository pod: the running prediction pods
           must keep answering;
     \item stop of a worker node, which also stops one of the two PostgreSQL
-          instances;
+          instances and possibly the single instances: the identity store and
+          the queue must run again on the other worker within about a minute;
+          if the model repository was on the stopped worker, the prediction
+          service must keep answering with its running replicas, although it
+          cannot scale until the worker is back;
     \item rolling update of the prediction service with a new model version.
 \end{itemize}
 

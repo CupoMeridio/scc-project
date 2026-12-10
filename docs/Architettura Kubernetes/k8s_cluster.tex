@@ -17,8 +17,11 @@ Kubernetes version (1.34), pinned by digest.
           host.
     \item The two \textbf{worker nodes} run the application. Two workers are
           the minimum that allows the replicas of each service to be placed
-          on different nodes: if one worker fails, every service still has at
-          least one running replica on the other.
+          on different nodes: if one worker fails, every replicated service
+          still has at least one running replica on the other. The components
+          with a single instance are recreated on the remaining worker, except
+          the model repository, whose volume stays on the stopped node
+          (\cref{sec:storage}).
 \end{itemize}
 
 \Cref{fig:cluster} shows the nodes of the cluster (top) and, below, the
@@ -80,19 +83,19 @@ PostgreSQL cluster is managed by the CloudNativePG operator.
 Web front-end & Deployment & 2 & static pages, security headers \\
 Ingestion endpoint & Deployment & 2 & checks the device token, puts samples in the queue \\
 IAM & Deployment & 2--4 (autoscaled) & login, second factor, tokens, token check for the gateway, patient accounts \\
-Identity store & Redis, persistent volume & 1 (2 in production) & revoked tokens, counters of failed logins and rate limits \\
+Identity store & Redis, no volume & 1 (2 in production) & revoked tokens (reloaded from PostgreSQL), counters of failed logins and rate limits \\
 Patient service & Deployment & 2--4 (autoscaled) & meals, outcomes, flags, history \\
 Doctor service & Deployment & 2 & patients, trends, diets, interventions, registration \\
 Manager service & Deployment & 2 & aggregated statistics and SLA metrics \\
 Prediction service & Deployment & 3--6 (autoscaled) & model in memory, forecasts \\
-Ingestion queue & Redis, persistent volume & 1 (2 in production) & samples waiting to be stored \\
+Ingestion queue & Redis, no volume & 1 (2 in production) & samples waiting to be stored \\
 Ingestion worker & Deployment & 2 & stores the samples of patients with consent, refreshes the aggregated view \\
 PostgreSQL & CloudNativePG cluster & 2 (primary and standby) & relational data, time series, aggregated and pseudonymized views \\
 Model repository & Deployment and volume & 1 & signed model versions, active version \\
 Backup & CronJob, 03:00 & -- & encrypted dump of the database, kept 30 days \\
 Retention job & CronJob, daily & -- & deletes expired data and the data of withdrawn consents \\
 Training job & CronJob, weekly & -- & checks the champion, trains and publishes a challenger \\
-SLA monitor & CronJob & -- & measures the prediction path from outside \\
+SLA monitor & CronJob & -- & measures the prediction path through the gateway, sends the alerts to the administrators \\
 \bottomrule
 \end{tabularx}
 \caption{Workloads of the cluster.}
@@ -137,15 +140,25 @@ fewer physical components:
     \item The \textbf{model repository} stores the versions on a persistent
           volume, each in its own immutable directory, with a pointer to the
           active version. It is read only when a prediction pod starts: the
-          running pods keep the model in memory and do not depend on it.
+          running pods keep the model in memory and do not depend on it. On
+          the local cluster its volume is bound to the disk of one worker: if
+          that worker stops, the running prediction pods keep answering, but
+          no new one can start until the worker is back (\cref{ch:limits}).
     \item \textbf{Redis} holds the ingestion queue and, in a separate
-          instance, the identity store (\cref{sec:authentication}). Both
-          write every change to an append-only file on a persistent volume.
-          The queue flushes it to disk at every write, and the ingestion
-          endpoint confirms a sample to the device only after the queue has
-          accepted it: a confirmed sample is never lost, even if the queue
-          restarts before the worker has stored it. About 167 samples per
-          second are well within what a disk can sustain in this mode.
+          instance, the identity store (\cref{sec:authentication}). Neither
+          has a persistent volume. On the local cluster a volume is bound to
+          the disk of the worker on which it was created, so a pod with a
+          volume could not be recreated on the other worker, and the
+          identity store, which refuses every request when it cannot be
+          reached, would stop the whole service until the worker came back.
+          Nothing is kept only in these two instances: the revocations are
+          also written to PostgreSQL and reloaded at the start, and a sample
+          lost by the queue is sent again by the device
+          (\cref{sec:ingestion-sim}). Both can therefore restart empty on any
+          worker. Kubernetes normally waits five minutes before moving the
+          pods of a node that does not answer; for these two pods the wait is
+          reduced to 30 seconds, so that the time without them stays within
+          the average fault duration of the SLA.
 \end{itemize}
 
 In production the time series can be moved to a dedicated store, for example
@@ -219,6 +232,18 @@ limits, the token check and the network policies of the DMZ. The simulator
 can also run many patients in parallel and generate the 10\,000 samples per
 minute of the worst case, so that the stress test can measure the
 predictions while the ingestion is at full load.
+
+Every transmission carries the samples of the last hour, not only the newest
+one, as real CGM devices do to recover the readings lost while the phone was
+out of reach. The ingestion worker compares them with the samples already
+stored for the device, identified by the device and the time of the reading,
+and writes only the missing ones, so the database still receives about 167
+new samples per second. A sample lost by the queue, or refused while the
+ingestion is unavailable, is therefore stored with one of the next
+transmissions, and after a fault the series of every patient is complete
+again with the first transmission. This matters for the forecasts: when the
+latest readings are missing or too old, the patient service answers that the
+outcome is not available.
 
 \section{Deployment}
 

@@ -32,8 +32,8 @@
   <rect x="940" y="45" width="440" height="130" rx="8" fill="#F3F5F8" stroke="#3D5A80" stroke-width="1.6"/>
   <text x="960" y="75" class="h">Worker node 2</text>
   <text x="960" y="105" class="t">application pods</text>
-  <text x="960" y="135" class="s">if one worker fails, every service keeps at least</text>
-  <text x="960" y="157" class="s">one running replica on the other</text>
+  <text x="960" y="135" class="s">if one worker fails, every replicated service keeps</text>
+  <text x="960" y="157" class="s">a running replica on the other; single instances move there</text>
 
   <line x1="20" y1="232" x2="1380" y2="232" stroke="#b8c2ce" stroke-dasharray="4 4"/>
   <text x="20" y="262" class="h">Logical view: namespaces (zones) and allowed flows</text>
@@ -79,7 +79,7 @@
   <text x="510" y="589" class="s" text-anchor="middle">login · TOTP · tokens</text>
   <rect x="420" y="625" width="180" height="50" rx="6" class="box"/>
   <text x="510" y="646" class="t" text-anchor="middle">Identity store</text>
-  <text x="510" y="664" class="s" text-anchor="middle">revocations, counters (AOF)</text>
+  <text x="510" y="664" class="s" text-anchor="middle">revocations, counters</text>
 
   <!-- app -->
   <rect x="660" y="285" width="300" height="410" rx="8" fill="#E6F2EA" stroke="#3D5A80" stroke-dasharray="5 3"/>
@@ -89,7 +89,7 @@
   <rect x="680" y="378" width="260" height="42" rx="6" class="box"/>
   <text x="810" y="405" class="t" text-anchor="middle">Prediction service (HPA 3–6)</text>
   <rect x="680" y="445" width="260" height="38" rx="6" class="box"/>
-  <text x="810" y="469" class="t" text-anchor="middle">Ingestion queue (Redis, AOF)</text>
+  <text x="810" y="469" class="t" text-anchor="middle">Ingestion queue (Redis)</text>
   <rect x="680" y="508" width="260" height="38" rx="6" class="box"/>
   <text x="810" y="532" class="t" text-anchor="middle">Ingestion worker</text>
   <rect x="680" y="570" width="260" height="38" rx="6" class="box"/>
@@ -150,6 +150,7 @@
   <path class="ln" d="M810,483 L810,506"/>
   <!-- services to identity store -->
   <path class="ln" d="M658,662 L602,662"/>
+  <text x="510" y="689" class="s" style="font-size:11px" text-anchor="middle">used by all the services of app</text>
   <!-- doctor service to IAM (account creation) -->
   <path class="ln" d="M678,640 L640,640 L640,566 L602,566"/>
   <!-- services to PostgreSQL -->
@@ -158,7 +159,7 @@
   <path class="ln" d="M940,527 L974,527 L974,360 L1018,360"/>
   <!-- IAM to PostgreSQL -->
   <path class="ln" d="M600,590 L632,590 L632,740 L996,740 L996,392 L1018,392"/>
-  <text x="680" y="732" class="s">IAM → accounts and refresh tokens</text>
+  <text x="680" y="732" class="s">IAM → accounts, refresh tokens, revocations</text>
   <!-- prediction to model repository -->
   <path class="ln" d="M940,410 L986,410 L986,478 L1018,478"/>
   <!-- training -->
@@ -169,6 +170,11 @@
   <!-- SLA probe from outside -->
   <path class="dl" d="M1018,835 L275,835 L275,602"/>
   <text x="560" y="827" class="s">SLA monitor measures the prediction path through the gateway</text>
+  <!-- SLA monitor reads alert reports and notifies the administrators -->
+  <path class="dl" d="M1020,820 L1005,820 L1005,500 L1018,500"/>
+  <text x="1014" y="548" class="s">reports</text>
+  <path class="dl" d="M1075,862 L1075,935 L172,935"/>
+  <text x="400" y="952" class="s">alerts to the administrators (SLA and model quality)</text>
   <!-- administrator promotion -->
   <path class="dl" d="M170,915 L1390,915 L1390,478 L1182,478"/>
   <text x="400" y="907" class="s">manual promotion and rollback of model versions (kubectl, recorded by the API server audit log)</text>

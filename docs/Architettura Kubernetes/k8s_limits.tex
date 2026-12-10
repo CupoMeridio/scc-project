@@ -25,7 +25,7 @@ Control plane & one control node, as required by the assignment & three control 
 Availability zones & all nodes on one computer & nodes in at least two zones of the same EU region \\
 Redundant gateway & one ingress controller, bound to the ports of the control node & several replicas behind the load balancer of the provider \\
 Replication of PostgreSQL & two instances on two workers; the replication is synchronous while the standby is available and asynchronous while it is not & three instances in three zones; a write is confirmed by at least one of the two standbys, so a single fault never stops the writes and the recovery point objective stays zero \\
-Highly available queue and identity store & one instance each, with its data on a persistent volume & a primary with replicas and automatic failover \\
+Highly available queue and identity store & one instance each, without a volume, recreated on the other worker after a fault; the revocations are reloaded from PostgreSQL and the devices send the lost samples again & a primary with replicas and automatic failover \\
 Model repository & one replica on a volume of one worker: while it is down, the running prediction pods keep serving, but new ones cannot start & replicated object storage \\
 Encryption at rest & backups encrypted; database volume on the local disk & storage class with encrypted volumes \\
 Keys and secrets & Secrets encrypted in etcd with a key stored on the control node & secret manager and key management service of the provider \\
