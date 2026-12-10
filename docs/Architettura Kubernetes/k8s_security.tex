@@ -110,9 +110,16 @@ validity, are renewed by the device and are revoked when the device is lost.
 \section{The internal firewall: network policies}
 
 The internal firewall of the cloud architecture is implemented with
-\textbf{network policies}. In every namespace a first policy denies all
-incoming and outgoing traffic; further policies then allow only the
-connections of \cref{tab:flows}, and the name resolution (DNS).
+\textbf{network policies}. In every namespace of the project (\texttt{dmz},
+\texttt{identity}, \texttt{app}, \texttt{data}, \texttt{training} and
+\texttt{monitoring}) a first policy denies all incoming and outgoing traffic;
+further policies then allow only the connections of \cref{tab:flows} and the
+name resolution (DNS). The last two rows of the table are not flows of the
+application but connections that the infrastructure needs to work. The
+namespaces of the third-party components (\texttt{nginx-ingress},
+\texttt{cnpg-system} and \texttt{kube-system}) contain no pod of the project;
+the traffic between them and the namespaces of the project is the one listed
+in the table.
 
 \begin{table}[H]
 \centering
@@ -127,14 +134,17 @@ gateway & front-end, IAM, patient, doctor and manager services, ingestion endpoi
 ingestion endpoint & ingestion queue & samples to be stored \\
 patient service & prediction service, PostgreSQL, identity store & forecast, data, revocations and counters \\
 doctor service & PostgreSQL, identity store, IAM (account creation only) & data, revocations, new patients \\
-manager service & PostgreSQL (aggregated view only), identity store & statistics \\
-IAM & PostgreSQL (accounts, refresh tokens and revocations only), identity store & login, tokens \\
+manager service & PostgreSQL (aggregated view and SLA measures only), identity store & statistics, SLA metrics \\
+IAM & PostgreSQL (accounts, devices, refresh tokens and revocations only), identity store & login, tokens \\
 ingestion worker & ingestion queue, PostgreSQL & storage of the samples \\
 prediction service & model repository & loading of the model \\
 training job & PostgreSQL (pseudonymized view only), model repository & training data, publication \\
 backup job & PostgreSQL & dump of the database \\
 retention job & PostgreSQL & deletion of expired data \\
-SLA monitor & gateway, model repository (reports only), notification channel of the administrators & measurement of the prediction path, alerts \\
+aggregation job & PostgreSQL & refresh of the aggregated view \\
+SLA monitor & gateway, PostgreSQL (SLA measures only), model repository (reports only), notification channel of the administrators & measurement of the prediction path, alerts \\
+PostgreSQL instances & each other, Kubernetes API & replication, management by the operator \\
+CloudNativePG operator, ingress controller & PostgreSQL instances (operator only), Kubernetes API & management of the database, configuration of the routes \\
 \bottomrule
 \end{tabularx}
 \caption{Connections allowed by the network policies.}
@@ -148,8 +158,10 @@ connection is limited by the database roles, the token checks and TLS.
 \section{TLS inside the cluster}
 \label{sec:internal-tls}
 
-At deployment an \textbf{internal certificate authority} is generated, and
-every service receives a certificate signed by it. The gateway, the services,
+At the first installation an \textbf{internal certificate authority} is
+generated and kept like the other keys (\cref{sec:secrets}), and every
+service receives a certificate signed by it, valid for one year and renewed
+by the deployment script a month before it expires. The gateway, the services,
 PostgreSQL and Redis accept only TLS connections, and every client verifies
 the certificate of the server and its name (for PostgreSQL with the mode
 \texttt{verify-full}). The certificate of the internal authority is trusted
@@ -166,12 +178,16 @@ privileges it needs, down to single columns:
 \begin{itemize}
     \item the \textbf{manager service} can read only the materialized views of
           the aggregated statistics, which exclude any group of fewer than
-          five patients;
+          five patients, and the measures of the SLA monitor;
+    \item the \textbf{aggregation job} can only refresh those materialized
+          views, with the privilege of maintenance that PostgreSQL grants
+          without making the role their owner;
+    \item the \textbf{SLA monitor} can only insert its measures;
     \item the \textbf{training job} can read only the pseudonymized view,
           which contains no identifiers;
-    \item the \textbf{ingestion worker} can only insert samples and read the
-          association between devices and patients, together with the
-          consent of each patient;
+    \item the \textbf{ingestion worker} can only insert samples, ignoring
+          those already stored, and read the association between devices and
+          patients, together with the consent of each patient;
     \item the \textbf{retention job} can only delete the data described in
           \cref{sec:retention};
     \item the \textbf{audit log}, in which the services record every access
@@ -192,35 +208,53 @@ endpoint, which is in the DMZ, has no access to it.
 
 The instance keeps its data only in memory, without a persistent volume
 (\cref{sec:storage}). Every revocation is also written by the IAM to
-PostgreSQL, which is replicated, and at the start the identity store reloads
-the revocations of the tokens not yet expired: a restart, even on the other
-worker, never makes a revoked token valid again. The counters are not
+PostgreSQL, which is replicated. Redis has no access to the database, so
+when the identity store restarts empty it is the IAM that writes into it again
+the revocations of the tokens not yet expired, and then a marker that the
+loading is complete. Until the marker is present, the services treat the
+identity store as unreachable: a restart, even on the other worker, never
+makes a revoked token valid again. The counters are not
 reloaded and start again from zero, which at most gives an attacker a few
 more attempts, still limited by the gateway and by the second factor. If the
 identity store cannot be reached, a token whose revocation cannot be checked
-is refused: the service stops until the pod is running again, within seconds
-after a crash of the pod and within about a minute after the failure of its
-worker.
+is refused: the service stops until the pod is running again and the IAM
+has loaded the revocations, within seconds after a crash of the pod and
+within about a minute after the failure of its worker. The revocations
+already expired are deleted from PostgreSQL by the retention job.
 
 \section{Pods and permissions}
 
-All the namespaces of the application enforce the \texttt{restricted} level
-of the \textbf{Pod Security Standards}, and every pod declares:
+The namespaces that contain the components of the project (\texttt{dmz},
+\texttt{identity}, \texttt{app}, \texttt{data}, \texttt{training} and
+\texttt{monitoring}) enforce the \texttt{restricted} level of the
+\textbf{Pod Security Standards}, and every pod declares:
 
 \begin{itemize}
     \item execution as a non-root user, and no privilege escalation;
     \item a read-only root file system, with writable space only where needed;
     \item all Linux capabilities removed and the default seccomp profile,
           which restricts the system calls a container can make;
-    \item no Kubernetes token mounted, because no service needs to talk to
-          the Kubernetes API.
+    \item no Kubernetes token mounted, because no service of the project
+          needs to talk to the Kubernetes API.
 \end{itemize}
+
+The only pods in these namespaces that use the Kubernetes API are the
+PostgreSQL instances in \texttt{data}, which are a third-party component: the
+CloudNativePG operator gives each of them a token whose permissions are
+limited to its own database cluster.
+
+The namespaces \texttt{nginx-ingress}, \texttt{cnpg-system} and
+\texttt{kube-system} are excluded. They contain only third-party components,
+pinned to an exact version and scanned like the other images, which need
+privileges that the \texttt{restricted} level forbids: the ingress controller
+binds the ports 80 and 443 of the host, which even the \texttt{baseline}
+level does not allow, and the components of Kubernetes act on the nodes. No
+pod of the project runs in these namespaces.
 
 Each service also has CPU and memory requests and limits, so that a service
 under attack or with a fault cannot take the resources of the others.
 
-No workload of the application has permissions on the Kubernetes API
-(RBAC). In particular, the training job can publish a model in the
+No service of the project has permissions on the Kubernetes API (RBAC). In particular, the training job can publish a model in the
 repository but cannot restart the prediction pods: the promotion is
 performed by the administrator (\cref{sec:retraining}).
 
@@ -256,7 +290,7 @@ objects that implement their countermeasures.
 \midrule
 Traffic eavesdropping, malicious intermediary & TLS on the gateway and inside the cluster, internal certificate authority, verification of the server certificate \\
 Denial of service & rate limits and connection limits on the gateway, limits per user and per device, request size limits, autoscaling, queue for the samples \\
-Insufficient authorization & role-based routes, authentication sub-request to the IAM, token verified again by each service, doctor-patient assignment checked by the doctor service, database roles \\
+Insufficient authorization & role-based routes, authentication sub-request to the IAM, token verified again by each service that reads health data, doctor-patient assignment checked by the doctor service, database roles \\
 Credential guessing, session theft & Argon2id hashes, login rate limit per address, increasing delay per account, second factor for doctors and center managers, access tokens of 15 minutes and single-use refresh tokens in HttpOnly cookies, revocation in the identity store \\
 False sensor readings & device token signed by the IAM, checked by the ingestion endpoint and again by the worker, rate limit per device \\
 Model tampering & Ed25519-signed manifest, hashes checked before loading, promotion by the administrator, no Kubernetes permissions for the training job \\

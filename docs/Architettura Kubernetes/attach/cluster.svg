@@ -26,8 +26,8 @@
   <rect x="480" y="45" width="440" height="130" rx="8" fill="#F3F5F8" stroke="#3D5A80" stroke-width="1.6"/>
   <text x="500" y="75" class="h">Worker node 1</text>
   <text x="500" y="105" class="t">application pods</text>
-  <text x="500" y="135" class="s">replicas of each service spread over the two workers</text>
-  <text x="500" y="157" class="s">by anti-affinity rules</text>
+  <text x="500" y="135" class="s">replicas of each service spread evenly over the two</text>
+  <text x="500" y="157" class="s">workers (topology spread constraints)</text>
 
   <rect x="940" y="45" width="440" height="130" rx="8" fill="#F3F5F8" stroke="#3D5A80" stroke-width="1.6"/>
   <text x="960" y="75" class="h">Worker node 2</text>
@@ -100,17 +100,17 @@
   <!-- data -->
   <rect x="1000" y="285" width="380" height="250" rx="8" fill="#FBE9EC" stroke="#3D5A80" stroke-dasharray="5 3"/>
   <text x="1010" y="305" class="ns">data</text>
-  <rect x="1020" y="315" width="220" height="95" rx="6" class="box"/>
-  <text x="1130" y="337" class="t" text-anchor="middle">PostgreSQL (CNPG)</text>
-  <text x="1130" y="356" class="s" text-anchor="middle">primary + standby</text>
-  <text x="1130" y="374" class="s" text-anchor="middle">(preferred synchronous)</text>
-  <text x="1130" y="392" class="s" text-anchor="middle">one role per service, views</text>
-  <rect x="1250" y="315" width="110" height="44" rx="6" class="box"/>
-  <text x="1305" y="333" class="t" text-anchor="middle">Backup</text>
-  <text x="1305" y="350" class="s" text-anchor="middle">03:00 · 30 days</text>
-  <rect x="1250" y="366" width="110" height="44" rx="6" class="box"/>
-  <text x="1305" y="384" class="t" text-anchor="middle">Retention</text>
-  <text x="1305" y="401" class="s" text-anchor="middle">daily deletion</text>
+  <rect x="1020" y="315" width="195" height="95" rx="6" class="box"/>
+  <text x="1117" y="337" class="t" text-anchor="middle">PostgreSQL (CNPG)</text>
+  <text x="1117" y="356" class="s" text-anchor="middle">primary + standby</text>
+  <text x="1117" y="374" class="s" text-anchor="middle">(preferred synchronous)</text>
+  <text x="1117" y="392" class="s" text-anchor="middle">one role per service, views</text>
+  <rect x="1245" y="315" width="115" height="28" rx="6" class="box"/>
+  <text x="1302" y="334" class="s" text-anchor="middle">Backup · 03:00</text>
+  <rect x="1245" y="348" width="115" height="28" rx="6" class="box"/>
+  <text x="1302" y="367" class="s" text-anchor="middle">Retention · daily</text>
+  <rect x="1245" y="381" width="115" height="28" rx="6" class="box"/>
+  <text x="1302" y="400" class="s" text-anchor="middle">Aggregation</text>
   <rect x="1020" y="440" width="160" height="75" rx="6" class="box"/>
   <text x="1100" y="466" class="t" text-anchor="middle">Model repository</text>
   <text x="1100" y="485" class="s" text-anchor="middle">signed versions</text>
@@ -150,29 +150,38 @@
   <path class="ln" d="M810,483 L810,506"/>
   <!-- services to identity store -->
   <path class="ln" d="M658,662 L602,662"/>
-  <text x="510" y="689" class="s" style="font-size:11px" text-anchor="middle">used by all the services of app</text>
+  <text x="510" y="689" class="s" style="font-size:11px" text-anchor="middle">used by patient, doctor, manager</text>
+  <!-- IAM to identity store -->
+  <path class="ln" d="M470,602 L470,623"/>
+  <text x="477" y="617" class="s" style="font-size:11px">writes, reloads revocations</text>
   <!-- doctor service to IAM (account creation) -->
   <path class="ln" d="M678,640 L640,640 L640,566 L602,566"/>
   <!-- services to PostgreSQL -->
-  <path class="ln" d="M960,340 L1018,340"/>
+  <path class="ln" d="M940,328 L1018,328"/>
+  <path class="ln" style="marker-end:none" d="M940,589 L955,589"/>
+  <path class="ln" d="M940,650 L955,650 L955,346 L1018,346"/>
   <!-- ingestion worker to PostgreSQL -->
-  <path class="ln" d="M940,527 L974,527 L974,360 L1018,360"/>
+  <path class="ln" d="M940,527 L974,527 L974,364 L1018,364"/>
   <!-- IAM to PostgreSQL -->
-  <path class="ln" d="M600,590 L632,590 L632,740 L996,740 L996,392 L1018,392"/>
+  <path class="ln" d="M600,590 L632,590 L632,740 L996,740 L996,384 L1018,384"/>
   <text x="680" y="732" class="s">IAM → accounts, refresh tokens, revocations</text>
+  <path class="ln" d="M1245,329 L1217,329"/>
+  <path class="ln" d="M1245,362 L1217,362"/>
+  <path class="ln" d="M1245,395 L1217,395"/>
   <!-- prediction to model repository -->
   <path class="ln" d="M940,410 L986,410 L986,478 L1018,478"/>
   <!-- training -->
-  <path class="ln" d="M1220,608 L1220,412"/>
-  <text x="1226" y="560" class="s">pseudonymized view</text>
+  <path class="ln" d="M1200,608 L1200,412"/>
+  <text x="1206" y="560" class="s">pseudonymized view</text>
   <path class="ln" d="M1100,608 L1100,517"/>
   <text x="1106" y="560" class="s">publish</text>
   <!-- SLA probe from outside -->
   <path class="dl" d="M1018,835 L275,835 L275,602"/>
   <text x="560" y="827" class="s">SLA monitor measures the prediction path through the gateway</text>
   <!-- SLA monitor reads alert reports and notifies the administrators -->
-  <path class="dl" d="M1020,820 L1005,820 L1005,500 L1018,500"/>
-  <text x="1014" y="548" class="s">reports</text>
+  <path class="dl" d="M1020,820 L1005,820 L1005,402 L1018,402"/>
+  <path class="dl" d="M1005,500 L1018,500"/>
+  <text x="1010" y="431" class="s" style="font-size:11px">SLA measures, reports</text>
   <path class="dl" d="M1075,862 L1075,935 L172,935"/>
   <text x="400" y="952" class="s">alerts to the administrators (SLA and model quality)</text>
   <!-- administrator promotion -->

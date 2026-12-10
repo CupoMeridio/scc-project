@@ -99,7 +99,7 @@ following metrics are computed on the forecast at 30 minutes:
 
 The metrics are compared with the \textbf{persistence} baseline, which assumes
 that glucose in 30 minutes will be the same as now. A model is accepted only
-if it is better than the baseline on both metrics, since otherwise the forecast
+if it is better than the baseline on both the RMSE and the MAE, since otherwise the forecast
 would add nothing to the last measured value. The bands are used only to
 evaluate the model: the outcome given to the patient is computed by the
 patient service, which compares the forecast with the target range set by the

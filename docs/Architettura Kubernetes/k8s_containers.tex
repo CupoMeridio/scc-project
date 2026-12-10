@@ -25,7 +25,9 @@ network rules, credentials and resources.
 Prediction image  & prediction service (ONNX Runtime)
                   & minimal Python image \\
 Application image & IAM, patient service, doctor service, manager service,
-                    ingestion endpoint, ingestion worker, model repository
+                    ingestion endpoint, ingestion worker, model repository,
+                    SLA monitor, retention job, aggregation job, loading
+                    of the initial data
                     (one service per container, chosen at start-up)
                   & minimal Python image \\
 Training image    & weekly training job (PyTorch)
@@ -42,8 +44,31 @@ The prediction service has its own image because it is the only one that
 needs ONNX Runtime, and the training job has its own image because it is the
 only one that needs PyTorch, which is large and is never used while serving.
 The cluster also runs images maintained by third parties: the NGINX Ingress
-Controller, PostgreSQL with the CloudNativePG operator, and Redis. They are
-pinned to an exact version and checked with the same scan.
+Controller, PostgreSQL with the CloudNativePG operator, Redis and the metrics
+server. The backup job uses the PostgreSQL image, which already contains the
+tools to dump the database. The third-party images are pinned to an exact
+version and checked with the same scan.
+
+\Cref{fig:containers} shows the containers started from these images and
+the node on which each of them runs. Every pod has a single container. At
+the minimum load the service runs 26 containers: 23 of the application and
+3 of the infrastructure (the NGINX Ingress Controller, the CloudNativePG
+operator and the metrics server). The autoscaling of the IAM, the patient
+service and the prediction service can add up to 7 more, for a maximum of
+33. The CronJobs add one container each while they run. The replicas of each
+service are listed in \cref{tab:workloads}; the number follows from two
+choices of the design, one service per role, so that a compromised service
+does not reach the data of the other roles, and at least two replicas of
+every stateless service, one per worker, so that the failure of a worker
+does not stop the service.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,keepaspectratio]{attach/containers.png}
+\caption{Containers of the service: image from which each one starts, and
+node on which it runs at the minimum load and with the autoscaling.}
+\label{fig:containers}
+\end{figure}
 
 \section{How the images are built}
 

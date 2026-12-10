@@ -56,7 +56,7 @@ DMZ (gateway) & \texttt{nginx-ingress} & NGINX Ingress Controller \\
 DMZ & \texttt{dmz} & web front-end, ingestion endpoint \\
 Identity & \texttt{identity} & IAM, identity store \\
 Application & \texttt{app} & patient, doctor and manager services, prediction service, ingestion queue, ingestion worker \\
-Data & \texttt{data} & PostgreSQL cluster, model repository, backup job, retention job \\
+Data & \texttt{data} & PostgreSQL cluster, model repository, backup job, retention job, aggregation job \\
 Training & \texttt{training} & training job \\
 Management & \texttt{monitoring}, \texttt{cnpg-system}, \texttt{kube-system} & SLA monitor, CloudNativePG operator, metrics server \\
 \bottomrule
@@ -89,13 +89,14 @@ Doctor service & Deployment & 2 & patients, trends, diets, interventions, regist
 Manager service & Deployment & 2 & aggregated statistics and SLA metrics \\
 Prediction service & Deployment & 3--6 (autoscaled) & model in memory, forecasts \\
 Ingestion queue & Redis, no volume & 1 (2 in production) & samples waiting to be stored \\
-Ingestion worker & Deployment & 2 & stores the samples of patients with consent, refreshes the aggregated view \\
+Ingestion worker & Deployment & 2 & stores the samples of associated devices and patients with consent \\
 PostgreSQL & CloudNativePG cluster & 2 (primary and standby) & relational data, time series, aggregated and pseudonymized views \\
 Model repository & Deployment and volume & 1 & signed model versions, active version \\
 Backup & CronJob, 03:00 & -- & encrypted dump of the database, kept 30 days \\
 Retention job & CronJob, daily & -- & deletes expired data and the data of withdrawn consents \\
+Aggregation job & CronJob, every 15 minutes & -- & refreshes the aggregated view \\
 Training job & CronJob, weekly & -- & checks the champion, trains and publishes a challenger \\
-SLA monitor & CronJob & -- & measures the prediction path through the gateway, sends the alerts to the administrators \\
+SLA monitor & Deployment & 1 & measures the prediction path through the gateway every 30 seconds, records the measures, sends the alerts to the administrators \\
 \bottomrule
 \end{tabularx}
 \caption{Workloads of the cluster.}
@@ -118,8 +119,9 @@ fewer physical components:
 
 \begin{itemize}
     \item \textbf{PostgreSQL} holds the relational data and the time series.
-          About 167 writes per second are well within the capacity of a
-          single PostgreSQL cluster, and keeping the measured and the
+          About 167 new samples per second, about 2\,000 insertions
+          including the repeated ones (\cref{sec:ingestion-sim}), are well
+          within the capacity of a single PostgreSQL cluster, and keeping the measured and the
           predicted glucose in the same database lets them be compared with a
           simple query. The \textbf{aggregated view} and the
           \textbf{pseudonymized view} are views of the same database, each
@@ -152,7 +154,8 @@ fewer physical components:
           identity store, which refuses every request when it cannot be
           reached, would stop the whole service until the worker came back.
           Nothing is kept only in these two instances: the revocations are
-          also written to PostgreSQL and reloaded at the start, and a sample
+          also written to PostgreSQL and loaded again by the IAM
+          (\cref{sec:authentication}), and a sample
           lost by the queue is sent again by the device
           (\cref{sec:ingestion-sim}). Both can therefore restart empty on any
           worker. Kubernetes normally waits five minutes before moving the
@@ -166,6 +169,7 @@ with TimescaleDB, without changing the services, which access it through the
 same interface.
 
 \section{Configuration and secrets}
+\label{sec:secrets}
 
 Configuration that is not secret is passed to the containers as environment
 variables. Passwords and keys are \textbf{Kubernetes Secrets}, mounted only
@@ -179,6 +183,8 @@ into the pods that need them:
           factor;
     \item the Ed25519 key pair of the model manifest: the private key only in
           the training job, the public key in the prediction service;
+    \item the credentials of the test patient of the SLA monitor and the
+          token of its simulated device (\cref{sec:sla-monitor});
     \item the certificates of the internal certificate authority
           (\cref{sec:internal-tls});
     \item the \emph{public} key used to encrypt the backups. The private key
@@ -211,13 +217,19 @@ cluster applies the rules of the cloud architecture as follows:
           withdrawn, so these data are never stored;
     \item a \textbf{retention job} runs every day with its own database role,
           which can only delete. It deletes the samples, meals and forecasts
-          older than the retention period agreed with the center, and all the
-          data of the patients who have withdrawn their consent, and records
-          every deletion in the audit log;
+          older than the retention period agreed with the center, all the
+          data of the patients who have withdrawn their consent and the
+          revocations of tokens already expired, and records every deletion of
+          personal data in the audit log;
     \item the \textbf{backups} are kept for 30 days, so a deleted record
           disappears from every copy within that time;
     \item the \textbf{pseudonymized view} read by the training job contains
-          only patients with consent and data within the retention period.
+          only patients with consent and data within the retention period;
+    \item the accounts created for the tests, those of the stress test and
+          the test patient of the SLA monitor, are marked as test accounts,
+          and both the aggregated and the pseudonymized view exclude them, so
+          that a test never changes the statistics of the center or the
+          training data.
 \end{itemize}
 
 \section{Ingestion and device simulator}
@@ -235,15 +247,26 @@ predictions while the ingestion is at full load.
 
 Every transmission carries the samples of the last hour, not only the newest
 one, as real CGM devices do to recover the readings lost while the phone was
-out of reach. The ingestion worker compares them with the samples already
-stored for the device, identified by the device and the time of the reading,
-and writes only the missing ones, so the database still receives about 167
-new samples per second. A sample lost by the queue, or refused while the
+out of reach. The ingestion worker inserts all of them with an insertion
+that ignores the samples already stored, identified by the device and the
+time of the reading: this needs only the permission to insert, not to read
+the samples. The database receives about 2\,000 insertions per second, of
+which about 167 are new samples. A sample lost by the queue, or refused while the
 ingestion is unavailable, is therefore stored with one of the next
 transmissions, and after a fault the series of every patient is complete
 again with the first transmission. This matters for the forecasts: when the
 latest readings are missing or too old, the patient service answers that the
 outcome is not available.
+
+The ingestion endpoint checks the signature and the expiry of the device
+token, but reaches neither the identity store nor the database. The
+revocation of a device therefore takes effect in the ingestion worker, which
+stores a sample only if the device is still associated with the patient and
+the patient has given consent: when a device is lost, the doctor service
+removes the association, and the samples of that device are discarded from
+then on. Before its token expires, the device obtains a new one from the IAM
+on the authentication route, presenting the current token; the IAM issues it
+only if the device is still associated with a patient.
 
 \section{Deployment}
 

@@ -22,7 +22,7 @@ Forecast before a meal & prediction service, model in memory & Deployment with 3
 Data from the device & ingestion endpoint and queue & Deployment in the DMZ, Redis queue, ingestion worker \\
 Separate roles & separate services and IAM & one Deployment per role, authentication sub-request on every route, database roles \\
 Authentication & IAM, second factor, revocable tokens & Argon2id, TOTP for doctors and center managers, increasing delay per account, access tokens of 15 minutes, single-use refresh tokens \\
-Statistics for the center manager & aggregated view & materialized views readable only by the role of the manager service \\
+Statistics for the center manager & aggregated view & materialized views refreshed by the aggregation job and readable only by the role of the manager service \\
 Offline training & isolated training zone & weekly CronJob, pseudonymized view, signed model versions \\
 Model update without interruption & versioned model repository & rolling update with \texttt{maxUnavailable: 0} \\
 Quality of the forecasts & monitoring of the error & weekly check of the champion by the training job, alert to the administrator \\

@@ -19,7 +19,7 @@ objects that implement those mechanisms.
 \rowcolor{accent}
 \tablehead{Objective} & \tablehead{Implementation} \\
 \midrule
-Availability $\geq$ 99.5\% (06:00--22:00) & at least two replicas of every stateless service, spread over the two workers by anti-affinity rules; PodDisruptionBudgets keep at least one replica running during maintenance; PostgreSQL primary and standby, with a replication that does not stop the writes when the standby is missing \\
+Availability $\geq$ 99.5\% (06:00--22:00) & at least two replicas of every stateless service, spread evenly over the two workers by topology spread constraints (at most one replica of difference), so that every service has a replica on each worker and the third replica of the prediction service can still start; PodDisruptionBudgets keep at least one replica running during maintenance; PostgreSQL primary and standby, with a replication that does not stop the writes when the standby is missing \\
 Reliability $\geq$ 99.5\% & readiness probes send traffic only to ready pods; the ingestion queue keeps the samples while the worker is unavailable and retries them; the devices send again the samples of the last hour, so a sample lost by the queue is stored with a later transmission \\
 Fault duration: max 30 min, average 3 min & liveness probes restart a stuck container within seconds; Kubernetes recreates a failed pod on the other worker, after 30 seconds for the single instances of Redis; CloudNativePG promotes the standby automatically \\
 Response time: p99 $\leq$ 1\,s at 5\,000 requests/min & model kept in memory, autoscaling at 70\% CPU of the prediction service (3--6 replicas), of the patient service (2--4 replicas) and of the IAM (2--4 replicas) \\
@@ -29,6 +29,29 @@ Updates without interruption & rolling updates with \texttt{maxUnavailable: 0}: 
 \caption{Objectives of the SLA and Kubernetes objects that implement them.}
 \label{tab:sla-k8s}
 \end{table}
+
+\label{sec:sla-monitor}
+The \textbf{SLA monitor} is a Deployment with one replica and its own test
+patient. Every five minutes it sends a sample from a simulated device through
+the ingestion route to keep that patient supplied with recent readings. It
+records the ingestion result separately. Every 30 seconds it sends a forecast
+request through the gateway and records the result and response time. This
+measures the gateway-to-forecast path; the ingestion request is not part of
+the timed forecast request. The in-cluster monitor provides diagnostics and
+metrics for the manager dashboard, but it cannot observe an outage of the
+whole cluster, and measurements held in memory can be lost if it restarts
+before PostgreSQL is reachable.
+
+In production, the contractual availability and response-time measurements
+come from an independent synthetic probe outside the cluster. It sends the
+forecast request through the public gateway every 30 seconds and stores its
+results in a persistent monitoring system outside the cluster, so it can
+record a cluster-wide outage even when the in-cluster monitor is unavailable.
+The probe uses a dedicated test patient and has no direct access to
+PostgreSQL. Availability is computed over the service window
+(06:00--22:00); a 30-second interval gives enough resolution to measure
+faults against the three-minute average-duration objective. Both monitors
+alert the administrators when a measured value approaches its limit.
 
 \section{Updating the model without interruption}
 \label{sec:rollout}
@@ -49,7 +72,9 @@ The stress test, task G of the assignment, is run with \texttt{wrk} and
 verifies the objective on the response time. Every request must be checked
 as a real one, and the limits per user stay active, so the load is spread
 over many patients: before the test, 1\,000 test patients are created and
-logged in, and a Lua script makes \texttt{wrk} send each request with the
+logged in. They are among the patients replayed by the device simulator, so
+each of them has recent readings and every request reaches the prediction
+service instead of ending with an outcome that is not available. A Lua script makes \texttt{wrk} send each request with the
 cookie of one of them, in turn. With 5\,000 requests per minute over 1\,000
 patients, each patient declares 5 meals per minute, below the limit of 6, so
 no measured request is refused by the rate limit. The logins are made just
@@ -58,8 +83,10 @@ address on the login route raised, since they all come from one computer.
 Two paths are measured:
 
 \begin{itemize}
-    \item the \textbf{prediction service alone}, from inside the cluster, to
-          know the capacity of the model;
+    \item the \textbf{prediction service alone}, to know the capacity of the
+          model. The network policies let only the patient service reach it,
+          so it is reached through a port-forward of \texttt{kubectl}, which
+          is recorded by the audit log of the API server;
     \item the \textbf{complete path} of a meal declaration, the one the SLA
           refers to: gateway (TLS, rate limit, identity check), patient
           service, prediction service and PostgreSQL. During this test the
