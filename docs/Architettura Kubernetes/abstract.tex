@@ -16,25 +16,21 @@
 
 \vspace{0.6em}
 
-This document is the third and most concrete step of the design of the
-software-as-a-service application for glucose forecasting in Type~1 diabetes.
-The functional architecture defined \emph{what} the system does, and the cloud
-architecture mapped it onto cloud mechanisms without choosing any technology.
-Here every mechanism is mapped onto containers, Kubernetes objects and an
-NGINX gateway.
+This document is the last step of the design of the software-as-a-service
+application for glucose forecasting in Type~1 diabetes. The cloud architecture
+mapped the functional components onto cloud mechanisms without choosing a
+technology; here every mechanism is realized with containers, Kubernetes and
+an NGINX gateway, keeping its zones, flows and security mechanisms unchanged.
 
-The document first presents the machine learning model: the OhioT1DM data, the
-features, the hybrid LSTM network, how it is evaluated and the rule that
-decides when a retrained model can replace the current one. It then describes
-the container images and how they are checked with Docker Scout, the
-Kubernetes cluster with one control node and two worker nodes, the security
-measures implemented with NGINX and with network policies, and the stress
-test with \texttt{wrk} that verifies the Service Level Agreement.
+The document presents the machine learning model, the container images and
+their check with Docker Scout, the Kubernetes cluster with one control node
+and two worker nodes, the security measures implemented with NGINX and network
+policies, and the stress test with \texttt{wrk} that verifies the Service Level
+Agreement.
 
-The architecture is designed for a production cloud. The service is
-demonstrated on a local cluster, which cannot reproduce every mechanism: the
-last chapter lists these mechanisms and explains how each of them is realized
-in production.
+The architecture is designed for a production cloud and demonstrated on a
+local cluster; \cref{ch:limits} lists what the local cluster cannot reproduce
+and how it is realized in production.
 
 \vspace{0.4em}
 {\color{accent}\rule{\linewidth}{0.8pt}}

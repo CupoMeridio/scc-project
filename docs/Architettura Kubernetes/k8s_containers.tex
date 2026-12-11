@@ -40,14 +40,12 @@ Front-end image   & static pages of the web front-end
 \label{tab:images}
 \end{table}
 
-The prediction service has its own image because it is the only one that
-needs ONNX Runtime, and the training job has its own image because it is the
-only one that needs PyTorch, which is large and is never used while serving.
-The cluster also runs images maintained by third parties: the NGINX Ingress
-Controller, PostgreSQL with the CloudNativePG operator, Redis and the metrics
-server. The backup job uses the PostgreSQL image, which already contains the
-tools to dump the database. The third-party images are pinned to an exact
-version and checked with the same scan.
+The prediction and training images are separate because they are the only
+ones that need ONNX Runtime and PyTorch, which is large and never used while
+serving. The cluster also runs third-party images (NGINX Ingress Controller,
+PostgreSQL and its operator, Redis, metrics server), pinned to an exact
+version and checked with the same scan; the backup job uses the PostgreSQL
+image, which already contains the tools to dump the database.
 
 \Cref{fig:containers} shows the containers started from these images and
 the node on which each of them runs. Every pod has a single container. At
@@ -103,40 +101,22 @@ the prediction service is first tested: the container answers a forecast
 request on its local port without any other component. The whole application
 then runs on the Kubernetes cluster of \cref{ch:cluster}, whose nodes are
 themselves containers of Docker Desktop. Images are built locally and loaded
-directly into the nodes of the cluster, so no image is pulled from an
-external registry at deployment time.
+directly into the nodes, so no image is pulled from an external registry at
+deployment time.
 
 \section{Vulnerability scan with Docker Scout}
 
-Every image is scanned with \textbf{Docker Scout} before each release, and the
-scan is repeated on the third-party images used by the cluster. The rule,
-already stated in the cloud architecture, is:
+Every image, including the third-party ones, is scanned with \textbf{Docker
+Scout} before each release. A \textbf{critical} or \textbf{high}
+vulnerability with an available fix blocks the release until the image is
+patched; one without a fix is accepted only if documented, with the reason
+why it remains and its impact on the service; medium and low ones are fixed
+when a patch exists.
 
-\begin{itemize}
-    \item no \textbf{critical} or \textbf{high} vulnerability for which a fix
-          exists is accepted: the release is blocked until the image is
-          patched;
-    \item a vulnerability without a fix is accepted only if it is documented,
-          with the reason why it remains and its impact on the service;
-    \item medium and low vulnerabilities are reviewed and fixed when a patch
-          is available.
-\end{itemize}
-
-A vulnerability is removed in one of three ways, depending on where it comes
-from:
-
-\begin{itemize}
-    \item \textbf{a package that the service does not use}, such as tools
-          included in the base image: the package is removed from the final
-          image;
-    \item \textbf{a package of the operating system or a library}: the image
-          is rebuilt with the security updates of the distribution, or the
-          library is updated in the lock file;
-    \item \textbf{a third-party image}: the image is moved to the release
-          that contains the fix; if the release is not yet available, the
-          vulnerability is documented with the release that will fix it.
-\end{itemize}
-
-The report of each scan, before and after the patches, is kept with the
-release, so that the state of every image can be checked at any time, and is
-included in the test report of the project (\cref{ch:sla}).
+A vulnerability is removed according to its origin: a package the service
+does not use is deleted from the final image; a package of the operating
+system or a library is updated by rebuilding with the security updates or
+changing the lock file; a third-party image is moved to the release with the
+fix, or the vulnerability is documented until that release exists. The
+reports before and after the patches are kept with the release and included
+in the test report of the project (\cref{ch:sla}).

@@ -4,14 +4,11 @@
 \chapter{Security of the cluster}
 \label{ch:security}
 
-The security measures follow from the nature of the application: the system
-processes health data of many patients, and its outcome influences what a
-patient eats. The cloud architecture identified as the most relevant threats
-the denial of service, which would leave patients without support before a
-meal, the insufficient authorization, which would expose health data, and the
-false sensor readings, which would alter the outcomes. This chapter shows how
-each measure is implemented, starting from the NGINX gateway, which the
-assignment requires.
+The system processes health data and its outcome influences what a patient
+eats: the most relevant threats, identified in the cloud architecture, are
+denial of service, insufficient authorization and false sensor readings. This
+chapter shows how each measure is implemented, starting from the NGINX
+gateway required by the assignment.
 
 \section{The NGINX gateway}
 
@@ -197,6 +194,7 @@ privileges it needs, down to single columns:
 \end{itemize}
 
 \section{Identity store}
+\label{sec:identity-store}
 
 The identity store is a Redis instance separate from the ingestion queue, in
 the identity namespace. It holds only short-lived data: the revoked access
@@ -254,9 +252,8 @@ pod of the project runs in these namespaces.
 Each service also has CPU and memory requests and limits, so that a service
 under attack or with a fault cannot take the resources of the others.
 
-No service of the project has permissions on the Kubernetes API (RBAC). In particular, the training job can publish a model in the
-repository but cannot restart the prediction pods: the promotion is
-performed by the administrator (\cref{sec:retraining}).
+No service of the project has permissions on the Kubernetes API (RBAC), so
+the training job cannot restart the prediction pods (\cref{sec:retraining}).
 
 \section{Secrets in etcd and audit of the cluster}
 \label{sec:cluster-audit}

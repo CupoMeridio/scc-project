@@ -20,7 +20,7 @@ objects that implement those mechanisms.
 \tablehead{Objective} & \tablehead{Implementation} \\
 \midrule
 Availability $\geq$ 99.5\% (06:00--22:00) & at least two replicas of every stateless service, spread evenly over the two workers by topology spread constraints (at most one replica of difference), so that every service has a replica on each worker and the third replica of the prediction service can still start; PodDisruptionBudgets keep at least one replica running during maintenance; PostgreSQL primary and standby, with a replication that does not stop the writes when the standby is missing \\
-Reliability $\geq$ 99.5\% & readiness probes send traffic only to ready pods; the ingestion queue keeps the samples while the worker is unavailable and retries them; the devices send again the samples of the last hour, so a sample lost by the queue is stored with a later transmission \\
+Reliability $\geq$ 99.5\% & readiness probes send traffic only to ready pods; the ingestion queue keeps the samples while the worker is unavailable; lost samples are recovered from the next transmissions (\cref{sec:ingestion-sim}) \\
 Fault duration: max 30 min, average 3 min & liveness probes restart a stuck container within seconds; Kubernetes recreates a failed pod on the other worker, after 30 seconds for the single instances of Redis; CloudNativePG promotes the standby automatically \\
 Response time: p99 $\leq$ 1\,s at 5\,000 requests/min & model kept in memory, autoscaling at 70\% CPU of the prediction service (3--6 replicas), of the patient service (2--4 replicas) and of the IAM (2--4 replicas) \\
 Updates without interruption & rolling updates with \texttt{maxUnavailable: 0}: a new pod must be ready before an old one is removed \\
@@ -32,26 +32,26 @@ Updates without interruption & rolling updates with \texttt{maxUnavailable: 0}: 
 
 \label{sec:sla-monitor}
 The \textbf{SLA monitor} is a Deployment with one replica and its own test
-patient. Every five minutes it sends a sample from a simulated device through
-the ingestion route to keep that patient supplied with recent readings. It
-records the ingestion result separately. Every 30 seconds it sends a forecast
-request through the gateway and records the result and response time. This
-measures the gateway-to-forecast path; the ingestion request is not part of
-the timed forecast request. The in-cluster monitor provides diagnostics and
-metrics for the manager dashboard, but it cannot observe an outage of the
-whole cluster, and measurements held in memory can be lost if it restarts
-before PostgreSQL is reachable.
+patient, implemented as a \emph{polling agent}. Every 30 seconds it sends a
+forecast request through the gateway and records the result and the response
+time; every five minutes it also sends a sample from a simulated device, so
+that its patient always has recent readings, and records the ingestion result
+separately. The cloud architecture assigned the monitor to every service:
+here it measures the path of the forecast, which includes the gateway, the
+IAM, the patient service, the prediction service and PostgreSQL, and is the
+one bound by the response-time objective.
 
-In production, the contractual availability and response-time measurements
-come from an independent synthetic probe outside the cluster. It sends the
-forecast request through the public gateway every 30 seconds and stores its
-results in a persistent monitoring system outside the cluster, so it can
-record a cluster-wide outage even when the in-cluster monitor is unavailable.
-The probe uses a dedicated test patient and has no direct access to
-PostgreSQL. Availability is computed over the service window
-(06:00--22:00); a 30-second interval gives enough resolution to measure
-faults against the three-minute average-duration objective. Both monitors
-alert the administrators when a measured value approaches its limit.
+Inside the cluster the monitor provides diagnostics and the metrics of the
+manager dashboard, but it cannot observe an outage of the whole cluster, and
+measurements still in memory can be lost if it restarts before PostgreSQL is
+reachable. In production the contractual measurements therefore come from an
+independent \textbf{external probe}, which sends the same request through the
+public gateway every 30 seconds and stores the results in a monitoring system
+outside the cluster, with a dedicated test patient and no access to
+PostgreSQL. Availability is computed over the service window (06:00--22:00);
+a 30-second interval gives enough resolution against the three-minute
+average fault duration. Both monitors alert the administrators when a
+measured value approaches its limit.
 
 \section{Updating the model without interruption}
 \label{sec:rollout}
@@ -166,7 +166,9 @@ The SLA also depends on what happens during faults, which are measured with
 \end{itemize}
 
 For each test the error rate and the time to recovery are compared with the
-limits of the SLA (30 minutes at most, 3 minutes on average).
+limits of the SLA (30 minutes at most, 3 minutes on average): the
+\emph{mean-time to switchover} for the promotion of the PostgreSQL standby,
+and the \emph{mean-time system recovery} for the other faults.
 
 The results of the stress test and of the fault tests, like the reports of
 the vulnerability scans, are collected in a separate \textbf{test report},

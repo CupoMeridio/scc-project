@@ -27,7 +27,7 @@ Offline training & isolated training zone & weekly CronJob, pseudonymized view, 
 Model update without interruption & versioned model repository & rolling update with \texttt{maxUnavailable: 0} \\
 Quality of the forecasts & monitoring of the error & weekly check of the champion by the training job, alert to the administrator \\
 Response time & elastic scaling & HPA on the IAM, patient and prediction services, stress test with \texttt{wrk} \\
-Availability and fault duration & replication, failover & replicas on two workers, PDB, probes, CloudNativePG standby with preferred synchronous replication, Redis recreated on any worker, samples of the last hour sent again by the devices \\
+Availability and fault duration & replication, failover & replicas on two workers, PDB, probes, CloudNativePG standby, Redis recreated on any worker \\
 Confidentiality & TLS, firewalls & TLS on the gateway and inside the cluster, default-deny network policies \\
 Protection from DoS & rate limits, queue & NGINX rate limits, limits per user and per device \\
 Software without known vulnerabilities & hardened images & Docker Scout, patches, pinned images \\
@@ -57,11 +57,12 @@ previous document is left without a place in this one.
 Five logical storage devices & PostgreSQL for relational data, time series and views; two Redis instances for the queue and the identity store & \cref{sec:storage} \\
 Synchronized replica, recovery point objective zero & preferred synchronous replication on two instances; three instances in production & \cref{sec:storage}, \cref{ch:limits} \\
 Continuous alarm on the quality of the forecasts & weekly check of the champion by the training job & \cref{sec:quality} \\
+SLA monitor on every service & polling of the forecast path, the one bound by the response time; external probe in production & \cref{sec:sla-monitor}, \cref{ch:limits} \\
 Second factor for the administrators & applies to the access to the cluster, since administrators do not use the application & \cref{ch:limits} \\
 Notification of a data breach within the time of the GDPR & procedure of the organization, supported by the audit logs & \cref{ch:limits} \\
 Audit log out of reach of the administrators & append-only table and log of the API server; external copy in production & \cref{sec:cluster-audit}, \cref{ch:limits} \\
 Each transmission of a device carries its latest reading & each transmission also carries the readings of the last hour, so that the samples lost during a fault are recovered & \cref{sec:ingestion-sim} \\
-Highly available identity store and queue & one instance each, recreated on any worker; revocations kept in PostgreSQL, lost samples sent again by the devices; replicas in production & \cref{sec:storage}, \cref{ch:limits} \\
+Highly available identity store and queue & one instance each, recreated on any worker; replicas in production & \cref{sec:storage}, \cref{ch:limits} \\
 \bottomrule
 \end{tabularx}
 \caption{Mechanisms of the cloud architecture realized in a different form.}

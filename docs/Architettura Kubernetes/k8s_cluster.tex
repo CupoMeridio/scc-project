@@ -18,10 +18,8 @@ Kubernetes version (1.34), pinned by digest.
     \item The two \textbf{worker nodes} run the application. Two workers are
           the minimum that allows the replicas of each service to be placed
           on different nodes: if one worker fails, every replicated service
-          still has at least one running replica on the other. The components
-          with a single instance are recreated on the remaining worker, except
-          the model repository, whose volume stays on the stopped node
-          (\cref{sec:storage}).
+          still has at least one running replica on the other; the components
+          with a single instance are recreated there (\cref{sec:storage}).
 \end{itemize}
 
 \Cref{fig:cluster} shows the nodes of the cluster (top) and, below, the
@@ -125,20 +123,15 @@ fewer physical components:
           predicted glucose in the same database lets them be compared with a
           simple query. The \textbf{aggregated view} and the
           \textbf{pseudonymized view} are views of the same database, each
-          readable only by a dedicated role (\cref{sec:db-roles}). The cluster
-          has a primary and a standby, on different workers, with synchronous
-          replication: a write is confirmed only when the standby has it, so
-          the failure of the primary loses no data, and the CloudNativePG
-          operator promotes the standby automatically. With only two
-          instances, a strict synchronous replication would also stop every
-          write while the standby is unavailable, for example when its worker
-          fails, and the service would stop although the primary works. The
-          replication is therefore \emph{preferred}: while the standby is
-          unavailable the primary keeps accepting writes alone, and the
-          synchronous replication resumes as soon as the standby is back. A
-          single fault never loses data; the data written while the standby is
-          down would be lost only if the primary also lost its disk before the
-          standby came back, a double fault covered by the backups.
+          readable only by a dedicated role (\cref{sec:db-roles}). A primary
+          and a standby run on different workers, and CloudNativePG promotes
+          the standby automatically (active-passive failover). Replication is
+          \emph{preferred synchronous}: a write waits for the standby when it
+          is available, so the failure of the primary loses no data, but
+          continues on the primary alone while the standby is down, since with
+          two instances a strict synchronous replication would stop the
+          service although the primary works. Losing data then requires a
+          double fault, covered by the backups.
     \item The \textbf{model repository} stores the versions on a persistent
           volume, each in its own immutable directory, with a pointer to the
           active version. It is read only when a prediction pod starts: the
@@ -147,17 +140,15 @@ fewer physical components:
           that worker stops, the running prediction pods keep answering, but
           no new one can start until the worker is back (\cref{ch:limits}).
     \item \textbf{Redis} holds the ingestion queue and, in a separate
-          instance, the identity store (\cref{sec:authentication}). Neither
-          has a persistent volume. On the local cluster a volume is bound to
-          the disk of the worker on which it was created, so a pod with a
-          volume could not be recreated on the other worker, and the
-          identity store, which refuses every request when it cannot be
-          reached, would stop the whole service until the worker came back.
-          Nothing is kept only in these two instances: the revocations are
-          also written to PostgreSQL and loaded again by the IAM
-          (\cref{sec:authentication}), and a sample
-          lost by the queue is sent again by the device
-          (\cref{sec:ingestion-sim}). Both can therefore restart empty on any
+          instance, the identity store (\cref{sec:identity-store}). Neither
+          has a persistent volume: on the local cluster a volume is bound to
+          the disk of one worker, so a pod with a volume could not be
+          recreated on the other one, and the identity store, which refuses
+          every request when it cannot be reached, would stop the whole
+          service until the worker came back. Nothing is kept only in these
+          two instances: revocations are reloaded from PostgreSQL
+          (\cref{sec:identity-store}) and lost samples are sent again by the
+          devices (\cref{sec:ingestion-sim}), so both can restart empty on any
           worker. Kubernetes normally waits five minutes before moving the
           pods of a node that does not answer; for these two pods the wait is
           reduced to 30 seconds, so that the time without them stays within

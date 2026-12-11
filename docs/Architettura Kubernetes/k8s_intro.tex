@@ -11,13 +11,10 @@ behavior of the service. The cloud architecture placed its components into
 network zones and mapped them onto cloud mechanisms, without choosing a
 provider or a technology. This document takes the last step: it decides how
 each mechanism is realized with containers and Kubernetes, and how the
-security measures are implemented with NGINX.
-
-The architecture of the previous documents is kept unchanged: the zones, the
-flows and the security mechanisms are the same, and every choice made here
-refers to them. Where the local cluster used for the demonstration cannot
-reproduce a mechanism, the difference is stated explicitly in
-\cref{ch:limits}.
+security measures are implemented with NGINX. Zones, flows and security
+mechanisms are kept unchanged, and every choice made here refers to them;
+where the local cluster cannot reproduce a mechanism, the difference is stated
+in \cref{ch:limits}.
 
 \section{Main technical choices}
 
