@@ -202,6 +202,10 @@ spec:
         enable: true
       client-max-body-size: 1m
       buffer-size: 16k
+      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      buffers:
+        number: 4
+        size: 16k
       connect-timeout: 5s
       read-timeout: 10s
       send-timeout: 10s
@@ -225,6 +229,10 @@ spec:
         enable: true
       client-max-body-size: 1m
       buffer-size: 16k
+      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      buffers:
+        number: 4
+        size: 16k
       connect-timeout: 5s
       read-timeout: 10s
       send-timeout: 10s
@@ -236,6 +244,10 @@ spec:
         enable: true
       client-max-body-size: 1m
       buffer-size: 16k
+      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      buffers:
+        number: 4
+        size: 16k
       connect-timeout: 5s
       read-timeout: 10s
       send-timeout: 10s

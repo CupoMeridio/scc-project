@@ -47,26 +47,8 @@ PostgreSQL and its operator, Redis, metrics server), pinned to an exact
 version and checked with the same scan; the backup job uses the PostgreSQL
 image, which already contains the tools to dump the database.
 
-\Cref{fig:containers} shows the containers started from these images and
-the node on which each of them runs. Every pod has a single container. At
-the minimum load the service runs 26 containers: 23 of the application and
-3 of the infrastructure (the NGINX Ingress Controller, the CloudNativePG
-operator and the metrics server). The autoscaling of the IAM, the patient
-service and the prediction service can add up to 7 more, for a maximum of
-33. The CronJobs add one container each while they run. The replicas of each
-service are listed in \cref{tab:workloads}; the number follows from two
-choices of the design, one service per role, so that a compromised service
-does not reach the data of the other roles, and at least two replicas of
-every stateless service, one per worker, so that the failure of a worker
-does not stop the service.
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=\linewidth,keepaspectratio]{attach/containers.png}
-\caption{Containers of the service: image from which each one starts, and
-node on which it runs at the minimum load and with the autoscaling.}
-\label{fig:containers}
-\end{figure}
+\Cref{sec:containers-nodes} shows how many containers are started from each
+image and on which node each of them runs.
 
 \section{How the images are built}
 

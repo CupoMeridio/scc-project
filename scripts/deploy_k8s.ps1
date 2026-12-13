@@ -1,16 +1,21 @@
 # ==============================================================================
 # FILE: scripts/deploy_k8s.ps1
 # RUOLO: Pipeline PowerShell allineata a scripts/deploy_k8s.sh (deploy HA per zone).
+#        Ripetibile: conserva dati e segreti; -Reset riparte da zero (con conferma).
 # ==============================================================================
-
 param(
-    [string]$ImageTag = "1.0.0"
+    [string]$ImageTag = "1.0.0",
+    # -Reset: elimina il cluster e tutti i suoi dati prima del deploy (stato vergine).
+    [switch]$Reset,
+    # -Force: salta la conferma di -Reset (per gli script).
+    [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
 $ClusterName = "scc-cluster"
 $ProjectRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $ProjectRoot
+$pyExe = if (Test-Path "venv/Scripts/python.exe") { "venv/Scripts/python.exe" } elseif (Test-Path "venv/bin/python3") { "venv/bin/python3" } else { "python" }
 
 function Apply-TaggedManifest {
     param([string]$Path)
@@ -24,6 +29,59 @@ function New-RandomHex {
     return ($buf | ForEach-Object { $_.ToString("x2") }) -join ""
 }
 
+# Esegue un comando nativo che puo' fallire (es. risorsa assente) senza interrompere lo script.
+function Invoke-Quiet {
+    param([scriptblock]$Block)
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try { & $Block 2>$null } finally { $ErrorActionPreference = $old }
+}
+
+function Test-Secret {
+    param([string]$Name)
+    Invoke-Quiet { kubectl get secret $Name -o name } | Out-Null
+    return ($LASTEXITCODE -eq 0)
+}
+
+# Legge un campo di un Secret esistente ("" se assente): i segreti non vengono mai rigenerati.
+function Get-SecretField {
+    param([string]$Name, [string]$Key)
+    $b64 = Invoke-Quiet { kubectl get secret $Name -o "jsonpath={.data.$Key}" }
+    if ($LASTEXITCODE -ne 0 -or -not $b64) { return "" }
+    return [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((($b64 -join "")).Trim()))
+}
+
+function Get-ConfigMapField {
+    param([string]$Name, [string]$Key)
+    $val = Invoke-Quiet { kubectl get configmap $Name -o "jsonpath={.data.$Key}" }
+    if ($LASTEXITCODE -ne 0 -or -not $val) { return "" }
+    return ($val -join "`n")
+}
+
+function Get-OrNew {
+    param([string]$Value, [int]$Bytes = 16)
+    if ($Value) { return $Value }
+    return (New-RandomHex -Bytes $Bytes)
+}
+
+# Crea il Secret solo se manca.
+function Ensure-Secret {
+    param([string]$Name, [string]$Type, [string[]]$CreateArgs)
+    if (Test-Secret $Name) { return }
+    kubectl create secret $Type $Name @CreateArgs | Out-Null
+    Write-Host "[+] Secret '$Name' creato."
+}
+
+function Test-VendorHash {
+    param([string]$Manifest)
+    $expected = (Get-Content -Raw "$Manifest.sha256").Trim().Split()[0].ToLower()
+    $actual = (Get-FileHash -Algorithm SHA256 $Manifest).Hash.ToLower()
+    if ($actual -ne $expected) {
+        Write-Error "Checksum non valido per $Manifest ($actual != $expected)."
+        exit 1
+    }
+}
+
 Write-Host "Avvio deployment dell'infrastruttura Secure Cloud Computing (tag: $ImageTag)..." -ForegroundColor Cyan
 
 foreach ($cmd in @("docker", "kubectl", "kind")) {
@@ -32,19 +90,37 @@ foreach ($cmd in @("docker", "kubectl", "kind")) {
     }
 }
 
+$existingClusters = kind get clusters 2>$null
+if ($Reset -and ($existingClusters -contains $ClusterName)) {
+    if (-not $Force) {
+        Write-Warning "Il cluster '$ClusterName' verra' eliminato con database, volumi, Secret e chiavi."
+        $answer = Read-Host "Digita 'reset' per confermare"
+        if ($answer -ne "reset") { Write-Host "Annullato."; exit 1 }
+    }
+    kind delete cluster --name $ClusterName
+    $existingClusters = @()
+}
+
 Write-Host "[+] Step 1: Compilazione delle 4 immagini Docker multi-stage non-root (tag $ImageTag)..." -ForegroundColor Yellow
 docker build -t "diabetes-api:$ImageTag" -f docker/Dockerfile .
 docker build -t "diabetes-saas-api:$ImageTag" -f docker/Dockerfile.saas .
 docker build -t "diabetes-frontend:$ImageTag" -f docker/Dockerfile.frontend .
 docker build -t "diabetes-trainer:$ImageTag" -f docker/Dockerfile.trainer .
 
-$existingClusters = kind get clusters 2>$null
 if ($existingClusters -contains $ClusterName) {
-    Write-Warning "Il deploy e' distruttivo: il cluster '$ClusterName' esistente e tutti i suoi dati, PVC e Secret saranno eliminati."
-    kind delete cluster --name $ClusterName
+    Write-Host "[=] Cluster KinD '$ClusterName' esistente: dati e segreti vengono conservati (per ripartire da zero: -Reset)." -ForegroundColor Yellow
+    $kindNodes = kind get nodes --name $ClusterName
+    docker start $kindNodes | Out-Null
+    for ($i = 0; $i -lt 60; $i++) {
+        Invoke-Quiet { kubectl get --raw=/readyz } | Out-Null
+        if ($LASTEXITCODE -eq 0) { break }
+        Start-Sleep -Seconds 2
+    }
+    kubectl wait --for=condition=Ready nodes --all --timeout=180s
+} else {
+    Write-Host "[+] Creazione cluster KinD (1 Master + 2 Workers)..." -ForegroundColor Yellow
+    kind create cluster --name $ClusterName --config k8s/kind-config.yaml
 }
-Write-Host "[+] Creazione cluster KinD pulito (1 Master + 2 Workers)..." -ForegroundColor Yellow
-kind create cluster --name $ClusterName --config k8s/kind-config.yaml
 $kindNodes = kind get nodes --name $ClusterName
 if ($kindNodes) {
     docker update --restart=no $kindNodes | Out-Null
@@ -56,13 +132,10 @@ kind load docker-image "diabetes-saas-api:$ImageTag" --name $ClusterName
 kind load docker-image "diabetes-frontend:$ImageTag" --name $ClusterName
 kind load docker-image "diabetes-trainer:$ImageTag" --name $ClusterName
 
-Write-Host "[+] Step 4: Verifica checksum vendor F5 NGINX Ingress Controller 5.8.1-alpine..." -ForegroundColor Yellow
-$expectedHash = (Get-Content -Raw "k8s/vendor/nginx-ingress-f5-v5.8.1.yaml.sha256").Trim().Split()[0].ToLower()
-$actualHash = (Get-FileHash -Algorithm SHA256 "k8s/vendor/nginx-ingress-f5-v5.8.1.yaml").Hash.ToLower()
-if ($actualHash -ne $expectedHash) {
-    Write-Error "Checksum vendor F5 NGINX non valido ($actualHash != $expectedHash)."
-    exit 1
-}
+Write-Host "[+] Step 4: Verifica checksum dei manifest di terze parti salvati in k8s/vendor..." -ForegroundColor Yellow
+Test-VendorHash "k8s/vendor/nginx-ingress-f5-v5.8.1.yaml"
+Test-VendorHash "k8s/vendor/metrics-server-v0.7.2.yaml"
+Test-VendorHash "k8s/vendor/cnpg-1.30.2.yaml"
 kubectl apply -f k8s/vendor/nginx-ingress-f5-v5.8.1.yaml
 # 600s: il pull dell'immagine del controller su KinD supera spesso i 3 minuti.
 kubectl wait --namespace nginx-ingress --for=condition=ready pod --selector=app.kubernetes.io/name=nginx-ingress --timeout=600s
@@ -80,8 +153,8 @@ if ($serverTokens -ne "false") {
 }
 Write-Host "[ok] Hardening F5 verificato: -enable-snippets=false, server-tokens=false." -ForegroundColor Green
 
-kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
-kubectl -n kube-system patch deployment metrics-server --type=json -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]' 2>$null | Out-Null
+# metrics-server per l'autoscaling (HPA): manifest salvato nel repository, gia' con --kubelet-insecure-tls.
+kubectl apply -f k8s/vendor/metrics-server-v0.7.2.yaml
 
 $opensslCmd = $null
 $foundOpenSsl = Get-Command openssl -ErrorAction SilentlyContinue
@@ -96,36 +169,78 @@ if (-not $opensslCmd) {
     exit 1
 }
 
-Write-Host "[+] Creazione nuovo certificato edge TLS..." -ForegroundColor Yellow
-$tempKey = [System.IO.Path]::GetTempFileName()
-$tempCrt = [System.IO.Path]::GetTempFileName()
-try {
-    & $opensslCmd req -x509 -newkey rsa:2048 -nodes -days 365 `
-        -keyout $tempKey -out $tempCrt `
-        -subj "/CN=localhost/O=DiabetesEarlyWarning" `
-        -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" `
-        -addext "basicConstraints=CA:FALSE" `
-        -addext "extendedKeyUsage=serverAuth" 2>$null
-    kubectl create secret tls diabetes-tls-cert --cert=$tempCrt --key=$tempKey
-} finally {
-    Remove-Item -Path $tempKey, $tempCrt -Force -ErrorAction SilentlyContinue
+# Vero se il certificato TLS del Secret esiste e non scade nei prossimi 30 giorni.
+function Test-CertValid {
+    param([string]$SecretName)
+    $b64 = Invoke-Quiet { kubectl get secret $SecretName -o 'jsonpath={.data.tls\.crt}' }
+    if ($LASTEXITCODE -ne 0 -or -not $b64) { return $false }
+    $tmp = [System.IO.Path]::GetTempFileName()
+    try {
+        [System.IO.File]::WriteAllBytes($tmp, [Convert]::FromBase64String(($b64 -join "").Trim()))
+        Invoke-Quiet { & $opensslCmd x509 -noout -checkend 2592000 -in $tmp } | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    } finally {
+        Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+    }
 }
 
+function Set-TlsSecret {
+    param([string]$SecretName, [string]$Crt, [string]$Key)
+    kubectl delete secret $SecretName --ignore-not-found | Out-Null
+    kubectl create secret tls $SecretName --cert=$Crt --key=$Key | Out-Null
+}
+
+# Certificato edge TLS: creato alla prima installazione, rinnovato 30 giorni prima della scadenza.
+$certsRenewed = $false
+if (-not (Test-CertValid "diabetes-tls-cert")) {
+    Write-Host "[+] Emissione certificato edge TLS..." -ForegroundColor Yellow
+    $tempKey = [System.IO.Path]::GetTempFileName()
+    $tempCrt = [System.IO.Path]::GetTempFileName()
+    try {
+        & $opensslCmd req -x509 -newkey rsa:2048 -nodes -days 365 `
+            -keyout $tempKey -out $tempCrt `
+            -subj "/CN=localhost/O=DiabetesEarlyWarning" `
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" `
+            -addext "basicConstraints=CA:FALSE" `
+            -addext "extendedKeyUsage=serverAuth" 2>$null
+        Set-TlsSecret "diabetes-tls-cert" $tempCrt $tempKey
+    } finally {
+        Remove-Item -Path $tempKey, $tempCrt -Force -ErrorAction SilentlyContinue
+    }
+} else {
+    Write-Host "[=] Certificato edge TLS valido: conservato."
+}
+
+# CA interna: generata alla prima installazione e conservata nel Secret 'internal-ca-key',
+# cosi' i certificati dei servizi possono essere rinnovati senza cambiare la CA.
 $tmpTlsDir = Join-Path ([System.IO.Path]::GetTempPath()) ("scc-tls-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $tmpTlsDir | Out-Null
 try {
     $caKey = Join-Path $tmpTlsDir "ca.key"
     $caCrt = Join-Path $tmpTlsDir "ca.crt"
-    & $opensslCmd req -x509 -newkey rsa:2048 -nodes -days 365 `
-        -keyout $caKey -out $caCrt `
-        -subj "/CN=scc-internal-ca/O=DiabetesInternal" `
-        -addext "basicConstraints=critical,CA:TRUE" `
-        -addext "keyUsage=critical,keyCertSign,cRLSign" `
-        -addext "subjectKeyIdentifier=hash" 2>$null
+    $newCa = $false
+    if (Test-Secret "internal-ca-key") {
+        $crtB64 = (kubectl get secret internal-ca-key -o 'jsonpath={.data.tls\.crt}') -join ""
+        $keyB64 = (kubectl get secret internal-ca-key -o 'jsonpath={.data.tls\.key}') -join ""
+        [System.IO.File]::WriteAllBytes($caCrt, [Convert]::FromBase64String($crtB64.Trim()))
+        [System.IO.File]::WriteAllBytes($caKey, [Convert]::FromBase64String($keyB64.Trim()))
+    } else {
+        & $opensslCmd req -x509 -newkey rsa:2048 -nodes -days 3650 `
+            -keyout $caKey -out $caCrt `
+            -subj "/CN=scc-internal-ca/O=DiabetesInternal" `
+            -addext "basicConstraints=critical,CA:TRUE" `
+            -addext "keyUsage=critical,keyCertSign,cRLSign" `
+            -addext "subjectKeyIdentifier=hash" 2>$null
+        kubectl create secret tls internal-ca-key --cert=$caCrt --key=$caKey | Out-Null
+        $newCa = $true
+        Write-Host "[+] CA interna generata (valida 10 anni)."
+    }
     kubectl create configmap internal-ca "--from-file=ca.crt=$caCrt" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
 
+    # Emette il certificato solo se manca, scade entro 30 giorni o la CA e' nuova.
     function Issue-InternalCert {
         param([string]$SecretName, [string]$Cn, [string]$San)
+        if ((-not $newCa) -and (Test-CertValid $SecretName)) { return }
         $srvKey = Join-Path $tmpTlsDir "$SecretName.key"
         $srvCsr = Join-Path $tmpTlsDir "$SecretName.csr"
         $srvCrt = Join-Path $tmpTlsDir "$SecretName.crt"
@@ -133,8 +248,9 @@ try {
         "subjectAltName=$San`nextendedKeyUsage=serverAuth`nbasicConstraints=CA:FALSE`nsubjectKeyIdentifier=hash`nauthorityKeyIdentifier=keyid:always" | Set-Content -Path $extFile -Encoding ASCII
         & $opensslCmd req -newkey rsa:2048 -nodes -keyout $srvKey -out $srvCsr -subj "/CN=$Cn/O=DiabetesInternal" 2>$null
         & $opensslCmd x509 -req -in $srvCsr -CA $caCrt -CAkey $caKey -CAcreateserial -out $srvCrt -days 365 -extfile $extFile 2>$null
-        kubectl delete secret $SecretName --ignore-not-found | Out-Null
-        kubectl create secret tls $SecretName --cert=$srvCrt --key=$srvKey | Out-Null
+        Set-TlsSecret $SecretName $srvCrt $srvKey
+        $script:certsRenewed = $true
+        Write-Host "[+] Certificato interno '$SecretName' emesso."
     }
     Issue-InternalCert "iam-internal-tls" "diabetes-iam-service" "DNS:diabetes-iam-service,DNS:diabetes-iam-service.default.svc,DNS:localhost,IP:127.0.0.1"
     Issue-InternalCert "clinical-internal-tls" "diabetes-clinical-service" "DNS:diabetes-clinical-service,DNS:diabetes-clinical-service.default.svc,DNS:localhost,IP:127.0.0.1"
@@ -147,35 +263,56 @@ try {
     Remove-Item -Path $tmpTlsDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-$pgPass = New-RandomHex -Bytes 16
-kubectl create secret generic saas-pg-auth `
-    --type=kubernetes.io/basic-auth `
-    --from-literal=username=saas_migrator `
-    --from-literal=password="$pgPass"
+# Password, token e chiavi: riletti dai Secret esistenti, generati solo alla prima installazione.
+$pgPass         = Get-OrNew (Get-SecretField "saas-pg-auth" "password")
+$iamPw          = Get-OrNew (Get-SecretField "pg-role-iam" "password")
+$clinicalPw     = Get-OrNew (Get-SecretField "pg-role-clinical" "password")
+$managerPw      = Get-OrNew (Get-SecretField "pg-role-manager" "password")
+$ingestPw       = Get-OrNew (Get-SecretField "pg-role-ingest" "password")
+$workerPw       = Get-OrNew (Get-SecretField "pg-role-worker" "password")
+$trainerPw      = Get-OrNew (Get-SecretField "pg-role-trainer" "password")
+$trainSalt      = Get-OrNew (Get-SecretField "migrator-secrets" "TRAINING_PSEUDO_SALT")
+$redisPass      = Get-OrNew (Get-SecretField "redis-secrets" "REDIS_PASSWORD")
+$redisRevPass   = Get-OrNew (Get-SecretField "redis-secrets" "REDIS_REVOCATION_PASSWORD")
+$redisRlPass    = Get-OrNew (Get-SecretField "redis-secrets" "REDIS_RATELIMIT_PASSWORD")
+$provisionToken = Get-OrNew (Get-SecretField "iam-secrets" "IAM_PROVISION_TOKEN") 32
+$modelRepoToken = Get-OrNew (Get-SecretField "training-secrets" "MODEL_REPO_UPLOAD_TOKEN") 32
 
-$iamPw = New-RandomHex -Bytes 16
-$clinicalPw = New-RandomHex -Bytes 16
-$managerPw = New-RandomHex -Bytes 16
-$ingestPw = New-RandomHex -Bytes 16
-$workerPw = New-RandomHex -Bytes 16
-$trainerPw = New-RandomHex -Bytes 16
-$trainSalt = New-RandomHex -Bytes 16
-$redisPass = New-RandomHex -Bytes 16
-$redisRevPass = New-RandomHex -Bytes 16
-$redisRlPass = New-RandomHex -Bytes 16
-$provisionToken = New-RandomHex -Bytes 32
-$modelRepoToken = New-RandomHex -Bytes 32
+$jwtPriv = Get-SecretField "iam-secrets" "JWT_PRIVATE_KEY_PEM"
+$jwtPub  = Get-ConfigMapField "iam-jwt-public" "JWT_PUBLIC_KEY_PEM"
+$modPriv = Get-SecretField "training-secrets" "MODEL_SIGNING_PRIVATE_KEY_PEM"
+$modPub  = Get-ConfigMapField "model-signing-public" "MODEL_SIGNING_PUBLIC_KEY_PEM"
+$bkPub   = Get-ConfigMapField "pg-backup-public" "BACKUP_PUBLIC_KEY_B64"
 
-$pyExe = if (Test-Path "venv/bin/python3") { "venv/bin/python3" } elseif (Test-Path "venv/Scripts/python.exe") { "venv/Scripts/python.exe" } else { "python" }
-$keysJson = & $pyExe -c "import json; from cryptography.hazmat.primitives import serialization; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey; from saas_app.backup_crypto import generate_backup_keypair; ed=lambda: (lambda k: (k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode(), k.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()))(Ed25519PrivateKey.generate()); jp,ju=ed(); mp,mu=ed(); bp,bu=generate_backup_keypair(); print(json.dumps({'jp':jp,'ju':ju,'mp':mp,'mu':mu,'bp':bp,'bu':bu}))" | ConvertFrom-Json
-
-$bkDir = Join-Path $env:USERPROFILE ".config/scc-cluster"
-New-Item -ItemType Directory -Force -Path $bkDir | Out-Null
-$keysJson.bp | Set-Content -Path (Join-Path $bkDir "backup_private.b64") -Encoding ASCII
-
-foreach ($s in @("pg-backup-key", "saas-secrets", "redis-secrets", "migrator-secrets", "iam-secrets", "clinical-secrets", "manager-secrets", "ingest-secrets", "worker-secrets", "training-secrets", "pg-role-iam", "pg-role-clinical", "pg-role-manager", "pg-role-ingest", "pg-role-worker", "pg-role-trainer")) {
-    kubectl delete secret $s --ignore-not-found | Out-Null
+if (-not $jwtPriv -or -not $jwtPub -or -not $modPriv -or -not $modPub -or -not $bkPub) {
+    $keysJson = & $pyExe -c "import json; from cryptography.hazmat.primitives import serialization; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey; from saas_app.backup_crypto import generate_backup_keypair; ed=lambda: (lambda k: (k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode(), k.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()))(Ed25519PrivateKey.generate()); jp,ju=ed(); mp,mu=ed(); bp,bu=generate_backup_keypair(); print(json.dumps({'jp':jp,'ju':ju,'mp':mp,'mu':mu,'bp':bp,'bu':bu}))" | ConvertFrom-Json
+    if (-not $jwtPriv -or -not $jwtPub) {
+        $jwtPriv = $keysJson.jp; $jwtPub = $keysJson.ju
+        kubectl delete secret iam-secrets --ignore-not-found | Out-Null
+        Write-Host "[+] Nuova coppia Ed25519 per i token dell'IAM."
+    }
+    if (-not $modPriv -or -not $modPub) {
+        $modPriv = $keysJson.mp; $modPub = $keysJson.mu
+        kubectl delete secret training-secrets --ignore-not-found | Out-Null
+        Write-Host "[+] Nuova coppia Ed25519 per la firma dei modelli."
+    }
+    if (-not $bkPub) {
+        $bkPub = $keysJson.bu
+        # La chiave privata dei backup resta fuori dal cluster; una precedente non viene
+        # sovrascritta perche' serve a decifrare i backup gia' fatti.
+        $bkDir = Join-Path $env:USERPROFILE ".config/scc-cluster"
+        New-Item -ItemType Directory -Force -Path $bkDir | Out-Null
+        $bkFile = Join-Path $bkDir "backup_private.b64"
+        if (Test-Path $bkFile) {
+            Move-Item $bkFile (Join-Path $bkDir ("backup_private." + (Get-Date).ToUniversalTime().ToString("yyyyMMddHHmmss") + ".b64"))
+        }
+        $keysJson.bp | Set-Content -Path $bkFile -Encoding ASCII
+        Write-Host "[+] Nuova coppia X25519 per i backup (privata in $bkFile)."
+    }
 }
+
+Ensure-Secret "saas-pg-auth" "generic" @("--type=kubernetes.io/basic-auth", "--from-literal=username=saas_migrator", "--from-literal=password=$pgPass")
+
 foreach ($pair in @(
     @("pg-role-iam", "saas_iam", $iamPw),
     @("pg-role-clinical", "saas_clinical", $clinicalPw),
@@ -184,55 +321,50 @@ foreach ($pair in @(
     @("pg-role-worker", "saas_worker", $workerPw),
     @("pg-role-trainer", "saas_trainer", $trainerPw)
 )) {
-    kubectl create secret generic $pair[0] --type=kubernetes.io/basic-auth --from-literal=username=$($pair[1]) --from-literal=password=$($pair[2]) | Out-Null
+    Ensure-Secret $pair[0] "generic" @("--type=kubernetes.io/basic-auth", "--from-literal=username=$($pair[1])", "--from-literal=password=$($pair[2])")
     kubectl label secret $pair[0] cnpg.io/reload=true --overwrite | Out-Null
 }
 
-kubectl create configmap pg-backup-public "--from-literal=BACKUP_PUBLIC_KEY_B64=$($keysJson.bu)" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
-kubectl create configmap iam-jwt-public "--from-literal=JWT_PUBLIC_KEY_PEM=$($keysJson.ju)" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
-kubectl create configmap model-signing-public "--from-literal=MODEL_SIGNING_PUBLIC_KEY_PEM=$($keysJson.mu)" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
+kubectl create configmap pg-backup-public "--from-literal=BACKUP_PUBLIC_KEY_B64=$bkPub" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
+kubectl create configmap iam-jwt-public "--from-literal=JWT_PUBLIC_KEY_PEM=$jwtPub" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
+kubectl create configmap model-signing-public "--from-literal=MODEL_SIGNING_PUBLIC_KEY_PEM=$modPub" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
 
 $pgSsl = "sslmode=verify-full&sslrootcert=/etc/pg-ca/ca.crt"
-kubectl create secret generic redis-secrets --from-literal=REDIS_PASSWORD="$redisPass" --from-literal=REDIS_REVOCATION_PASSWORD="$redisRevPass" --from-literal=REDIS_RATELIMIT_PASSWORD="$redisRlPass" | Out-Null
-kubectl create secret generic migrator-secrets `
-    --from-literal=POSTGRES_PASSWORD="$pgPass" `
-    --from-literal=MIGRATOR_DATABASE_URL="postgresql+psycopg://saas_migrator:${pgPass}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}" `
-    --from-literal=TRAINING_PSEUDO_SALT="$trainSalt" | Out-Null
-
-kubectl create secret generic iam-secrets `
-    --from-literal=DATABASE_URL="postgresql+psycopg://saas_iam:${iamPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}" `
-    --from-literal=JWT_PRIVATE_KEY_PEM="$($keysJson.jp)" `
-    --from-literal=IAM_PROVISION_TOKEN="$provisionToken" `
-    --from-literal=REDIS_URL="rediss://:${redisPass}@redis-service:6379/0" | Out-Null
-
-kubectl create secret generic clinical-secrets `
-    --from-literal=DATABASE_URL="postgresql+psycopg://saas_clinical:${clinicalPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}" `
-    --from-literal=IAM_PROVISION_TOKEN="$provisionToken" `
-    --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${redisRevPass}@redis-service:6379/0" `
-    --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${redisRlPass}@redis-service:6379/0" | Out-Null
-
-kubectl create secret generic manager-secrets `
-    --from-literal=DATABASE_URL="postgresql+psycopg://saas_manager:${managerPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}" `
-    --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${redisRevPass}@redis-service:6379/0" `
-    --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${redisRlPass}@redis-service:6379/0" | Out-Null
-
-kubectl create secret generic ingest-secrets `
-    --from-literal=DATABASE_URL="postgresql+psycopg://saas_ingest:${ingestPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}" `
-    --from-literal=REDIS_URL="rediss://:${redisPass}@redis-service:6379/0" | Out-Null
-
-kubectl create secret generic worker-secrets `
-    --from-literal=DATABASE_URL="postgresql+psycopg://saas_worker:${workerPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}" `
-    --from-literal=REDIS_URL="rediss://:${redisPass}@redis-service:6379/0" | Out-Null
-
-kubectl create secret generic training-secrets `
-    --from-literal=DATABASE_URL="postgresql+psycopg://saas_trainer:${trainerPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}" `
-    --from-literal=MODEL_REPO_UPLOAD_TOKEN="$modelRepoToken" `
-    --from-literal=MODEL_SIGNING_PRIVATE_KEY_PEM="$($keysJson.mp)" | Out-Null
+Ensure-Secret "redis-secrets" "generic" @("--from-literal=REDIS_PASSWORD=$redisPass", "--from-literal=REDIS_REVOCATION_PASSWORD=$redisRevPass", "--from-literal=REDIS_RATELIMIT_PASSWORD=$redisRlPass")
+Ensure-Secret "migrator-secrets" "generic" @(
+    "--from-literal=POSTGRES_PASSWORD=$pgPass",
+    "--from-literal=MIGRATOR_DATABASE_URL=postgresql+psycopg://saas_migrator:${pgPass}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=TRAINING_PSEUDO_SALT=$trainSalt")
+Ensure-Secret "iam-secrets" "generic" @(
+    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_iam:${iamPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=JWT_PRIVATE_KEY_PEM=$jwtPriv",
+    "--from-literal=IAM_PROVISION_TOKEN=$provisionToken",
+    "--from-literal=REDIS_URL=rediss://:${redisPass}@redis-service:6379/0")
+Ensure-Secret "clinical-secrets" "generic" @(
+    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_clinical:${clinicalPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=IAM_PROVISION_TOKEN=$provisionToken",
+    "--from-literal=REDIS_REVOCATION_URL=rediss://revocation_ro:${redisRevPass}@redis-service:6379/0",
+    "--from-literal=REDIS_RATELIMIT_URL=rediss://ratelimit_rw:${redisRlPass}@redis-service:6379/0")
+Ensure-Secret "manager-secrets" "generic" @(
+    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_manager:${managerPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=REDIS_REVOCATION_URL=rediss://revocation_ro:${redisRevPass}@redis-service:6379/0",
+    "--from-literal=REDIS_RATELIMIT_URL=rediss://ratelimit_rw:${redisRlPass}@redis-service:6379/0")
+Ensure-Secret "ingest-secrets" "generic" @(
+    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_ingest:${ingestPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=REDIS_URL=rediss://:${redisPass}@redis-service:6379/0")
+Ensure-Secret "worker-secrets" "generic" @(
+    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_worker:${workerPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=REDIS_URL=rediss://:${redisPass}@redis-service:6379/0")
+Ensure-Secret "training-secrets" "generic" @(
+    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_trainer:${trainerPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=MODEL_REPO_UPLOAD_TOKEN=$modelRepoToken",
+    "--from-literal=MODEL_SIGNING_PRIVATE_KEY_PEM=$modPriv")
+Write-Host "[ok] Segreti presenti (esistenti conservati, mancanti generati)." -ForegroundColor Green
 
 Write-Host "[+] Step 5: CloudNativePG Operator, PostgreSQL HA, NetworkPolicy..." -ForegroundColor Yellow
 # CloudNativePG 1.30.2: ultima release stabile (la 1.31 e' ancora in RC). Supporta PostgreSQL
 # 15-18 e Kubernetes 1.34-1.36, che e' la ragione del pin del nodo kind a 1.34.11.
-kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.2.yaml
+kubectl apply --server-side --force-conflicts -f k8s/vendor/cnpg-1.30.2.yaml
 kubectl rollout status deployment/cnpg-controller-manager -n cnpg-system --timeout=180s
 kubectl apply -f k8s/networkpolicy.yaml
 kubectl apply -f k8s/postgres-ha.yaml
@@ -246,13 +378,34 @@ for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Seconds 1
 }
 
-Write-Host "[+] Step 6: Redis, Model Repository, Alembic (6 ruoli + viste)..." -ForegroundColor Yellow
+Write-Host "[+] Step 6: Redis, Model Repository, firma baseline Ed25519, Alembic (6 ruoli + viste)..." -ForegroundColor Yellow
+# Redis non ha volume: un riavvio svuota coda e identity store, quindi lo si riavvia
+# solo quando i certificati sono stati rinnovati.
 kubectl apply -f k8s/redis.yaml
-kubectl rollout restart deployment/diabetes-redis
-kubectl rollout status deployment/diabetes-redis --timeout=120s
 Apply-TaggedManifest k8s/model-repo.yaml
-kubectl rollout restart deployment/diabetes-model-repo
+if ($certsRenewed) {
+    kubectl rollout restart deployment/diabetes-redis deployment/diabetes-model-repo
+}
+kubectl rollout status deployment/diabetes-redis --timeout=120s
 kubectl rollout status deployment/diabetes-model-repo --timeout=120s
+
+# Firma il manifest baseline 1.0.0 con Ed25519 e lo pubblica sul Model Repository.
+# Token e chiave passano per variabili d'ambiente, rimosse subito dopo.
+$pfLog = [System.IO.Path]::GetTempFileName()
+$pfErr = [System.IO.Path]::GetTempFileName()
+$repoPf = Start-Process kubectl -ArgumentList "port-forward", "svc/diabetes-model-repo", "18002:443" -NoNewWindow -PassThru -RedirectStandardOutput $pfLog -RedirectStandardError $pfErr
+try {
+    Start-Sleep -Seconds 2
+    $env:MODEL_REPO_UPLOAD_TOKEN = $modelRepoToken
+    $env:MODEL_SIGNING_PRIVATE_KEY_PEM = $modPriv
+    & $pyExe scripts/publish_baseline_model.py
+    if ($LASTEXITCODE -ne 0) { throw "Pubblicazione del modello baseline fallita." }
+} finally {
+    Remove-Item Env:MODEL_REPO_UPLOAD_TOKEN, Env:MODEL_SIGNING_PRIVATE_KEY_PEM -ErrorAction SilentlyContinue
+    Stop-Process -Id $repoPf.Id -Force -ErrorAction SilentlyContinue
+    Remove-Item $pfLog, $pfErr -ErrorAction SilentlyContinue
+}
+
 kubectl delete job diabetes-saas-seed --ignore-not-found | Out-Null
 Apply-TaggedManifest k8s/seed-job.yaml
 kubectl wait --for=condition=complete job/diabetes-saas-seed --timeout=180s

@@ -169,9 +169,11 @@ say ""
 say "[+] Step 5: controller F5 NGINX Ingress (namespace nginx-ingress)..."
 if kubectl get namespace nginx-ingress >/dev/null 2>&1; then
   say_cmd "$(kubectl get pods -n nginx-ingress -o wide 2>&1 || true)"
+  # La sonda gira nel namespace nginx-ingress: i Service vanno qualificati con .default,
+  # altrimenti non si risolvono e i DENY risulterebbero "bloccati" senza merito.
   run_zone_probe "np-test-gateway" "app.kubernetes.io/name=nginx-ingress" \
-    "diabetes-frontend-service:80 diabetes-iam-service:443 diabetes-clinical-service:443 diabetes-manager-service:443" \
-    "diabetes-ingest-service:443 redis-service:6379 diabetes-pg-rw:5432" \
+    "diabetes-frontend-service.default:80 diabetes-iam-service.default:443 diabetes-clinical-service.default:443 diabetes-manager-service.default:443" \
+    "diabetes-ingest-service.default:443 redis-service.default:6379 diabetes-pg-rw.default:5432" \
     "ZONE SUMMARY allow_ok=4 allow_fail=0 deny_ok=3 deny_fail=0" \
     "nginx-ingress"
 else

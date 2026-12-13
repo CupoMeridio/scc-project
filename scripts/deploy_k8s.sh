@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # FILE: scripts/deploy_k8s.sh
 # RUOLO: Pipeline automatizzata per deploy HA per zone su KinD con TLS end-to-end,
+#        ripetibile: crea il cluster solo se manca e conserva dati, segreti e chiavi
+#        (per ripartire da zero: make reset).
 #        EdDSA locale + provisioning 2-step (V1), CNPG managed.roles (V8),
 #        manifest ML firmato Ed25519 (V4), backup asimmetrico X25519 (V6) e vendor patch (V7).
 
@@ -34,12 +36,42 @@ docker build -t "diabetes-saas-api:${IMAGE_TAG}" -f docker/Dockerfile.saas .
 docker build -t "diabetes-frontend:${IMAGE_TAG}" -f docker/Dockerfile.frontend .
 docker build -t "diabetes-trainer:${IMAGE_TAG}" -f docker/Dockerfile.trainer .
 
+# Helper per un deploy ripetibile: i segreti esistenti vengono riletti, mai rigenerati.
+secret_exists() { kubectl get secret "$1" >/dev/null 2>&1; }
+secret_field() {
+  kubectl get secret "$1" -o "jsonpath={.data.$2}" 2>/dev/null | base64 -d 2>/dev/null || true
+}
+cm_field() { kubectl get configmap "$1" -o "jsonpath={.data.$2}" 2>/dev/null || true; }
+# Crea il Secret solo se manca: ensure_secret NOME TIPO [argomenti di kubectl create secret]
+ensure_secret() {
+  local name="$1" type="$2"; shift 2
+  if secret_exists "$name"; then return 0; fi
+  kubectl create secret "$type" "$name" "$@" >/dev/null
+  echo "[+] Secret '${name}' creato."
+}
+# Vero se il certificato TLS del Secret esiste e non scade nei prossimi 30 giorni.
+cert_valid() {
+  kubectl get secret "$1" -o 'jsonpath={.data.tls\.crt}' 2>/dev/null | base64 -d 2>/dev/null \
+    | openssl x509 -noout -checkend 2592000 >/dev/null 2>&1
+}
+replace_tls_secret() {
+  kubectl delete secret "$1" --ignore-not-found >/dev/null 2>&1 || true
+  kubectl create secret tls "$1" --cert="$2" --key="$3" >/dev/null
+}
+
 if kind get clusters 2>/dev/null | grep -q "^${CLUSTER_NAME}$"; then
-  echo "[!] Eliminazione del cluster KinD esistente '$CLUSTER_NAME' (reset distruttivo: database, PVC e Secret saranno persi)..."
-  kind delete cluster --name "$CLUSTER_NAME"
+  echo "[=] Cluster KinD '$CLUSTER_NAME' esistente: dati e segreti vengono conservati (per ripartire da zero: make reset)."
+  NODES=$(kind get nodes --name "$CLUSTER_NAME")
+  docker start $NODES >/dev/null
+  for _i in $(seq 1 60); do
+    if kubectl get --raw=/readyz >/dev/null 2>&1; then break; fi
+    sleep 2
+  done
+  kubectl wait --for=condition=Ready nodes --all --timeout=180s
+else
+  echo "[+] Creazione cluster KinD (1 Master + 2 Workers)..."
+  kind create cluster --name "$CLUSTER_NAME" --config k8s/kind-config.yaml
 fi
-echo "[+] Creazione cluster KinD pulito (1 Master + 2 Workers)..."
-kind create cluster --name "$CLUSTER_NAME" --config k8s/kind-config.yaml
 # Evita che i nodi KinD ripartano automaticamente all'avvio del PC di sviluppo (restart policy no).
 docker update --restart=no $(kind get nodes --name "$CLUSTER_NAME") >/dev/null
 
@@ -49,8 +81,9 @@ kind load docker-image "diabetes-saas-api:${IMAGE_TAG}" --name "$CLUSTER_NAME"
 kind load docker-image "diabetes-frontend:${IMAGE_TAG}" --name "$CLUSTER_NAME"
 kind load docker-image "diabetes-trainer:${IMAGE_TAG}" --name "$CLUSTER_NAME"
 
-echo "[+] Step 4: Verifica checksum vendor F5 NGINX Ingress Controller 5.8.1-alpine..."
-sha256sum -c k8s/vendor/nginx-ingress-f5-v5.8.1.yaml.sha256
+echo "[+] Step 4: Verifica checksum dei manifest di terze parti salvati in k8s/vendor..."
+sha256sum -c k8s/vendor/nginx-ingress-f5-v5.8.1.yaml.sha256 \
+  k8s/vendor/metrics-server-v0.7.2.yaml.sha256 k8s/vendor/cnpg-1.30.2.yaml.sha256
 kubectl apply -f k8s/vendor/nginx-ingress-f5-v5.8.1.yaml
 # 600s: il pull dell'immagine del controller su KinD supera spesso i 3 minuti.
 kubectl wait --namespace nginx-ingress --for=condition=ready pod \
@@ -72,41 +105,59 @@ else
   exit 1
 fi
 
-# metrics-server per Automated Scaling Listener (HPA) su ML e Clinical
-kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
-kubectl -n kube-system patch deployment metrics-server --type=json \
-  -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]' >/dev/null 2>&1 || true
+# metrics-server per l'autoscaling (HPA): manifest salvato nel repository, gia' con --kubelet-insecure-tls.
+kubectl apply -f k8s/vendor/metrics-server-v0.7.2.yaml
 kubectl rollout status deployment/metrics-server -n kube-system --timeout=120s || true
 
-# Certificato edge TLS per localhost Ingress (cluster nuovo: generato a ogni deploy)
-TMP_KEY=$(mktemp); TMP_CRT=$(mktemp)
-openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
-  -keyout "$TMP_KEY" -out "$TMP_CRT" \
-  -subj "/CN=localhost/O=DiabetesEarlyWarning" \
-  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
-  -addext "basicConstraints=CA:FALSE" \
-  -addext "extendedKeyUsage=serverAuth" 2>/dev/null
-kubectl create secret tls diabetes-tls-cert --cert="$TMP_CRT" --key="$TMP_KEY" >/dev/null
-rm -f "$TMP_KEY" "$TMP_CRT"
-echo "[✓] Secret edge TLS 'diabetes-tls-cert' creato."
+# Certificato edge TLS per localhost: creato alla prima installazione, rinnovato 30 giorni prima della scadenza.
+CERTS_RENEWED=0
+if ! cert_valid diabetes-tls-cert; then
+  TMP_KEY=$(mktemp); TMP_CRT=$(mktemp)
+  openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+    -keyout "$TMP_KEY" -out "$TMP_CRT" \
+    -subj "/CN=localhost/O=DiabetesEarlyWarning" \
+    -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+    -addext "basicConstraints=CA:FALSE" \
+    -addext "extendedKeyUsage=serverAuth" 2>/dev/null
+  replace_tls_secret diabetes-tls-cert "$TMP_CRT" "$TMP_KEY"
+  rm -f "$TMP_KEY" "$TMP_CRT"
+  echo "[✓] Secret edge TLS 'diabetes-tls-cert' emesso."
+else
+  echo "[=] Certificato edge TLS valido: conservato."
+fi
 
-# CA interna + certificati TLS di servizio (TLS interno tra Ingress, servizi, Redis e ModelRepo)
+# CA interna: generata alla prima installazione e conservata nel Secret 'internal-ca-key',
+# cosi' i certificati dei servizi possono essere rinnovati senza cambiare la CA.
 TMP_TLS_DIR=$(mktemp -d)
-openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
-  -keyout "${TMP_TLS_DIR}/ca.key" -out "${TMP_TLS_DIR}/ca.crt" \
-  -subj "/CN=scc-internal-ca/O=DiabetesInternal" \
-  -addext "basicConstraints=critical,CA:TRUE" \
-  -addext "keyUsage=critical,keyCertSign,cRLSign" \
-  -addext "subjectKeyIdentifier=hash" 2>/dev/null
+NEW_CA=0
+if secret_exists internal-ca-key; then
+  kubectl get secret internal-ca-key -o 'jsonpath={.data.tls\.crt}' | base64 -d > "${TMP_TLS_DIR}/ca.crt"
+  kubectl get secret internal-ca-key -o 'jsonpath={.data.tls\.key}' | base64 -d > "${TMP_TLS_DIR}/ca.key"
+else
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+    -keyout "${TMP_TLS_DIR}/ca.key" -out "${TMP_TLS_DIR}/ca.crt" \
+    -subj "/CN=scc-internal-ca/O=DiabetesInternal" \
+    -addext "basicConstraints=critical,CA:TRUE" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -addext "subjectKeyIdentifier=hash" 2>/dev/null
+  kubectl create secret tls internal-ca-key \
+    --cert="${TMP_TLS_DIR}/ca.crt" --key="${TMP_TLS_DIR}/ca.key" >/dev/null
+  NEW_CA=1
+  echo "[+] CA interna generata (valida 10 anni)."
+fi
 
 kubectl create configmap internal-ca \
   --from-file=ca.crt="${TMP_TLS_DIR}/ca.crt" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
+# Emette il certificato solo se manca, scade entro 30 giorni o la CA e' nuova.
 issue_internal_cert() {
   local secret_name="$1"
   local cn="$2"
   local san="$3"
+  if [ "$NEW_CA" = 0 ] && cert_valid "$secret_name"; then
+    return 0
+  fi
   # SKI/AKI espliciti: Python 3.14 verifica X.509 in modo rigoroso e rifiuta i
   # certificati senza Authority Key Identifier. OpenSSL 3 li aggiunge da solo,
   # LibreSSL (default su macOS) no.
@@ -117,9 +168,9 @@ issue_internal_cert() {
     -CA "${TMP_TLS_DIR}/ca.crt" -CAkey "${TMP_TLS_DIR}/ca.key" -CAcreateserial \
     -out "${TMP_TLS_DIR}/${secret_name}.crt" -days 365 \
     -extfile <(printf "subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n" "$san") 2>/dev/null
-  kubectl delete secret "$secret_name" --ignore-not-found >/dev/null 2>&1 || true
-  kubectl create secret tls "$secret_name" \
-    --cert="${TMP_TLS_DIR}/${secret_name}.crt" --key="${TMP_TLS_DIR}/${secret_name}.key" >/dev/null
+  replace_tls_secret "$secret_name" "${TMP_TLS_DIR}/${secret_name}.crt" "${TMP_TLS_DIR}/${secret_name}.key"
+  CERTS_RENEWED=1
+  echo "[+] Certificato interno '${secret_name}' emesso."
 }
 
 issue_internal_cert "iam-internal-tls" "diabetes-iam-service" "DNS:diabetes-iam-service,DNS:diabetes-iam-service.default.svc,DNS:localhost,IP:127.0.0.1"
@@ -130,32 +181,35 @@ issue_internal_cert "ml-internal-tls" "diabetes-forecasting-service" "DNS:diabet
 issue_internal_cert "model-repo-internal-tls" "diabetes-model-repo" "DNS:diabetes-model-repo,DNS:diabetes-model-repo.default.svc,DNS:localhost,IP:127.0.0.1"
 issue_internal_cert "redis-internal-tls" "redis-service" "DNS:redis-service,DNS:redis-service.default.svc,DNS:localhost,IP:127.0.0.1"
 rm -rf "$TMP_TLS_DIR"
-echo "[✓] Certificati TLS interni (CA + 7 servizi) creati."
+echo "[✓] Certificati TLS interni verificati (CA + 7 servizi)."
 
-# Segreto DB owner (saas_migrator): sempre nuovo, il cluster viene ricreato da zero
-PG_PASS=$(openssl rand -hex 16)
-kubectl create secret generic saas-pg-auth \
-  --type=kubernetes.io/basic-auth \
-  --from-literal=username=saas_migrator \
-  --from-literal=password="$PG_PASS" >/dev/null
+# Password, token e chiavi: riletti dai Secret esistenti, generati solo alla prima installazione.
+# Rigenerarli invaliderebbe i token dei dispositivi, le firme dei modelli pubblicati e
+# l'accesso del database ai ruoli gia' creati.
+PG_PASS=$(secret_field saas-pg-auth password);             PG_PASS=${PG_PASS:-$(openssl rand -hex 16)}
+IAM_PW=$(secret_field pg-role-iam password);               IAM_PW=${IAM_PW:-$(openssl rand -hex 16)}
+CLINICAL_PW=$(secret_field pg-role-clinical password);     CLINICAL_PW=${CLINICAL_PW:-$(openssl rand -hex 16)}
+MANAGER_PW=$(secret_field pg-role-manager password);       MANAGER_PW=${MANAGER_PW:-$(openssl rand -hex 16)}
+INGEST_PW=$(secret_field pg-role-ingest password);         INGEST_PW=${INGEST_PW:-$(openssl rand -hex 16)}
+WORKER_PW=$(secret_field pg-role-worker password);         WORKER_PW=${WORKER_PW:-$(openssl rand -hex 16)}
+TRAINER_PW=$(secret_field pg-role-trainer password);       TRAINER_PW=${TRAINER_PW:-$(openssl rand -hex 16)}
+TRAIN_SALT=$(secret_field migrator-secrets TRAINING_PSEUDO_SALT); TRAIN_SALT=${TRAIN_SALT:-$(openssl rand -hex 16)}
 
-# 6 password DB + secret CNPG managed.roles (`pg-role-*`, zero CREATEROLE)
-IAM_PW=$(openssl rand -hex 16)
-CLINICAL_PW=$(openssl rand -hex 16)
-MANAGER_PW=$(openssl rand -hex 16)
-INGEST_PW=$(openssl rand -hex 16)
-WORKER_PW=$(openssl rand -hex 16)
-TRAINER_PW=$(openssl rand -hex 16)
-TRAIN_SALT=$(openssl rand -hex 16)
+REDIS_PASS=$(secret_field redis-secrets REDIS_PASSWORD);                 REDIS_PASS=${REDIS_PASS:-$(openssl rand -hex 16)}
+REDIS_REV_PASS=$(secret_field redis-secrets REDIS_REVOCATION_PASSWORD);  REDIS_REV_PASS=${REDIS_REV_PASS:-$(openssl rand -hex 16)}
+REDIS_RL_PASS=$(secret_field redis-secrets REDIS_RATELIMIT_PASSWORD);    REDIS_RL_PASS=${REDIS_RL_PASS:-$(openssl rand -hex 16)}
+PROVISION_TOKEN=$(secret_field iam-secrets IAM_PROVISION_TOKEN);         PROVISION_TOKEN=${PROVISION_TOKEN:-$(openssl rand -hex 32)}
+MODEL_REPO_TOKEN=$(secret_field training-secrets MODEL_REPO_UPLOAD_TOKEN); MODEL_REPO_TOKEN=${MODEL_REPO_TOKEN:-$(openssl rand -hex 32)}
 
-REDIS_PASS=$(openssl rand -hex 16)
-REDIS_REV_PASS=$(openssl rand -hex 16)
-REDIS_RL_PASS=$(openssl rand -hex 16)
-PROVISION_TOKEN=$(openssl rand -hex 32)
-MODEL_REPO_TOKEN=$(openssl rand -hex 32)
+JWT_PRIV_PEM=$(secret_field iam-secrets JWT_PRIVATE_KEY_PEM)
+JWT_PUB_PEM=$(cm_field iam-jwt-public JWT_PUBLIC_KEY_PEM)
+MOD_PRIV_PEM=$(secret_field training-secrets MODEL_SIGNING_PRIVATE_KEY_PEM)
+MOD_PUB_PEM=$(cm_field model-signing-public MODEL_SIGNING_PUBLIC_KEY_PEM)
+BK_PUB_B64=$(cm_field pg-backup-public BACKUP_PUBLIC_KEY_B64)
 
-# Coppie Ed25519 (JWT IAM + firma manifest ML) e X25519 (backup asimmetrico con privata fuori cluster)
-read -r JWT_PRIV_B64 JWT_PUB_B64 MOD_PRIV_B64 MOD_PUB_B64 BK_PRIV_B64 BK_PUB_B64 < <("$PY_BIN" - <<'PY'
+if [ -z "$JWT_PRIV_PEM" ] || [ -z "$JWT_PUB_PEM" ] || [ -z "$MOD_PRIV_PEM" ] || [ -z "$MOD_PUB_PEM" ] || [ -z "$BK_PUB_B64" ]; then
+  # Coppie Ed25519 (JWT IAM + firma manifest ML) e X25519 (backup asimmetrico con privata fuori cluster)
+  read -r NEW_JWT_PRIV_B64 NEW_JWT_PUB_B64 NEW_MOD_PRIV_B64 NEW_MOD_PUB_B64 NEW_BK_PRIV_B64 NEW_BK_PUB_B64 < <("$PY_BIN" - <<'PY'
 import base64
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -173,25 +227,42 @@ bk_priv, bk_pub = generate_backup_keypair()
 print(jwt_priv, jwt_pub, mod_priv, mod_pub, bk_priv, bk_pub)
 PY
 )
-JWT_PRIV_PEM=$(printf '%s' "$JWT_PRIV_B64" | base64 -d)
-JWT_PUB_PEM=$(printf '%s' "$JWT_PUB_B64" | base64 -d)
-MOD_PRIV_PEM=$(printf '%s' "$MOD_PRIV_B64" | base64 -d)
-MOD_PUB_PEM=$(printf '%s' "$MOD_PUB_B64" | base64 -d)
+  if [ -z "$JWT_PRIV_PEM" ] || [ -z "$JWT_PUB_PEM" ]; then
+    JWT_PRIV_PEM=$(printf '%s' "$NEW_JWT_PRIV_B64" | base64 -d)
+    JWT_PUB_PEM=$(printf '%s' "$NEW_JWT_PUB_B64" | base64 -d)
+    kubectl delete secret iam-secrets --ignore-not-found >/dev/null 2>&1 || true
+    echo "[+] Nuova coppia Ed25519 per i token dell'IAM."
+  fi
+  if [ -z "$MOD_PRIV_PEM" ] || [ -z "$MOD_PUB_PEM" ]; then
+    MOD_PRIV_PEM=$(printf '%s' "$NEW_MOD_PRIV_B64" | base64 -d)
+    MOD_PUB_PEM=$(printf '%s' "$NEW_MOD_PUB_B64" | base64 -d)
+    kubectl delete secret training-secrets --ignore-not-found >/dev/null 2>&1 || true
+    echo "[+] Nuova coppia Ed25519 per la firma dei modelli."
+  fi
+  if [ -z "$BK_PUB_B64" ]; then
+    BK_PUB_B64="$NEW_BK_PUB_B64"
+    # La chiave privata dei backup resta RIGOROSAMENTE FUORI DAL CLUSTER (V6).
+    # Una chiave precedente non viene sovrascritta: serve a decifrare i backup gia' fatti.
+    BK_DIR="${HOME}/.config/scc-cluster"
+    mkdir -p "$BK_DIR"
+    chmod 700 "$BK_DIR"
+    if [ -f "${BK_DIR}/backup_private.b64" ]; then
+      mv "${BK_DIR}/backup_private.b64" "${BK_DIR}/backup_private.$(date -u +%Y%m%d%H%M%S).b64"
+    fi
+    printf '%s\n' "$NEW_BK_PRIV_B64" > "${BK_DIR}/backup_private.b64"
+    chmod 600 "${BK_DIR}/backup_private.b64"
+    echo "[+] Nuova coppia X25519 per i backup (privata in ${BK_DIR}/backup_private.b64)."
+  fi
+fi
 
-# La chiave privata dei backup resta RIGOROSAMENTE FUORI DAL CLUSTER (V6)
-BK_DIR="${HOME}/.config/scc-cluster"
-mkdir -p "$BK_DIR"
-chmod 700 "$BK_DIR"
-printf '%s\n' "$BK_PRIV_B64" > "${BK_DIR}/backup_private.b64"
-chmod 600 "${BK_DIR}/backup_private.b64"
+ensure_secret saas-pg-auth generic --type=kubernetes.io/basic-auth \
+  --from-literal=username=saas_migrator \
+  --from-literal=password="$PG_PASS"
 
-for s in pg-backup-key saas-secrets redis-secrets migrator-secrets iam-secrets clinical-secrets manager-secrets ingest-secrets worker-secrets training-secrets pg-role-iam pg-role-clinical pg-role-manager pg-role-ingest pg-role-worker pg-role-trainer; do
-  kubectl delete secret "$s" --ignore-not-found >/dev/null 2>&1 || true
-done
-
+# 6 password DB + secret CNPG managed.roles (`pg-role-*`, zero CREATEROLE)
 create_pg_role_secret() {
-  kubectl create secret generic "$1" --type=kubernetes.io/basic-auth \
-    --from-literal=username="$2" --from-literal=password="$3" >/dev/null
+  ensure_secret "$1" generic --type=kubernetes.io/basic-auth \
+    --from-literal=username="$2" --from-literal=password="$3"
   kubectl label secret "$1" cnpg.io/reload=true --overwrite >/dev/null
 }
 create_pg_role_secret pg-role-iam saas_iam "$IAM_PW"
@@ -213,55 +284,55 @@ kubectl create configmap model-signing-public \
   --from-literal=MODEL_SIGNING_PUBLIC_KEY_PEM="$MOD_PUB_PEM" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
-kubectl create secret generic redis-secrets \
+ensure_secret redis-secrets generic \
   --from-literal=REDIS_PASSWORD="$REDIS_PASS" \
   --from-literal=REDIS_REVOCATION_PASSWORD="$REDIS_REV_PASS" \
-  --from-literal=REDIS_RATELIMIT_PASSWORD="$REDIS_RL_PASS" >/dev/null
+  --from-literal=REDIS_RATELIMIT_PASSWORD="$REDIS_RL_PASS"
 
 PG_SSL_PARAMS="sslmode=verify-full&sslrootcert=/etc/pg-ca/ca.crt"
 
-kubectl create secret generic migrator-secrets \
+ensure_secret migrator-secrets generic \
   --from-literal=POSTGRES_PASSWORD="$PG_PASS" \
   --from-literal=MIGRATOR_DATABASE_URL="postgresql+psycopg://saas_migrator:${PG_PASS}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
-  --from-literal=TRAINING_PSEUDO_SALT="$TRAIN_SALT" >/dev/null
+  --from-literal=TRAINING_PSEUDO_SALT="$TRAIN_SALT"
 
-kubectl create secret generic iam-secrets \
+ensure_secret iam-secrets generic \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_iam:${IAM_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
   --from-literal=JWT_PRIVATE_KEY_PEM="$JWT_PRIV_PEM" \
   --from-literal=IAM_PROVISION_TOKEN="$PROVISION_TOKEN" \
-  --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0" >/dev/null
+  --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0"
 
-kubectl create secret generic clinical-secrets \
+ensure_secret clinical-secrets generic \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_clinical:${CLINICAL_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
   --from-literal=IAM_PROVISION_TOKEN="$PROVISION_TOKEN" \
   --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${REDIS_REV_PASS}@redis-service:6379/0" \
-  --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${REDIS_RL_PASS}@redis-service:6379/0" >/dev/null
+  --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${REDIS_RL_PASS}@redis-service:6379/0"
 
 # manager-secrets NON possiede alcuna credenziale IAM (V1)
-kubectl create secret generic manager-secrets \
+ensure_secret manager-secrets generic \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_manager:${MANAGER_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
   --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${REDIS_REV_PASS}@redis-service:6379/0" \
-  --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${REDIS_RL_PASS}@redis-service:6379/0" >/dev/null
+  --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${REDIS_RL_PASS}@redis-service:6379/0"
 
-kubectl create secret generic ingest-secrets \
+ensure_secret ingest-secrets generic \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_ingest:${INGEST_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
-  --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0" >/dev/null
+  --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0"
 
-kubectl create secret generic worker-secrets \
+ensure_secret worker-secrets generic \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_worker:${WORKER_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
-  --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0" >/dev/null
+  --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0"
 
-kubectl create secret generic training-secrets \
+ensure_secret training-secrets generic \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_trainer:${TRAINER_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
   --from-literal=MODEL_REPO_UPLOAD_TOKEN="$MODEL_REPO_TOKEN" \
-  --from-literal=MODEL_SIGNING_PRIVATE_KEY_PEM="$MOD_PRIV_PEM" >/dev/null
+  --from-literal=MODEL_SIGNING_PRIVATE_KEY_PEM="$MOD_PRIV_PEM"
 
-echo "[✓] Segreti per zona e chiavi Ed25519/X25519 creati (chiave backup privata salvata fuori cluster in ${BK_DIR}/backup_private.b64)."
+echo "[✓] Segreti per zona e chiavi Ed25519/X25519 presenti (esistenti conservati, mancanti generati)."
 
 echo "[+] Step 5: Installazione CloudNativePG Operator (v1.30.2), PostgreSQL HA (managed.roles) e NetworkPolicy..."
 # CloudNativePG 1.30.2: ultima release stabile (la 1.31 e' ancora in RC). Supporta PostgreSQL
 # 15-18 e Kubernetes 1.34-1.36, che e' la ragione del pin del nodo kind a 1.34.11.
-kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.2.yaml
+kubectl apply --server-side --force-conflicts -f k8s/vendor/cnpg-1.30.2.yaml
 kubectl rollout status deployment/cnpg-controller-manager -n cnpg-system --timeout=180s
 
 kubectl apply -f k8s/networkpolicy.yaml
@@ -285,36 +356,22 @@ fi
 echo "[✓] Tutti i 6 ruoli PostgreSQL riconciliati da CloudNativePG (rv=${EXPECTED_ROLE_RV})."
 
 echo "[+] Step 6: Avvio Redis TLS, Model Repository TLS, firma baseline Ed25519 e migrazioni Alembic..."
+# Redis non ha volume: un riavvio svuota coda e identity store, quindi lo si riavvia
+# solo quando i certificati sono stati rinnovati (al primo avvio i pod nascono gia' aggiornati).
 kubectl apply -f k8s/redis.yaml
-kubectl rollout restart deployment/diabetes-redis
-kubectl rollout status deployment/diabetes-redis --timeout=120s
-
 apply_tagged k8s/model-repo.yaml
-kubectl rollout restart deployment/diabetes-model-repo
+if [ "$CERTS_RENEWED" = 1 ]; then
+  kubectl rollout restart deployment/diabetes-redis deployment/diabetes-model-repo
+fi
+kubectl rollout status deployment/diabetes-redis --timeout=120s
 kubectl rollout status deployment/diabetes-model-repo --timeout=120s
 
 # Firma il manifest baseline 1.0.0 con Ed25519 e lo pubblica sul Model Repository
 kubectl port-forward svc/diabetes-model-repo 18002:443 >/dev/null 2>&1 &
 REPO_PF_PID=$!
 sleep 2
-"$PY_BIN" - "$MODEL_REPO_TOKEN" "$MOD_PRIV_PEM" <<'PY'
-import base64, json, ssl, sys, httpx
-from pathlib import Path
-from common.model_signing import sign_manifest_ed25519
-
-token, priv_pem = sys.argv[1], sys.argv[2]
-meta_path = Path("model/model_metadata.json")
-meta = json.loads(meta_path.read_text(encoding="utf-8"))
-meta["manifest_signature"] = sign_manifest_ed25519(meta, priv_pem)
-payload = {
-    "metadata_b64": base64.b64encode(json.dumps(meta, indent=2).encode("utf-8")).decode("ascii"),
-    "onnx_b64": base64.b64encode(Path("model/model.onnx").read_bytes()).decode("ascii"),
-    "data_b64": base64.b64encode(Path("model/model.onnx.data").read_bytes()).decode("ascii"),
-}
-r = httpx.put("https://127.0.0.1:18002/models/publish", json=payload, headers={"X-Repo-Token": token}, verify=False, timeout=15.0)
-r.raise_for_status()
-print("[✓] Baseline modello 1.0.0 firmata Ed25519 e pubblicata nel Model Repository:", r.json())
-PY
+MODEL_REPO_UPLOAD_TOKEN="$MODEL_REPO_TOKEN" MODEL_SIGNING_PRIVATE_KEY_PEM="$MOD_PRIV_PEM" \
+  "$PY_BIN" scripts/publish_baseline_model.py
 kill "$REPO_PF_PID" >/dev/null 2>&1 || true
 
 kubectl delete job diabetes-saas-seed --ignore-not-found >/dev/null 2>&1 || true

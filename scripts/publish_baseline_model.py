@@ -1,0 +1,45 @@
+"""Firma con Ed25519 il manifest del modello baseline e lo pubblica sul Model Repository.
+
+Usato da deploy_k8s.sh e deploy_k8s.ps1, con un port-forward verso diabetes-model-repo
+gia' aperto. Token e chiave privata arrivano da variabili d'ambiente, non da argomenti,
+cosi' non compaiono nell'elenco dei processi.
+
+La pubblicazione e' ripetibile: con gli stessi pesi il repository risponde "resigned",
+con pesi diversi rifiuta con 409.
+"""
+
+import base64
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import httpx  # noqa: E402
+
+from common.model_signing import sign_manifest_ed25519  # noqa: E402
+
+
+def main() -> None:
+    token = os.environ["MODEL_REPO_UPLOAD_TOKEN"]
+    priv_pem = os.environ["MODEL_SIGNING_PRIVATE_KEY_PEM"]
+    url = os.environ.get("MODEL_REPO_PUBLISH_URL", "https://127.0.0.1:18002/models/publish")
+
+    model_dir = ROOT / "model"
+    meta = json.loads((model_dir / "model_metadata.json").read_text(encoding="utf-8"))
+    meta["manifest_signature"] = sign_manifest_ed25519(meta, priv_pem)
+    payload = {
+        "metadata_b64": base64.b64encode(json.dumps(meta, indent=2).encode("utf-8")).decode("ascii"),
+        "onnx_b64": base64.b64encode((model_dir / "model.onnx").read_bytes()).decode("ascii"),
+        "data_b64": base64.b64encode((model_dir / "model.onnx.data").read_bytes()).decode("ascii"),
+    }
+    # Il port-forward termina su 127.0.0.1: il certificato e' emesso per il nome del Service.
+    r = httpx.put(url, json=payload, headers={"X-Repo-Token": token}, verify=False, timeout=15.0)
+    r.raise_for_status()
+    print("[✓] Baseline modello 1.0.0 firmata Ed25519 e pubblicata nel Model Repository:", r.json())
+
+
+if __name__ == "__main__":
+    main()

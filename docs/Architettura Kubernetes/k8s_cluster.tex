@@ -19,7 +19,9 @@ Kubernetes version (1.34), pinned by digest.
           the minimum that allows the replicas of each service to be placed
           on different nodes: if one worker fails, every replicated service
           still has at least one running replica on the other; the components
-          with a single instance are recreated there (\cref{sec:storage}).
+          with a single instance are recreated there, except the model
+          repository, whose volume stays on the stopped worker
+          (\cref{sec:storage}).
 \end{itemize}
 
 \Cref{fig:cluster} shows the nodes of the cluster (top) and, below, the
@@ -108,6 +110,30 @@ patients of all doctors, which only the doctor service can read. Every meal
 declaration passes through the IAM, the patient service and the prediction
 service, so these three are autoscaled; the other services receive a much
 smaller load.
+
+\section{Containers on the nodes}
+\label{sec:containers-nodes}
+
+\Cref{fig:containers} shows the workloads of \cref{tab:workloads} as
+containers: the image from which each one starts (\cref{tab:images}) and the
+node on which it runs. Every pod has a single container. At the minimum load
+the service runs 26 containers: 23 of the application and 3 of the
+infrastructure (the NGINX Ingress Controller, the CloudNativePG operator and
+the metrics server). The autoscaling of the IAM, the patient service and the
+prediction service can add up to 7 more, for a maximum of 33, and the
+CronJobs add one container each while they run. The number follows from two
+choices of the design: one service per role, so that a compromised service
+does not reach the data of the other roles, and at least two replicas of
+every stateless service, one per worker, so that the failure of a worker
+does not stop the service.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,keepaspectratio]{attach/containers.png}
+\caption{Containers of the service: image from which each one starts, and
+node on which it runs at the minimum load and with the autoscaling.}
+\label{fig:containers}
+\end{figure}
 
 \section{Storage}
 \label{sec:storage}

@@ -39,7 +39,7 @@ insulin and meals, since the current level is already known.
 
 \section{Network architecture}
 
-The network, called \emph{GlucoseHybridLSTM}, has two branches whose outputs
+The network has two branches whose outputs
 are joined (\cref{fig:model}):
 
 \begin{itemize}
@@ -60,7 +60,7 @@ known in advance for the whole horizon, so a simple dense layer is enough.
 \begin{figure}[H]
 \centering
 \includegraphics[width=\linewidth,keepaspectratio]{attach/model.png}
-\caption{The GlucoseHybridLSTM network. The two LSTM layers are unrolled over the 13 steps of the glucose window, and only the last hidden state is passed on; for each layer only some of the units are drawn.}
+\caption{The forecasting network. The two LSTM layers are unrolled over the 13 steps of the glucose window, and only the last hidden state is passed on; for each layer only some of the units are drawn.}
 \label{fig:model}
 \end{figure}
 

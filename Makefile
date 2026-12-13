@@ -3,7 +3,7 @@
 
 # .PHONY: Dichiara a Make che i nomi elencati NON sono file fisici su disco, ma "bersagli" (target) da eseguire sempre.
 # Senza .PHONY, la presenza di una directory omonima ai target ne impedirebbe la regolare esecuzione.
-.PHONY: help env env-cpu-minimal env-cpu-train train retrain model-versions model-rollback test test-pg build scan cluster-up cluster-start cluster-stop deploy verify-netpol verify-db-roles verify-backup seed-demo test-endpoint simulate-cgm simulate-cgm-ingest stress-test cluster-down logs clean
+.PHONY: help env env-cpu-minimal env-cpu-train train retrain model-versions model-rollback test test-pg build scan cluster-up cluster-start cluster-stop deploy reset verify-netpol verify-db-roles verify-backup seed-demo test-endpoint simulate-cgm simulate-cgm-ingest stress-test cluster-down logs clean
 
 # VARIABILI:
 # ?= significa "assegna questo valore se la variabile non e gia stata definita esternamente".
@@ -40,7 +40,8 @@ help:
 	@echo "  make cluster-up       - Crea il cluster KinD (1 master + 2 workers) con F5 NGINX Ingress (Passo F)"
 	@echo "  make cluster-start    - Avvia manualmente i nodi KinD precedentemente fermati"
 	@echo "  make cluster-stop     - Ferma i nodi KinD senza distruggere dati/stato (0 CPU/RAM)"
-	@echo "  make deploy           - Elimina e ricrea il cluster KinD, poi esegue il deployment completo"
+	@echo "  make deploy           - Deploy ripetibile: crea il cluster se manca, conserva dati e segreti"
+	@echo "  make reset            - DISTRUTTIVO: elimina il cluster e i suoi dati, poi esegue make deploy"
 	@echo "  make verify-netpol    - Verifica assertiva dell'enforcement delle NetworkPolicy (P4)"
 	@echo "  make verify-db-roles  - Verifica assertiva sul cluster dei 6 ruoli PostgreSQL e viste"
 	@echo "  make verify-backup    - Verifica assertiva di backup cifrato X25519+AES-GCM e restore"
@@ -156,6 +157,13 @@ cluster-up:
 # deploy_k8s.sh elimina il cluster KinD esistente, se presente, e lo ricrea senza preservare dati o credenziali.
 deploy:
 	CLUSTER_NAME=$(CLUSTER_NAME) IMAGE_TAG=$(IMAGE_TAG) ./scripts/deploy_k8s.sh
+
+# Ripartenza da uno stato vergine: elimina il cluster (database, volumi, Secret e chiavi)
+# e lo ricrea con make deploy. Chiede conferma; per gli script: make reset CONFIRM=yes
+reset:
+	@if [ "$(CONFIRM)" != "yes" ]; then 	  echo "ATTENZIONE: il cluster '$(CLUSTER_NAME)' verra' eliminato con database, volumi, Secret e chiavi."; 	  printf "Digita 'reset' per confermare: "; read ANSWER; 	  if [ "$$ANSWER" != "reset" ]; then echo "Annullato."; exit 1; fi; 	fi
+	kind delete cluster --name $(CLUSTER_NAME)
+	$(MAKE) deploy
 
 # 7b. VERIFICA ENFORCEMENT NETWORKPOLICY (P4):
 # Esegue lo script assertivo: fallisce (exit 1) se le policy non sono applicate dal CNI.

@@ -125,12 +125,14 @@ make build
 make scan
 ```
 
-#### Step 6: Complete deployment from a clean cluster (Tasks F + H)
-The command builds the images, **deletes any existing KinD cluster and all its data** (database, PVCs, Secrets), then creates a fresh 3-node cluster, installs NGINX Ingress, and deploys the application:
+#### Step 6: Complete deployment (Tasks F + H)
+The command builds the images, creates the 3-node KinD cluster if it does not exist, installs the NGINX Ingress Controller and deploys the application. It can be run again at any time: an existing cluster keeps its database, volumes, Secrets and keys, and only the images and manifests are updated. Secrets and keys are generated only at the first installation; certificates are renewed 30 days before they expire.
 ```bash
 make deploy
 ```
-`make cluster-up` remains available to demonstrate Task F separately; do not run it before `make deploy`, because deployment recreates the cluster.
+To start again from a clean state, `make reset` asks for confirmation, **deletes the cluster and all its data** (database, volumes, Secrets, keys) and then runs `make deploy` (`make reset CONFIRM=yes` skips the confirmation).
+
+`make cluster-up` remains available to demonstrate Task F separately.
 
 #### Step 8: Endpoint Verification & HTTPS Web Portal
 Verify public HTTPS endpoints, HTTP->HTTPS redirect, and internal ML isolation via CLI:
@@ -192,7 +194,7 @@ make test
 ```
 
 #### Step 3: Build and deploy
-Use the same Make commands as the Linux workflow to build, deploy from a clean KinD cluster, and run the stress test:
+Use the same Make commands as the Linux workflow to build, deploy on KinD (`make reset` to start from a clean cluster), and run the stress test:
 ```bash
 make build
 make scan
@@ -224,11 +226,12 @@ docker scout cves diabetes-api:1.0.0
 ```
 
 #### Step 4: Automated Deployment to KinD Cluster
-**Warning:** the script deletes any existing KinD cluster and all its data before recreating it.
+The script creates the cluster if it does not exist and keeps the data, Secrets and keys of an existing one. With `-Reset` it asks for confirmation and **deletes the cluster and all its data** before deploying (`-Reset -Force` skips the confirmation).
 ```powershell
 .\scripts\deploy_k8s.ps1
+.\scripts\deploy_k8s.ps1 -Reset   # clean state
 ```
-*(Creates the KinD cluster, loads `:1.0.0` images, deploys NGINX Ingress v1.15.1, CloudNativePG HA, Redis, Alembic Seed Job, SaaS API, Worker, and Frontend)*.
+*(Creates the KinD cluster, loads `:1.0.0` images, deploys the F5 NGINX Ingress Controller 5.8.1-alpine, CloudNativePG HA, Redis, Alembic Seed Job, SaaS API, Worker, and Frontend)*.
 
 #### Step 5: Endpoint Verification
 ```powershell
