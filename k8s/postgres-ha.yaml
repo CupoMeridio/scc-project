@@ -37,6 +37,11 @@ spec:
   # (nessun dato perso al failover); se lo standby manca, il primary continua ad accettare
   # scritture invece di bloccarle, e torna sincrono quando lo standby rientra.
   postgresql:
+    # Budget delle connessioni: la somma di (processi x (pool + overflow)) di tutti i servizi al
+    # massimo delle repliche HPA, più i job, resta almeno 30 sotto max_connections (riserva per
+    # l'operatore, la replica e il superuser). Verificato da tests/test_zone_architecture.py.
+    parameters:
+      max_connections: "200"
     synchronous:
       method: any
       number: 1

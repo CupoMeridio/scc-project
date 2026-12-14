@@ -1019,3 +1019,54 @@ def test_identity_store_restart_refuses_sessions_until_revocations_reloaded(
         assert clin_tc.get("/api/doctor/patients").status_code == 200
         clin_tc.cookies.set(saas_settings.COOKIE_NAME, revoked_cookie)
         assert clin_tc.get("/api/doctor/patients").status_code == 401  # revoca ricaricata da PostgreSQL
+
+
+def test_postgres_connection_budget_fits_max_connections():
+    """
+    Somma delle connessioni PostgreSQL possibili al massimo delle repliche (HPA, più il pod in
+    più del rolling update) e con tutti i job attivi insieme: deve restare almeno 30 sotto
+    max_connections, la riserva per l'operatore, la replica e il superuser. Senza budget,
+    sotto carico l'IAM e il servizio paziente esaurivano le connessioni ("too many clients").
+    """
+    import math
+    import yaml
+
+    from saas_app.config import SaasSettings
+
+    k8s = Path(__file__).resolve().parent.parent / "k8s"
+    docs = [d for f in sorted(k8s.glob("*.yaml")) for d in yaml.safe_load_all(f.read_text(encoding="utf-8")) if d]
+    hpa_max = {d["spec"]["scaleTargetRef"]["name"]: d["spec"]["maxReplicas"]
+               for d in docs if d.get("kind") == "HorizontalPodAutoscaler"}
+    pg = next(d for d in docs if d.get("apiVersion", "").startswith("postgresql.cnpg.io/")
+              and d.get("kind") == "Cluster" and d["metadata"]["name"] == "diabetes-pg")
+    max_connections = int(pg["spec"]["postgresql"]["parameters"]["max_connections"])
+
+    def pod_spec(doc):
+        if doc["kind"] == "CronJob":
+            return doc["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        return doc["spec"]["template"]["spec"]
+
+    budget = {}
+    for doc in docs:
+        if doc.get("kind") not in ("Deployment", "Job", "CronJob"):
+            continue
+        for c in pod_spec(doc)["containers"]:
+            env = {e["name"]: e.get("value") for e in c.get("env", [])}
+            if "DATABASE_URL" not in env:
+                continue
+            per_process = int(env.get("DB_POOL_SIZE") or SaasSettings.DB_POOL_SIZE) + int(
+                env.get("DB_MAX_OVERFLOW") or SaasSettings.DB_MAX_OVERFLOW)
+            argv = [str(a) for a in (c.get("command") or []) + (c.get("args") or [])]
+            processes = int(argv[argv.index("--workers") + 1]) if "--workers" in argv else 1
+            pods = 1
+            if doc["kind"] == "Deployment":
+                name = doc["metadata"]["name"]
+                replicas = hpa_max.get(name, doc["spec"].get("replicas", 1))
+                surge = (doc["spec"].get("strategy", {}).get("rollingUpdate", {}) or {}).get("maxSurge", "25%")
+                surge = math.ceil(replicas * int(surge[:-1]) / 100) if isinstance(surge, str) else int(surge)
+                pods = replicas + surge
+            budget[doc["metadata"]["name"]] = pods * processes * per_process
+
+    total = sum(budget.values())
+    assert {"diabetes-patient-api", "diabetes-iam-api", "diabetes-doctor-api"} <= budget.keys()
+    assert total <= max_connections - 30, f"budget {total} > {max_connections - 30}: {budget}"

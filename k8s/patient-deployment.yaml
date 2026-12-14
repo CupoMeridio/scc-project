@@ -91,6 +91,11 @@ spec:
                 configMapKeyRef:
                   name: iam-jwt-public
                   key: JWT_PUBLIC_KEY_PEM
+            # Connessioni PostgreSQL per processo (pool + overflow), dentro il budget di max_connections.
+            - name: DB_POOL_SIZE
+              value: "4"
+            - name: DB_MAX_OVERFLOW
+              value: "2"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

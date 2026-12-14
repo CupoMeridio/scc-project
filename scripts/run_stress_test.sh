@@ -180,12 +180,16 @@ elif [ "$TARGET_HOST" = "fullpath" ]; then
         echo "[-] Cookie ${COOKIE_NAME} non ricevuto dal login." >&2
         exit 1
     fi
+    # Pasti da 0 g, come lo SLA monitor: il percorso è lo stesso (gateway, servizio paziente,
+    # previsione, scrittura del pasto e dell'audit), ma i pasti non si sommano. Con un solo
+    # account, migliaia di pasti da 45 g in pochi secondi supererebbero l'intervallo di
+    # carboidrati del modello e verrebbero rifiutati (422 CARB_LOAD_OUT_OF_RANGE).
     TMP_LUA=$(mktemp --suffix=.lua)
     cat > "$TMP_LUA" <<EOF
 wrk.method = "POST"
 wrk.headers["Content-Type"] = "application/json"
 wrk.headers["Cookie"] = "${COOKIE_NAME}=${COOKIE_VAL}"
-wrk.body = '{"carbs_g":45.0}'
+wrk.body = '{"carbs_g":0.0}'
 EOF
     LUA_SCRIPT="$TMP_LUA"
     WRK_URL="https://localhost/api/patient/meals"
@@ -333,7 +337,15 @@ if [ -z "$NON_2XX" ]; then NON_2XX="0"; fi
 TOTAL_REQ=$(grep "requests in" "$TMP_OUTPUT" | awk '{print $1}' || true)
 if [ -z "$TOTAL_REQ" ] || [ "$TOTAL_REQ" -eq 0 ]; then TOTAL_REQ="1"; fi
 
-ERROR_PERCENT=$(awk -v err="$NON_2XX" -v tot="$TOTAL_REQ" 'BEGIN { printf "%.2f", (err/tot)*100 }')
+# Errori di socket (connessione, lettura, scrittura, timeout di 2 s di wrk): richieste senza
+# risposta valida, che contano come errori. Le richieste in timeout non sono tra quelle
+# completate, quindi si aggiungono anche al totale.
+read -r SOCK_CONNECT SOCK_READ SOCK_WRITE SOCK_TIMEOUT < <(
+    grep "Socket errors:" "$TMP_OUTPUT" | sed -E 's/.*connect ([0-9]+), read ([0-9]+), write ([0-9]+), timeout ([0-9]+).*/\1 \2 \3 \4/' || true) || true
+SOCK_CONNECT=${SOCK_CONNECT:-0}; SOCK_READ=${SOCK_READ:-0}; SOCK_WRITE=${SOCK_WRITE:-0}; SOCK_TIMEOUT=${SOCK_TIMEOUT:-0}
+ERRORS=$((NON_2XX + SOCK_CONNECT + SOCK_READ + SOCK_WRITE + SOCK_TIMEOUT))
+TOTAL_REQ=$((TOTAL_REQ + SOCK_CONNECT + SOCK_TIMEOUT))
+ERROR_PERCENT=$(awk -v err="$ERRORS" -v tot="$TOTAL_REQ" 'BEGIN { printf "%.2f", (err/tot)*100 }')
 rm -f "$TMP_OUTPUT"
 
 SLA_PASSED=1

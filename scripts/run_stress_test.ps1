@@ -127,7 +127,15 @@ try {
     $totalReq = 1
     if ($fullText -match "([0-9]+)\s+requests in") { $totalReq = [int]$Matches[1] }
 
-    $errorPct = ($non2xx / $totalReq) * 100.0
+    # Errori di socket (connessione, lettura, scrittura, timeout di 2 s di wrk) contano come
+    # errori; le richieste in timeout non sono tra quelle completate e si aggiungono al totale.
+    $sock = @(0, 0, 0, 0)
+    if ($fullText -match "Socket errors: connect ([0-9]+), read ([0-9]+), write ([0-9]+), timeout ([0-9]+)") {
+        $sock = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], [int]$Matches[4])
+    }
+    $errors = $non2xx + ($sock | Measure-Object -Sum).Sum
+    $totalReq = $totalReq + $sock[0] + $sock[3]
+    $errorPct = ($errors / $totalReq) * 100.0
 
     Write-Host "`n==========================================================" -ForegroundColor Cyan
     Write-Host " REPORT DI CONVALIDA SERVICE LEVEL AGREEMENT (SLA) " -ForegroundColor Cyan

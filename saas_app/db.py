@@ -31,8 +31,9 @@ def build_engine(database_url: str):
     return create_engine(
         database_url,
         pool_pre_ping=True,
-        pool_size=10,
-        max_overflow=20,
+        pool_size=saas_settings.DB_POOL_SIZE,
+        max_overflow=saas_settings.DB_MAX_OVERFLOW,
+        pool_timeout=saas_settings.DB_POOL_TIMEOUT,
     )
 
 

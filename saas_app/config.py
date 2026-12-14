@@ -31,6 +31,14 @@ class SaasSettings:
         "DATABASE_URL",
         "sqlite:///./saas_local.db",
     )
+    # Connessioni PostgreSQL per processo: pool + overflow. Ogni servizio le dimensiona nel suo
+    # manifest perché la somma al massimo delle repliche (HPA) resti sotto max_connections
+    # (k8s/postgres-ha.yaml, verificato da tests/test_zone_architecture.py). Oltre il pool le
+    # richieste attendono una connessione libera fino a DB_POOL_TIMEOUT secondi, invece di
+    # far fallire PostgreSQL con "too many clients".
+    DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "2"))
+    DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "1"))
+    DB_POOL_TIMEOUT: int = int(os.getenv("DB_POOL_TIMEOUT", "10"))
 
     # Firma asimmetrica EdDSA (Ed25519): chiave privata SOLO in IAM; chiave pubblica nei servizi
     # per verifica locale senza chiamate HTTP verso IAM ad ogni richiesta (V1).
