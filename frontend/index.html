@@ -24,6 +24,15 @@
         <button type="submit" class="btn btn-primary btn-block">Accedi</button>
       </form>
 
+      <form id="totpForm" class="hidden">
+        <p class="muted">Inserisci il codice a 6 cifre mostrato dall'app di autenticazione.</p>
+        <div class="form-row">
+          <label for="totpCode">Codice di verifica</label>
+          <input id="totpCode" name="totpCode" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="123456" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Verifica</button>
+      </form>
+
       <div id="loginError" class="banner banner-red hidden"></div>
     </div>
   </div>

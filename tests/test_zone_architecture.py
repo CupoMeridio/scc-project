@@ -85,6 +85,8 @@ def isolated_db(tmp_path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(saas_settings, "JWT_PRIVATE_KEY_PEM", priv_pem)
     monkeypatch.setattr(saas_settings, "JWT_PUBLIC_KEY_PEM", pub_pem)
     monkeypatch.setattr(saas_settings, "IAM_PROVISION_TOKEN", "p" * 40)
+    monkeypatch.setattr(saas_settings, "TOTP_ENCRYPTION_KEY", "ab" * 32)
+    monkeypatch.setattr(saas_settings, "TOTP_REQUIRED_ROLES", frozenset())
     monkeypatch.setattr(saas_settings, "DATABASE_URL", f"sqlite:///{db_file}")
     saas_settings.validate_security_secrets(require_jwt=True)
     reset_rate_limiters()
@@ -166,6 +168,11 @@ def test_service_mode_router_isolation(isolated_db):
     iam_cfg.JWT_PRIVATE_KEY_PEM = priv_pem
     iam_cfg.JWT_PUBLIC_KEY_PEM = pub_pem
     iam_cfg.IAM_PROVISION_TOKEN = "x" * 32
+    # ...e la chiave AES-256 dei segreti TOTP.
+    iam_cfg.TOTP_ENCRYPTION_KEY = ""
+    with pytest.raises(RuntimeError, match="TOTP_ENCRYPTION_KEY"):
+        iam_cfg.validate_security_secrets(require_jwt=True)
+    iam_cfg.TOTP_ENCRYPTION_KEY = "ab" * 32
     iam_cfg.validate_security_secrets(require_jwt=True)
 
 

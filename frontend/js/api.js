@@ -6,11 +6,21 @@ const ROLE_HOME = {
 };
 
 const CHANGE_PASSWORD_PAGE = "/change-password.html";
+const MFA_PAGE = "/mfa.html";
 
-/** Reindirizza al cambio password se l'account ha una password iniziale temporanea. */
+/**
+ * Passi in sospeso dell'account, in ordine: cambio della password temporanea, poi
+ * attivazione del secondo fattore (obbligatorio per medici e responsabile del centro).
+ */
 function redirectIfPasswordChangeRequired(user) {
-  if (user && user.must_change_password && window.location.pathname !== CHANGE_PASSWORD_PAGE) {
+  if (!user) return false;
+  const here = window.location.pathname;
+  if (user.must_change_password && here !== CHANGE_PASSWORD_PAGE) {
     window.location.href = CHANGE_PASSWORD_PAGE;
+    return true;
+  }
+  if (!user.must_change_password && user.mfa_setup_required && here !== MFA_PAGE) {
+    window.location.href = MFA_PAGE;
     return true;
   }
   return false;
@@ -47,10 +57,15 @@ function refreshSession() {
   return refreshInFlight;
 }
 
+/** Login e rinnovo rispondono 401 per credenziali o sessione non valide: niente rinnovo. */
+function isLoginCall(path) {
+  return path.startsWith("/api/auth/login") || path === "/api/auth/refresh";
+}
+
 /** fetch con la sessione: su 401 rinnova una volta e ripete la richiesta. */
 async function fetchWithSession(path, init) {
   const res = await fetch(path, { ...init, credentials: "same-origin" });
-  if (res.status !== 401) return res;
+  if (res.status !== 401 || isLoginCall(path)) return res;
   if (!(await refreshSession())) return res;
   return fetch(path, { ...init, credentials: "same-origin" });
 }
@@ -85,7 +100,7 @@ async function apiFetch(path, options = {}) {
     ...(options.headers || {}),
   };
   const res = await fetchWithSession(path, { ...options, headers });
-  if (res.status === 401) {
+  if (res.status === 401 && !isLoginCall(path)) {
     window.location.href = "/index.html";
     throw new Error("Sessione non autenticata o scaduta");
   }
@@ -94,6 +109,10 @@ async function apiFetch(path, options = {}) {
   if (res.status === 403 && data.detail && data.detail.code === "PASSWORD_CHANGE_REQUIRED") {
     window.location.href = CHANGE_PASSWORD_PAGE;
     throw new Error("È necessario cambiare la password prima di continuare.");
+  }
+  if (res.status === 403 && data.detail && data.detail.code === "MFA_SETUP_REQUIRED") {
+    window.location.href = MFA_PAGE;
+    throw new Error("Attiva il secondo fattore prima di continuare.");
   }
   if (!res.ok) {
     const detail = data.detail;

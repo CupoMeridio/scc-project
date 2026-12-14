@@ -340,6 +340,8 @@ Ensure-Secret "iam-secrets" "generic" @(
     "--from-literal=JWT_PRIVATE_KEY_PEM=$jwtPriv",
     "--from-literal=IAM_PROVISION_TOKEN=$provisionToken",
     "--from-literal=REDIS_URL=rediss://:${redisPass}@redis-service:6379/0")
+# Chiave AES-256 dei segreti TOTP: Secret a parte, montato solo nell'IAM.
+Ensure-Secret "iam-totp-key" "generic" @("--from-literal=TOTP_ENCRYPTION_KEY=$(New-RandomHex -Bytes 32)")
 Ensure-Secret "clinical-secrets" "generic" @(
     "--from-literal=DATABASE_URL=postgresql+psycopg://saas_clinical:${clinicalPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
     "--from-literal=IAM_PROVISION_TOKEN=$provisionToken",

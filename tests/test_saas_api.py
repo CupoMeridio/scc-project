@@ -57,6 +57,9 @@ def saas_env(tmp_path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(saas_settings, "JWT_PRIVATE_KEY_PEM", priv_pem)
     monkeypatch.setattr(saas_settings, "JWT_PUBLIC_KEY_PEM", pub_pem)
     monkeypatch.setattr(saas_settings, "IAM_PROVISION_TOKEN", "p" * 40)
+    monkeypatch.setattr(saas_settings, "TOTP_ENCRYPTION_KEY", "ab" * 32)
+    # Secondo fattore obbligatorio verificato nel suo test; altrove i ruoli entrano con la password.
+    monkeypatch.setattr(saas_settings, "TOTP_REQUIRED_ROLES", frozenset())
     monkeypatch.setattr(saas_settings, "DATABASE_URL", f"sqlite:///{db_file}")
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
     saas_settings.validate_security_secrets()
@@ -1664,3 +1667,83 @@ def test_refresh_tokens_rotate_once_and_reuse_closes_session(saas_env):
     assert phone.get("/api/auth/me").status_code == 401
     assert phone.post("/api/auth/refresh").status_code == 401
     assert laptop.post("/api/auth/refresh").status_code == 200
+
+
+def test_totp_required_for_staff_optional_for_patients(saas_env, monkeypatch):
+    """TOTP: obbligatorio per medico e responsabile, codice monouso, login in due passi."""
+    import pyotp
+
+    from saas_app import auth as saas_auth
+    from saas_app.models import User
+
+    monkeypatch.setattr(saas_settings, "TOTP_REQUIRED_ROLES", frozenset({"doctor", "manager"}))
+    app, SessionLocal, _, _ = saas_env
+    reset_rate_limiters()
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(saas_auth.time, "time", lambda: clock["now"])
+
+    def code_at(secret: str, offset_steps: int = 0) -> str:
+        return pyotp.TOTP(secret).at(clock["now"] + offset_steps * 30)
+
+    # Il medico senza secondo fattore entra, ma raggiunge solo l'attivazione.
+    doctor = _login_client(app, "dr.bianchi", "TestDoctor-2026!")
+    me = doctor.get("/api/auth/me").json()
+    assert me["mfa_setup_required"] is True and me["totp_enabled"] is False
+    blocked = doctor.get("/api/doctor/patients")
+    assert blocked.status_code == 403 and blocked.json()["detail"]["code"] == "MFA_SETUP_REQUIRED"
+
+    setup = doctor.post("/api/auth/totp/setup")
+    assert setup.status_code == 200
+    body = setup.json()
+    assert body["qr_svg_data_uri"].startswith("data:image/svg+xml")
+    secret = pyotp.parse_uri(body["otpauth_uri"]).secret
+    with SessionLocal() as db:
+        stored = db.query(User).filter(User.username == "dr.bianchi").one().totp_secret_enc
+    assert stored.startswith("v1:") and secret not in stored  # cifrato, non in chiaro
+
+    assert doctor.post("/api/auth/totp/activate", json={"code": "000000"}).status_code == 422
+    assert doctor.post("/api/auth/totp/activate", json={"code": code_at(secret)}).status_code == 200
+    assert doctor.get("/api/doctor/patients").status_code == 200
+    assert doctor.post("/api/auth/totp/setup").status_code == 409  # non si sostituisce da una sessione
+    assert doctor.post(
+        "/api/auth/totp/disable", json={"password": "TestDoctor-2026!", "code": code_at(secret, 1)}
+    ).status_code == 403  # obbligatorio per il medico
+
+    # Login in due passi: la password da sola non apre la sessione.
+    clock["now"] += 60
+    fresh = TestClient(app)
+    first = fresh.post("/api/auth/login", json={"username": "dr.bianchi", "password": "TestDoctor-2026!"})
+    assert first.status_code == 200 and first.json()["mfa_required"] is True
+    assert saas_settings.COOKIE_NAME not in fresh.cookies
+    mfa_cookie = fresh.cookies.get(saas_settings.MFA_COOKIE_NAME)
+    # Il cookie del primo passo non vale come sessione.
+    assert TestClient(app, cookies={saas_settings.COOKIE_NAME: mfa_cookie}).get("/api/auth/me").status_code == 401
+    assert fresh.post("/api/auth/login/totp", json={"code": "123456"}).status_code == 401
+    code = code_at(secret)
+    ok = fresh.post("/api/auth/login/totp", json={"code": code})
+    assert ok.status_code == 200 and ok.json()["user"]["username"] == "dr.bianchi"
+    assert fresh.get("/api/doctor/patients").status_code == 200
+
+    # Lo stesso codice non vale una seconda volta (replay).
+    again = TestClient(app)
+    assert again.post("/api/auth/login", json={"username": "dr.bianchi", "password": "TestDoctor-2026!"}).json()["mfa_required"]
+    assert again.post("/api/auth/login/totp", json={"code": code}).status_code == 401
+    # Senza il primo passo il codice non basta.
+    assert TestClient(app).post("/api/auth/login/totp", json={"code": code_at(secret, 1)}).status_code == 401
+
+    # Paziente: facoltativo, attivabile e disattivabile con password e codice.
+    patient = _login_client(app, "patient_591", "TestPatient-2026!")
+    patient.post(
+        "/api/auth/change-password",
+        json={"old_password": "TestPatient-2026!", "new_password": "PazienteNuova-2026!"},
+    )
+    assert patient.get("/api/auth/me").json()["mfa_setup_required"] is False
+    p_secret = pyotp.parse_uri(patient.post("/api/auth/totp/setup").json()["otpauth_uri"]).secret
+    assert patient.post("/api/auth/totp/activate", json={"code": code_at(p_secret)}).status_code == 200
+    assert patient.post(
+        "/api/auth/totp/disable", json={"password": "sbagliata", "code": code_at(p_secret, 1)}
+    ).status_code == 401
+    assert patient.post(
+        "/api/auth/totp/disable", json={"password": "PazienteNuova-2026!", "code": code_at(p_secret, 1)}
+    ).status_code == 200
+    assert patient.get("/api/auth/me").json()["totp_enabled"] is False

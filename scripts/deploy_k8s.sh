@@ -302,6 +302,11 @@ ensure_secret iam-secrets generic \
   --from-literal=IAM_PROVISION_TOKEN="$PROVISION_TOKEN" \
   --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0"
 
+# Chiave AES-256 dei segreti TOTP: Secret a parte, montato solo nell'IAM. Se andasse
+# persa, medici e responsabili dovrebbero riattivare il secondo fattore.
+ensure_secret iam-totp-key generic \
+  --from-literal=TOTP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+
 ensure_secret clinical-secrets generic \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_clinical:${CLINICAL_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
   --from-literal=IAM_PROVISION_TOKEN="$PROVISION_TOKEN" \

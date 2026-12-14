@@ -41,11 +41,34 @@ class UserInfo(BaseModel):
     role: Literal["patient", "doctor", "manager"]
     patient_code: Optional[str] = None
     must_change_password: bool = False
+    totp_enabled: bool = False
+    mfa_setup_required: bool = False
 
 
 class TokenResponse(BaseModel):
-    expires_in_minutes: int
-    user: UserInfo
+    """Login completo (user presente) oppure in attesa del codice TOTP (mfa_required)."""
+
+    mfa_required: bool = False
+    expires_in_minutes: Optional[int] = None
+    user: Optional[UserInfo] = None
+
+
+class TotpCodeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(..., pattern=r"^\d{6}$")
+
+
+class TotpDisableRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(..., min_length=1, max_length=128)
+    code: str = Field(..., pattern=r"^\d{6}$")
+
+
+class TotpSetupResponse(BaseModel):
+    otpauth_uri: str
+    qr_svg_data_uri: str
 
 
 class MealDeclareRequest(BaseModel):

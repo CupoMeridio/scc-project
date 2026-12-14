@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     Float,
@@ -47,6 +48,10 @@ class User(Base):
     status: Mapped[str] = mapped_column(String(16), default="active", nullable=False)
     provision_key: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    # Secondo fattore TOTP: segreto cifrato con la chiave che ha solo l'IAM.
+    totp_secret_enc: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    totp_last_step: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
 
     patient_profile: Mapped[Optional["Patient"]] = relationship(
         "Patient",

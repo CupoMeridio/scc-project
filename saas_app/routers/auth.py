@@ -16,9 +16,11 @@ from sqlalchemy.orm import Session
 from saas_app import repositories as repo
 from saas_app.auth import (
     add_audit_event,
+    begin_totp_enrollment,
     close_all_sessions,
     close_session,
     create_known_browser_token,
+    create_mfa_pending_token,
     decode_token_locally,
     _DUMMY_PASSWORD_HASH,
     _extract_raw_token,
@@ -29,19 +31,31 @@ from saas_app.auth import (
     is_known_browser,
     IssuedSession,
     login_rate_limiter,
+    MFA_PENDING_MINUTES,
+    mfa_setup_required,
     password_needs_rehash,
     password_version,
     publish_revocations,
     publish_revoked_pwdv,
+    read_mfa_pending_token,
     rotate_refresh_token,
     start_session,
     verify_local_user_from_token,
     verify_password,
+    verify_totp_code,
 )
 from saas_app.config import saas_settings
 from saas_app.db import get_db
 from saas_app.models import User
-from saas_app.schemas import ChangePasswordRequest, LoginRequest, TokenResponse, UserInfo
+from saas_app.schemas import (
+    ChangePasswordRequest,
+    LoginRequest,
+    TokenResponse,
+    TotpCodeRequest,
+    TotpDisableRequest,
+    TotpSetupResponse,
+    UserInfo,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication & IAM"])
 
@@ -62,6 +76,8 @@ def _build_user_info(db: Session, user: User) -> UserInfo:
         role=user.role,  # type: ignore[arg-type]
         patient_code=patient_code,
         must_change_password=user.must_change_password,
+        totp_enabled=user.totp_enabled,
+        mfa_setup_required=mfa_setup_required(user),
     )
 
 
@@ -127,7 +143,6 @@ def login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Credenziali non valide.",
         )
-    failed_login_tracker.record_success(username)
     if password_needs_rehash(user.password_hash):
         # Hash bcrypt (o Argon2id con parametri superati) riscritto in Argon2id.
         user.password_hash = hash_password(payload.password)
@@ -144,6 +159,19 @@ def login(
             detail="Account disattivato. Contatta l'amministratore.",
         )
 
+    if user.totp_enabled:
+        # Password corretta: la sessione parte solo dopo il codice TOTP. Il contatore dei
+        # tentativi falliti non si azzera ancora, altrimenti chi conosce la password
+        # potrebbe provare codici senza ritardo.
+        db.commit()
+        _set_cookie(response, saas_settings.MFA_COOKIE_NAME, create_mfa_pending_token(user), MFA_PENDING_MINUTES * 60)
+        return TokenResponse(mfa_required=True)
+
+    return _complete_login(db, user, request, response)
+
+
+def _complete_login(db: Session, user: User, request: Request, response: Response) -> TokenResponse:
+    failed_login_tracker.record_success(user.username)
     issued = start_session(db, user)
     add_audit_event(db, user, "LOGIN", getattr(request.state, "request_id", "unknown"))
     db.commit()
@@ -154,6 +182,90 @@ def login(
         expires_in_minutes=saas_settings.JWT_EXPIRE_MINUTES,
         user=_build_user_info(db, user),
     )
+
+
+@router.post("/login/totp", response_model=TokenResponse)
+def login_totp(
+    payload: TotpCodeRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    """Secondo passo del login: il codice TOTP, con il cookie lasciato dal primo passo."""
+    login_rate_limiter.check_and_record(f"ip:{_client_ip(request)}")
+    user_id, pwdv = read_mfa_pending_token(request.cookies.get(saas_settings.MFA_COOKIE_NAME))
+    user = db.get(User, user_id)
+    if user is None or not user.is_active or user.status != "active" or password_version(user.password_hash) != pwdv:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Accesso scaduto: inserisci di nuovo la password.")
+    known_browser = is_known_browser(request.cookies.get(saas_settings.KNOWN_BROWSER_COOKIE_NAME), user.username)
+    failed_login_tracker.check(user.username, known_browser)
+    if not verify_totp_code(user, payload.code):
+        failed_login_tracker.record_failure(user.username)
+        add_audit_event(db, user, "TOTP_FAILED", getattr(request.state, "request_id", "unknown"))
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Codice non valido.")
+    response.delete_cookie(key=saas_settings.MFA_COOKIE_NAME, path="/", httponly=True,
+                           secure=saas_settings.COOKIE_SECURE, samesite="strict")
+    return _complete_login(db, user, request, response)
+
+
+@router.post("/totp/setup", response_model=TotpSetupResponse)
+def totp_setup(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TotpSetupResponse:
+    """Nuovo segreto TOTP, mostrato una sola volta come QR; diventa attivo con /totp/activate."""
+    uri, qr = begin_totp_enrollment(current_user)
+    add_audit_event(db, current_user, "TOTP_SETUP_STARTED", getattr(request.state, "request_id", "unknown"))
+    db.commit()
+    return TotpSetupResponse(otpauth_uri=uri, qr_svg_data_uri=qr)
+
+
+@router.post("/totp/activate")
+def totp_activate(
+    payload: TotpCodeRequest,
+    request: Request,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Primo codice corretto: il secondo fattore è attivo e la sessione riparte senza blocchi."""
+    if current_user.totp_enabled:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Secondo fattore già attivo.")
+    if not verify_totp_code(current_user, payload.code):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Codice non valido: riprova.")
+    current_user.totp_enabled = True
+    # Le altre sessioni sono nate senza secondo fattore: si chiudono tutte, ne parte una nuova qui.
+    revoked = close_all_sessions(db, current_user.id)
+    issued = start_session(db, current_user)
+    add_audit_event(db, current_user, "TOTP_ENABLED", getattr(request.state, "request_id", "unknown"))
+    db.commit()
+    publish_revocations(revoked)
+    _set_session_cookies(response, issued)
+    return {"status": "totp_enabled"}
+
+
+@router.post("/totp/disable")
+def totp_disable(
+    payload: TotpDisableRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Solo dove il secondo fattore è facoltativo (pazienti), con password e codice."""
+    if current_user.role in saas_settings.TOTP_REQUIRED_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Il secondo fattore è obbligatorio per questo ruolo.")
+    if not current_user.totp_enabled:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Secondo fattore non attivo.")
+    if not verify_password(payload.password, current_user.password_hash) or not verify_totp_code(current_user, payload.code):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Password o codice non validi.")
+    current_user.totp_enabled = False
+    current_user.totp_secret_enc = None
+    current_user.totp_last_step = None
+    add_audit_event(db, current_user, "TOTP_DISABLED", getattr(request.state, "request_id", "unknown"))
+    db.commit()
+    return {"status": "totp_disabled"}
 
 
 @router.post("/change-password")

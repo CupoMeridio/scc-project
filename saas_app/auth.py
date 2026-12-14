@@ -3,9 +3,13 @@ FILE: saas_app/auth.py
 RUOLO: IAM (cookie HttpOnly + JWT EdDSA Ed25519 con JTI/revoca Redis in sola lettura, rate limiter, RBAC, audit).
 """
 
+import base64
 import contextlib
 import hashlib
+import hmac
 import logging
+import os
+import re
 import secrets
 import threading
 import time
@@ -19,9 +23,12 @@ import bcrypt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 import jwt
+import pyotp
 import redis
+import segno
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -459,6 +466,125 @@ _PASSWORD_CHANGE_ALLOWED_PATHS = frozenset({
 })
 
 
+# Finché un medico o il responsabile non attiva il secondo fattore, l'account raggiunge solo
+# le pagine per attivarlo (e per cambiare la password temporanea).
+_MFA_SETUP_ALLOWED_PATHS = _PASSWORD_CHANGE_ALLOWED_PATHS | {
+    "/api/auth/totp/setup",
+    "/api/auth/totp/activate",
+}
+
+
+def _enforce_pending_steps(must_change_password: bool, mfa_setup: bool, request_path: str) -> None:
+    """Prima il cambio della password temporanea, poi l'attivazione del secondo fattore."""
+    if must_change_password and request_path not in _PASSWORD_CHANGE_ALLOWED_PATHS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "PASSWORD_CHANGE_REQUIRED",
+                "message": "È necessario cambiare la password prima di continuare.",
+            },
+        )
+    if mfa_setup and request_path not in _MFA_SETUP_ALLOWED_PATHS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "MFA_SETUP_REQUIRED",
+                "message": "Attiva il secondo fattore (TOTP) prima di continuare.",
+            },
+        )
+
+
+def mfa_setup_required(user: User) -> bool:
+    return user.role in saas_settings.TOTP_REQUIRED_ROLES and not user.totp_enabled
+
+
+# -----------------------------------------------------------------------------
+# Secondo fattore TOTP (RFC 6238): segreto cifrato AES-256-GCM, codice usabile una volta
+# -----------------------------------------------------------------------------
+TOTP_STEP_SECONDS = 30
+TOTP_ISSUER = "SCC Glicemia"
+MFA_PENDING_MINUTES = 5
+
+
+def _totp_cipher() -> AESGCM:
+    key = saas_settings.TOTP_ENCRYPTION_KEY
+    if len(key) != 64:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Secondo fattore non configurato.")
+    return AESGCM(bytes.fromhex(key))
+
+
+def _encrypt_totp_secret(secret: str, user_id: int) -> str:
+    # Il dato associato lega il segreto all'utente: copiato su un'altra riga non si decifra.
+    nonce = os.urandom(12)
+    sealed = _totp_cipher().encrypt(nonce, secret.encode("ascii"), f"totp:{user_id}".encode("ascii"))
+    return "v1:" + base64.urlsafe_b64encode(nonce + sealed).decode("ascii")
+
+
+def _decrypt_totp_secret(stored: str, user_id: int) -> str:
+    raw = base64.urlsafe_b64decode(stored.removeprefix("v1:"))
+    return _totp_cipher().decrypt(raw[:12], raw[12:], f"totp:{user_id}".encode("ascii")).decode("ascii")
+
+
+def begin_totp_enrollment(user: User) -> Tuple[str, str]:
+    """
+    Nuovo segreto, salvato cifrato e non ancora attivo: restituisce l'URI otpauth e il QR
+    (SVG in data URI), mostrati una sola volta. Con il secondo fattore già attivo si rifiuta,
+    così una sessione rubata non può sostituirlo.
+    """
+    if user.totp_enabled:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Secondo fattore già attivo.")
+    secret = pyotp.random_base32(32)
+    user.totp_secret_enc = _encrypt_totp_secret(secret, user.id)
+    user.totp_last_step = None
+    uri = pyotp.TOTP(secret).provisioning_uri(name=user.username, issuer_name=TOTP_ISSUER)
+    return uri, segno.make(uri, error="m").svg_data_uri(scale=5)
+
+
+def verify_totp_code(user: User, code: str) -> bool:
+    """
+    Codice del passo corrente o di quelli adiacenti (orologio del telefono sfasato di 30 s).
+    Il passo accettato viene salvato: lo stesso codice, o uno precedente, non vale di nuovo.
+    """
+    if not user.totp_secret_enc or not re.fullmatch(r"\d{6}", code or ""):
+        return False
+    totp = pyotp.TOTP(_decrypt_totp_secret(user.totp_secret_enc, user.id))
+    current = int(time.time()) // TOTP_STEP_SECONDS
+    for step in (current - 1, current, current + 1):
+        if user.totp_last_step is not None and step <= user.totp_last_step:
+            continue
+        if hmac.compare_digest(totp.at(step * TOTP_STEP_SECONDS), code):
+            user.totp_last_step = step
+            return True
+    return False
+
+
+def create_mfa_pending_token(user: User) -> str:
+    """Cookie breve tra password e codice: dice solo chi ha superato il primo fattore."""
+    now = datetime.now(timezone.utc)
+    payload = {
+        "typ": "mfa_pending",
+        "sub": str(user.id),
+        "pwdv": password_version(user.password_hash),
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=MFA_PENDING_MINUTES)).timestamp()),
+    }
+    return jwt.encode(payload, _get_jwt_private_key(), algorithm=_JWT_ALGORITHM)
+
+
+def read_mfa_pending_token(raw: Optional[str]) -> Tuple[int, str]:
+    """(id utente, impronta della password) dal cookie; 401 se assente, scaduto o alterato."""
+    try:
+        payload = jwt.decode(raw or "", _get_jwt_public_key(), algorithms=[_JWT_ALGORITHM])
+        if payload.get("typ") != "mfa_pending":
+            raise ValueError("tipo errato")
+        return int(payload["sub"]), str(payload["pwdv"])
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Accesso scaduto: inserisci di nuovo la password.",
+        ) from None
+
+
 def password_version(password_hash: str) -> str:
     """Impronta non sensibile dell'hash password: cambia ad ogni cambio password."""
     return hashlib.sha256(password_hash.encode("utf-8")).hexdigest()[:16]
@@ -474,6 +600,7 @@ def create_access_token(user: User, session_id: Optional[str] = None) -> Tuple[s
         "username": user.username,
         "role": user.role,
         "mcp": bool(user.must_change_password),
+        "mfs": mfa_setup_required(user),
         "pwdv": password_version(user.password_hash),
         "iat": int(now.timestamp()),
         "exp": int(expires_at.timestamp()),
@@ -651,6 +778,9 @@ def decode_token_locally(raw_token: str, db: Optional[Session] = None) -> dict:
         jti = payload.get("jti")
         if not jti or not payload.get("sub") or not payload.get("role"):
             raise ValueError("Missing claims")
+        if "typ" in payload:
+            # Cookie del browser noto o di login a metà: firmati con la stessa chiave, non sono sessioni.
+            raise ValueError("Not an access token")
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -672,14 +802,7 @@ def verify_stateless_principal(raw_token: str, request_path: str) -> Authenticat
     """Verifica autonoma nei pod clinical/manager: nessuna chiamata HTTP all'IAM (V1)."""
     payload = decode_token_locally(raw_token, db=None)
     must_change = bool(payload.get("mcp", False))
-    if must_change and request_path not in _PASSWORD_CHANGE_ALLOWED_PATHS:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "code": "PASSWORD_CHANGE_REQUIRED",
-                "message": "È necessario cambiare la password prima di continuare.",
-            },
-        )
+    _enforce_pending_steps(must_change, bool(payload.get("mfs", False)), request_path)
     return AuthenticatedUser(
         id=int(payload["sub"]),
         username=str(payload["username"]),
@@ -710,14 +833,7 @@ def verify_local_user_from_token(raw_token: str, request_path: str, db: Session)
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Sessione non più valida. Effettua di nuovo il login.",
         )
-    if user.must_change_password and request_path not in _PASSWORD_CHANGE_ALLOWED_PATHS:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "code": "PASSWORD_CHANGE_REQUIRED",
-                "message": "È necessario cambiare la password prima di continuare.",
-            },
-        )
+    _enforce_pending_steps(user.must_change_password, mfa_setup_required(user), request_path)
     return user
 
 

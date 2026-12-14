@@ -4,6 +4,7 @@ RUOLO: Configurazione 12-Factor con isolamento per zona (SERVICE_MODE), JWT EdDS
 """
 
 import os
+import re
 
 
 _INSECURE_DEFAULTS = {
@@ -48,6 +49,14 @@ class SaasSettings:
     # sui tentativi falliti, così chi indovina password non blocca l'utente legittimo.
     KNOWN_BROWSER_COOKIE_NAME: str = os.getenv("KNOWN_BROWSER_COOKIE_NAME", "__Host-scc_known")
     REFRESH_COOKIE_NAME: str = os.getenv("REFRESH_COOKIE_NAME", "__Host-scc_refresh")
+    # Login a due passi: dopo la password, un cookie breve attende il codice TOTP.
+    MFA_COOKIE_NAME: str = os.getenv("MFA_COOKIE_NAME", "__Host-scc_mfa")
+    # Chiave AES-256 (64 caratteri esadecimali) dei segreti TOTP: solo nell'IAM.
+    TOTP_ENCRYPTION_KEY: str = os.getenv("TOTP_ENCRYPTION_KEY", "")
+    # Ruoli per cui il secondo fattore è obbligatorio; per i pazienti è facoltativo.
+    TOTP_REQUIRED_ROLES: frozenset = frozenset(
+        r.strip() for r in os.getenv("TOTP_REQUIRED_ROLES", "doctor,manager").split(",") if r.strip()
+    )
     COOKIE_SECURE: bool = os.getenv(
         "COOKIE_SECURE",
         "false" if SAAS_ENV in ("test", "dev") else "true",
@@ -142,6 +151,9 @@ class SaasSettings:
             raise RuntimeError(
                 "[FAIL-CLOSED] IAM_PROVISION_TOKEN mancante, insicuro o inferiore a 32 caratteri."
             )
+
+        if self.SERVICE_MODE in ("all", "iam") and not re.fullmatch(r"[0-9a-fA-F]{64}", self.TOTP_ENCRYPTION_KEY):
+            raise RuntimeError("[FAIL-CLOSED] TOTP_ENCRYPTION_KEY mancante o diversa da 32 byte esadecimali.")
 
 
 saas_settings = SaasSettings()

@@ -90,6 +90,11 @@ spec:
                 secretKeyRef:
                   name: iam-secrets
                   key: JWT_PRIVATE_KEY_PEM
+            - name: TOTP_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: iam-totp-key
+                  key: TOTP_ENCRYPTION_KEY
             - name: JWT_PUBLIC_KEY_PEM
               valueFrom:
                 configMapKeyRef:
