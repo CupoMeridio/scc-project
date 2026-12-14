@@ -44,8 +44,8 @@ from app.schemas import (
     HealthResponse,
     MetricsResponse,
     RISK_METADATA,
-    CLASS_BINS
 )
+from common import classify_glucose, mmol_to_mgdl
 
 # -----------------------------------------------------------------------------
 # CONFIGURAZIONE DEI LOG STRUTTURATI
@@ -434,23 +434,6 @@ def get_service_metrics() -> MetricsResponse:
 # -----------------------------------------------------------------------------
 # FUNZIONI AUSILIARIE DI PRE-PROCESSING E CLASSIFICAZIONE CLINICA
 # -----------------------------------------------------------------------------
-def compute_discrete_risk_class(glucose_mmol: float) -> int:
-    """
-    Determina la classe di rischio clinico (1..7) in base alle soglie internazionali:
-    - 1: [0.0, 3.0)  -> Ipoglicemia Severa
-    - 2: [3.0, 3.9)  -> Ipoglicemia Lieve
-    - 3: [3.9, 5.0)  -> Pre-target Basso
-    - 4: [5.0, 7.8)  -> Target Ottimale (Euglicemia)
-    - 5: [7.8, 10.0) -> Sopra Target
-    - 6: [10.0, 13.9) -> Iperglicemia Elevata
-    - 7: [>= 13.9)   -> Iperglicemia Grave
-    """
-    for i in range(len(CLASS_BINS) - 1):
-        if CLASS_BINS[i] <= glucose_mmol < CLASS_BINS[i + 1]:
-            return i + 1
-    return 7
-
-
 def prepare_model_inputs(payload: PredictionRequest) -> Tuple[np.ndarray, np.ndarray]:
     """
     Trasforma il payload validato nei tensori NumPy normalizzati attesi da ONNX.
@@ -535,11 +518,11 @@ def predict(payload: PredictionRequest, request: Request) -> PredictionResponse:
         # effettiva tra il forecast clampato e il valore corrente
         effective_delta_mmol = clamped_forecast_mmol - current_glucose_mmol
 
-        current_glucose_mg_dl = current_glucose_mmol * 18.018
-        forecast_mg_dl = clamped_forecast_mmol * 18.018
+        current_glucose_mg_dl = mmol_to_mgdl(current_glucose_mmol)
+        forecast_mg_dl = mmol_to_mgdl(clamped_forecast_mmol)
 
         # 3. Classificazione del rischio clinico
-        risk_class = compute_discrete_risk_class(clamped_forecast_mmol)
+        risk_class = classify_glucose(clamped_forecast_mmol)
         request.state.risk_class = risk_class
         class_info = RISK_METADATA.get(
             risk_class,

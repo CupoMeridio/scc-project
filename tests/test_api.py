@@ -12,7 +12,8 @@ CONTESTO CLINICO:
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app, compute_discrete_risk_class
+from app.main import app
+from common import classify_glucose
 from app.config import settings
 
 
@@ -337,19 +338,23 @@ def test_discrete_risk_classes_boundaries():
     Fasce (mmol/L): [0, 3.0) -> 1, [3.0, 3.9) -> 2, [3.9, 5.0) -> 3,
                     [5.0, 7.8) -> 4, [7.8, 10.0) -> 5, [10.0, 13.9) -> 6, >= 13.9 -> 7.
     """
-    assert compute_discrete_risk_class(2.5) == 1
-    assert compute_discrete_risk_class(3.0) == 2
-    assert compute_discrete_risk_class(3.89) == 2
-    assert compute_discrete_risk_class(3.9) == 3
-    assert compute_discrete_risk_class(4.99) == 3
-    assert compute_discrete_risk_class(5.0) == 4
-    assert compute_discrete_risk_class(7.79) == 4
-    assert compute_discrete_risk_class(7.8) == 5
-    assert compute_discrete_risk_class(9.99) == 5
-    assert compute_discrete_risk_class(10.0) == 6
-    assert compute_discrete_risk_class(13.89) == 6
-    assert compute_discrete_risk_class(13.9) == 7
-    assert compute_discrete_risk_class(25.0) == 7
+    assert classify_glucose(2.5) == 1
+    assert classify_glucose(3.0) == 2
+    assert classify_glucose(3.89) == 2
+    assert classify_glucose(3.9) == 3
+    assert classify_glucose(4.99) == 3
+    assert classify_glucose(5.0) == 4
+    assert classify_glucose(7.79) == 4
+    assert classify_glucose(7.8) == 5
+    assert classify_glucose(9.99) == 5
+    assert classify_glucose(10.0) == 6
+    assert classify_glucose(13.89) == 6
+    assert classify_glucose(13.9) == 7
+    assert classify_glucose(25.0) == 7
+    # Valori che non sono una glicemia: errore, non la classe 7 di ripiego.
+    for invalid in (float("nan"), float("inf"), -0.1):
+        with pytest.raises(ValueError):
+            classify_glucose(invalid)
 
 
 def test_metrics_monitoring_endpoint(client: TestClient):

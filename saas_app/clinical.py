@@ -9,7 +9,7 @@ from typing import List, Literal, Sequence, Tuple
 
 from pydantic import BaseModel, Field
 
-from common import CLASS_BINS, classify_glucose
+from common import classify_glucose, mmol_to_mgdl
 
 
 class MlPredictResponse(BaseModel):
@@ -48,7 +48,7 @@ def map_prediction_to_outcome(
             "RISK_OF_HYPOGLYCEMIA",
             (
                 f"Quantità insufficiente o rischio ipoglicemia: previsione a +30 min pari a "
-                f"{forecast_mmol:.2f} mmol/L ({forecast_mmol * 18.018:.0f} mg/dL, "
+                f"{forecast_mmol:.2f} mmol/L ({mmol_to_mgdl(forecast_mmol):.0f} mg/dL, "
                 f"soglia minima {target_min_mmol:.1f} mmol/L). Segnalato per revisione medica."
             ),
             True,
@@ -59,7 +59,7 @@ def map_prediction_to_outcome(
             "RISK_OF_HYPERGLYCEMIA",
             (
                 f"Quantità eccessiva o rischio iperglicemia: previsione a +30 min pari a "
-                f"{forecast_mmol:.2f} mmol/L ({forecast_mmol * 18.018:.0f} mg/dL, "
+                f"{forecast_mmol:.2f} mmol/L ({mmol_to_mgdl(forecast_mmol):.0f} mg/dL, "
                 f"soglia massima {target_max_mmol:.1f} mmol/L). Segnalato per revisione medica."
             ),
             True,
@@ -89,7 +89,7 @@ def map_prediction_to_outcome(
         "PROCEED_REGULAR",
         (
             f"Tutto regolare: la previsione a +30 min ({forecast_mmol:.2f} mmol/L / "
-            f"{forecast_mmol * 18.018:.0f} mg/dL) rientra nei limiti della dieta."
+            f"{mmol_to_mgdl(forecast_mmol):.0f} mg/dL) rientra nei limiti della dieta."
         ),
         False,
     )

@@ -44,10 +44,10 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
+from common import MMOL_TO_MGDL, RISK_CLASSES
 from common.model_integrity import public_pem_from_private, sha256_file, verify_model_dir
 from common.model_signing import sign_manifest_ed25519
 from model.train_lstm import (
-    CLASS_DESCRIPTIONS,
     EXOG,
     GlucoseHybridLSTM,
     evaluate_model,
@@ -576,14 +576,14 @@ def train_and_export_challenger(
         "prediction_target": "delta_glucose (mmol/L) -> G_pred = G(t) + delta_glucose",
         "test_metrics": {
             "test_rmse_mmol_l": round(test_rmse, 4),
-            "test_rmse_mg_dl": round(test_rmse * 18.018, 2),
+            "test_rmse_mg_dl": round(test_rmse * MMOL_TO_MGDL, 2),
             "test_mae_mmol_l": round(test_mae, 4),
             "test_risk_class_accuracy": round(test_acc, 4),
             "baseline_persistence_rmse_mmol_l": round(baseline_rmse, 4),
             "baseline_persistence_accuracy": round(baseline_acc, 4),
         },
         "scaler": scaler,
-        "risk_classes": CLASS_DESCRIPTIONS,
+        "risk_classes": RISK_CLASSES,
         "input_schema": {
             "glucose_history_steps": SEQ_HISTORY_STEPS,
             "glucose_history_interval_min": 5,

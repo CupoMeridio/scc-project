@@ -81,32 +81,20 @@ DISCARDED_SIGNALS = ["ST(t)", "EA(t)", "HR(t)"]
 # - Classe 5: [7.8, 10.0) -> Lievemente sopra il target (iperglicemia post-prandiale accettabile)
 # - Classe 6: [10.0, 13.9) -> Iperglicemia Elevata (necessità di monitoraggio)
 # - Classe 7: [13.9, +inf) -> Iperglicemia Grave (rischio chetoacidosi diabetica - DKA)
-from common import CLASS_BINS
+from common import CLASS_BINS, MMOL_TO_MGDL, RISK_CLASSES
 from common.model_integrity import sha256_file
 from common.dataset_split import SPLIT_GAP_ROWS, heldout_start
-
-BINS = CLASS_BINS
-
-CLASS_DESCRIPTIONS = {
-    1: {"name": "Ipoglicemia Severa", "range": "[0.0, 3.0) mmol/L", "alert": "CRITICAL_HYPO"},
-    2: {"name": "Ipoglicemia Lieve", "range": "[3.0, 3.9) mmol/L", "alert": "WARNING_HYPO"},
-    3: {"name": "Pre-target Basso", "range": "[3.9, 5.0) mmol/L", "alert": "NORMAL"},
-    4: {"name": "Target Ottimale", "range": "[5.0, 7.8) mmol/L", "alert": "OPTIMAL"},
-    5: {"name": "Sopra Target", "range": "[7.8, 10.0) mmol/L", "alert": "ELEVATED"},
-    6: {"name": "Iperglicemia Elevata", "range": "[10.0, 13.9) mmol/L", "alert": "WARNING_HYPER"},
-    7: {"name": "Iperglicemia Grave", "range": "[>= 13.9) mmol/L", "alert": "CRITICAL_HYPER"}
-}
-
 
 def to_class(glucose_mmol: np.ndarray) -> np.ndarray:
     """
     Assegna ogni valore di glicemia continua (in mmol/L) alla corrispondente
     classe di rischio discreta (da 1 a 7).
     
-    np.digitize: suddivide i valori in intervalli semi-aperti a sinistra [a, b).
-    Aggiungendo 1, mappiamo direttamente gli indici da 0..6 a 1..7.
+    Versione vettoriale di common.classify_glucose (stessi confini CLASS_BINS):
+    np.digitize suddivide i valori in intervalli semi-aperti [a, b); aggiungendo 1
+    gli indici 0..6 diventano le classi 1..7.
     """
-    return np.digitize(glucose_mmol, BINS[1:-1]) + 1
+    return np.digitize(glucose_mmol, CLASS_BINS[1:-1]) + 1
 
 
 def export_onnx_model(
@@ -475,7 +463,7 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
         
         print(
             f"Epoca {epoch:2d}/{epochs:2d} | Train Loss: {epoch_loss:.4f} | "
-            f"Val RMSE: {val_rmse:.3f} mmol/L ({val_rmse * 18.018:.1f} mg/dL) | "
+            f"Val RMSE: {val_rmse:.3f} mmol/L ({val_rmse * MMOL_TO_MGDL:.1f} mg/dL) | "
             f"Val MAE: {val_mae:.3f} | Acc Classi: {val_acc * 100:.1f}%"
         )
         
@@ -508,15 +496,15 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
     
     print("\n" + "=" * 75)
     print(" RISULTATI FINALI SUL TEST SET UFFICIALE (OhioT1DM - Finestre Temporali Successive):")
-    print(f" Modello LSTM -> RMSE: {test_rmse:.3f} mmol/L ({test_rmse * 18.018:.1f} mg/dL) | Acc Classi: {test_acc * 100:.1f}%")
-    print(f" Baseline Persistenza -> RMSE: {baseline_rmse:.3f} mmol/L ({baseline_rmse * 18.018:.1f} mg/dL) | Acc Classi: {baseline_acc * 100:.1f}%")
+    print(f" Modello LSTM -> RMSE: {test_rmse:.3f} mmol/L ({test_rmse * MMOL_TO_MGDL:.1f} mg/dL) | Acc Classi: {test_acc * 100:.1f}%")
+    print(f" Baseline Persistenza -> RMSE: {baseline_rmse:.3f} mmol/L ({baseline_rmse * MMOL_TO_MGDL:.1f} mg/dL) | Acc Classi: {baseline_acc * 100:.1f}%")
     print("=" * 75)
 
     ho_rmse, ho_mae, ho_acc, _ = evaluate_model(model, S_ho_n, E_ho_n, y_ho, g_now_ho, cls_ho)
     ho_baseline_rmse = float(np.sqrt(np.mean(y_ho ** 2)))
     ho_baseline_acc = float(np.mean(to_class(g_now_ho) == cls_ho))
     print(f" Held-out (seconda metà del testing, mai nel cluster, {len(y_ho)} finestre) -> "
-          f"RMSE: {ho_rmse:.3f} mmol/L ({ho_rmse * 18.018:.1f} mg/dL) | Acc Classi: {ho_acc * 100:.1f}%")
+          f"RMSE: {ho_rmse:.3f} mmol/L ({ho_rmse * MMOL_TO_MGDL:.1f} mg/dL) | Acc Classi: {ho_acc * 100:.1f}%")
     print("=" * 75)
     
     # -------------------------------------------------------------------------
@@ -582,7 +570,7 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
         "prediction_target": "delta_glucose (mmol/L) -> G_pred = G(t) + delta_glucose",
         "test_metrics": {
             "test_rmse_mmol_l": round(test_rmse, 4),
-            "test_rmse_mg_dl": round(test_rmse * 18.018, 2),
+            "test_rmse_mg_dl": round(test_rmse * MMOL_TO_MGDL, 2),
             "test_mae_mmol_l": round(test_mae, 4),
             "test_risk_class_accuracy": round(test_acc, 4),
             "baseline_persistence_rmse_mmol_l": round(baseline_rmse, 4),
@@ -591,7 +579,7 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
         # Benchmark held-out: confrontabile con ogni modello riaddestrato nel cluster.
         "heldout_test_metrics": {
             "test_rmse_mmol_l": round(ho_rmse, 4),
-            "test_rmse_mg_dl": round(ho_rmse * 18.018, 2),
+            "test_rmse_mg_dl": round(ho_rmse * MMOL_TO_MGDL, 2),
             "test_mae_mmol_l": round(ho_mae, 4),
             "test_risk_class_accuracy": round(ho_acc, 4),
             "baseline_persistence_rmse_mmol_l": round(ho_baseline_rmse, 4),
@@ -599,7 +587,7 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
             "windows": int(len(y_ho)),
         },
         "scaler": scaler_metadata,
-        "risk_classes": CLASS_DESCRIPTIONS,
+        "risk_classes": RISK_CLASSES,
         "input_schema": {
             "glucose_history_steps": 13,
             "glucose_history_interval_min": 5,

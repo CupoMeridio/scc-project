@@ -9,6 +9,7 @@ from typing import Any, List, Literal, Optional, Sequence, Tuple
 from fastapi import HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+from common import mmol_to_mgdl
 from saas_app import repositories as repo
 from saas_app.auth import Principal, add_audit_event
 from saas_app.clinical import (
@@ -147,7 +148,7 @@ def get_summary(db: Session, current_user: Principal, request: Request) -> Patie
         target_min_mmol=patient.target_min_mmol,
         target_max_mmol=patient.target_max_mmol,
         latest_glucose_mmol=latest.glucose_mmol if latest else None,
-        latest_glucose_mg_dl=round(latest.glucose_mmol * 18.018, 1) if latest else None,
+        latest_glucose_mg_dl=round(mmol_to_mgdl(latest.glucose_mmol), 1) if latest else None,
         latest_reading_at=latest.recorded_at if latest else None,
         total_meals_recorded=total_meals,
         flagged_events_count=flagged_count,
@@ -339,9 +340,9 @@ def declare_meal(
         carbs_g=meal_record.carbs_g,
         diet_carb_limit_g=patient.diet_carb_limit_g,
         current_glucose_mmol_l=current_mmol,
-        current_glucose_mg_dl=round(current_mmol * 18.018, 1),
+        current_glucose_mg_dl=round(mmol_to_mgdl(current_mmol), 1),
         forecasted_glucose_mmol_l=forecast_mmol,
-        forecasted_glucose_mg_dl=round(forecast_mmol * 18.018, 1),
+        forecasted_glucose_mg_dl=round(mmol_to_mgdl(forecast_mmol), 1),
         risk_class=risk_class,
         outcome_code=outcome_code,
         outcome_message=outcome_msg,

@@ -25,10 +25,9 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from common import MMOL_TO_MGDL  # noqa: E402
 from common.dataset_split import replay_rows  # noqa: E402
 
-# Fattore di conversione standard glicemico (1 mmol/L = 18.018 mg/dL) allineato all'API
-MMOL_TO_MGDL: float = 18.018
 
 
 def map_clinical_to_patient_outcome(

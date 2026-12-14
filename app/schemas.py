@@ -10,10 +10,10 @@ CONTESTO CLINICO:
 """
 
 import math # Modulo matematico standard per verificare valori non numerici (NaN) o infiniti (Inf)
-from typing import List, Optional, Dict, Any # Annotazioni di tipo statico per type hinting
+from typing import List, Optional, Dict # Annotazioni di tipo statico per type hinting
 from pydantic import BaseModel, Field, field_validator # Classi base e decoratori di validazione Pydantic v2
 
-from common import CLASS_BINS
+from common import RISK_CLASSES
 
 # -----------------------------------------------------------------------------
 # COSTANTI PER I LIMITI FISIOLOGICI UMANI (RANGE DI SICUREZZA CLINICA)
@@ -27,15 +27,8 @@ GLUCOSE_MAX_MMOL = 35.0  # mmol/L (~630 mg/dL): fondo scala dei moderni sensori 
 CHO_RATE_MAX = 15.0      # Tasso di assorbimento carboidrati Hovorka (OhioT1DM max ~6.5)
 INSULIN_MAX_U = 100.0    # Livello / apporto insulinico massimo per singolo passo (OhioT1DM I(t+k))
 
-RISK_METADATA: Dict[int, Dict[str, str]] = {
-    1: {"label": "Ipoglicemia Severa", "range": "[0.0, 3.0) mmol/L", "alert": "CRITICAL_HYPO"},
-    2: {"label": "Ipoglicemia Lieve", "range": "[3.0, 3.9) mmol/L", "alert": "WARNING_HYPO"},
-    3: {"label": "Pre-target Basso", "range": "[3.9, 5.0) mmol/L", "alert": "NORMAL"},
-    4: {"label": "Target Ottimale", "range": "[5.0, 7.8) mmol/L", "alert": "OPTIMAL"},
-    5: {"label": "Sopra Target", "range": "[7.8, 10.0) mmol/L", "alert": "ELEVATED"},
-    6: {"label": "Iperglicemia Elevata", "range": "[10.0, 13.9) mmol/L", "alert": "WARNING_HYPER"},
-    7: {"label": "Iperglicemia Grave", "range": "[>= 13.9) mmol/L", "alert": "CRITICAL_HYPER"}
-}
+# Etichette, intervalli e alert delle 7 classi: definiti una volta in common.RISK_CLASSES.
+RISK_METADATA: Dict[int, Dict[str, str]] = RISK_CLASSES
 
 
 class PredictionRequest(BaseModel):
