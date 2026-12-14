@@ -20,7 +20,9 @@ metadata:
     app: diabetes-model-trainer
     zone: training
 spec:
-  schedule: "0 2 * * *"
+  # Settimanale (domenica alle 02:00): l'errore del modello cambia con la popolazione di
+  # pazienti nell'arco di settimane, e una settimana di previsioni basta per confrontarlo.
+  schedule: "0 2 * * 0"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

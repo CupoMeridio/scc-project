@@ -33,8 +33,14 @@ spec:
   primaryUpdateStrategy: unsupervised
   stopDelay: 15
   switchoverDelay: 15
-  minSyncReplicas: 1
-  maxSyncReplicas: 1
+  # Replica sincrona "preferita": con lo standby attivo ogni commit aspetta la sua conferma
+  # (nessun dato perso al failover); se lo standby manca, il primary continua ad accettare
+  # scritture invece di bloccarle, e torna sincrono quando lo standby rientra.
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
   bootstrap:
     initdb:
       database: diabetes_saas

@@ -97,7 +97,9 @@ spec:
                   python3 -m saas_app.backup_crypto seal --in /work/raw.dump --out "$OUT"
                   rm -f /work/raw.dump
                   echo "[✓] Backup cifrato autenticato scritto: $OUT"
-                  find /backups -name '*.dump.enc' -mtime +7 -delete
+                  # Copie conservate 30 giorni: un dato cancellato per errore resta recuperabile
+                  # per un mese, poi sparisce anche dai backup (diritto alla cancellazione).
+                  find /backups -name '*.dump.enc' -mtime +30 -delete
               env:
                 - name: BACKUP_PUBLIC_KEY_B64
                   valueFrom:

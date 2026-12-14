@@ -47,3 +47,27 @@ spec:
         target:
           type: Utilization
           averageUtilization: 70
+---
+# IAM: la verifica dell'identità avviene a ogni richiesta (nessuna cache al gateway), quindi
+# l'IAM scala con il carico come i servizi sul percorso della previsione.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: diabetes-iam-hpa
+  namespace: default
+  labels:
+    app: diabetes-iam-api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: diabetes-iam-api
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
