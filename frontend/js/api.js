@@ -101,6 +101,45 @@ function formatDateTime(iso) {
 }
 
 const FORECAST_HORIZON_MS = 30 * 60 * 1000;
+const CHART_MAX_BUCKETS = 80;
+
+/**
+ * Riduce le letture CGM per il grafico senza perdere picchi e cali: divide la serie in
+ * al più CHART_MAX_BUCKETS intervalli e di ognuno tiene la lettura minima e la massima,
+ * in ordine di tempo. Un campionamento a passo fisso (una lettura ogni N) scarterebbe
+ * proprio i valori estremi, cioè le ipoglicemie e le iperglicemie brevi.
+ */
+function downsampleReadings(readings, maxBuckets = CHART_MAX_BUCKETS) {
+  if (readings.length <= maxBuckets * 2) return readings.slice();
+  const size = Math.ceil(readings.length / maxBuckets);
+  const out = [];
+  for (let start = 0; start < readings.length; start += size) {
+    let lo = readings[start];
+    let hi = readings[start];
+    for (const r of readings.slice(start, start + size)) {
+      if (r.glucose_mmol < lo.glucose_mmol) lo = r;
+      if (r.glucose_mmol > hi.glucose_mmol) hi = r;
+    }
+    if (lo === hi) out.push(lo);
+    else if (new Date(lo.recorded_at) <= new Date(hi.recorded_at)) out.push(lo, hi);
+    else out.push(hi, lo);
+  }
+  return out;
+}
+
+/** Grafico della glicemia comune a paziente e medico: distrugge il precedente e ne crea uno nuovo. */
+function renderGlucoseChart(canvasId, previousChart, sampledReadings, datasets) {
+  if (previousChart) previousChart.destroy();
+  return new Chart(document.getElementById(canvasId).getContext("2d"), {
+    type: "line",
+    data: { labels: sampledReadings.map((r) => formatDateTime(r.recorded_at)), datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: { y: { suggestedMin: 2, suggestedMax: 16 } },
+    },
+  });
+}
 
 /** Indice del punto campionato più vicino a `timeMs`, oppure -1 se fuori dall'intervallo del grafico. */
 function nearestReadingIndex(times, timeMs) {

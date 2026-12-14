@@ -69,50 +69,29 @@ async function loadSummary() {
 async function loadHistory(range) {
   const data = await apiFetch(`/api/patient/history?range=${encodeURIComponent(range)}`);
 
-  // Campiona fino a 80 punti per leggibilità del grafico
-  const raw = data.readings;
-  const step = Math.max(1, Math.floor(raw.length / 80));
-  const sampled = raw.filter((_, idx) => idx % step === 0);
-
-  const labels = sampled.map((r) => formatDateTime(r.recorded_at));
-  const measured = sampled.map((r) => r.glucose_mmol);
+  const sampled = downsampleReadings(data.readings);
   // Le previsioni a +30 min sono i valori reali prodotti dal modello alla dichiarazione
   // del pasto (RF10), non un campo inventato per singola lettura.
   const predicted = alignMealForecasts(sampled, data.meals);
 
-  const ctx = document.getElementById("patientChart").getContext("2d");
-  if (patientChart) patientChart.destroy();
-  patientChart = new Chart(ctx, {
-    type: "line",
-    data: {
-      labels,
-      datasets: [
-        {
-          label: "Glicemia Misurata (mmol/L)",
-          data: measured,
-          borderColor: "#162231",
-          backgroundColor: "rgba(22, 34, 49, 0.08)",
-          tension: 0.25,
-          pointRadius: 2,
-        },
-        {
-          label: "Previsione +30 min (mmol/L)",
-          data: predicted,
-          borderColor: "#145da0",
-          borderDash: [4, 4],
-          tension: 0.25,
-          pointRadius: 1,
-        },
-      ],
+  patientChart = renderGlucoseChart("patientChart", patientChart, sampled, [
+    {
+      label: "Glicemia Misurata (mmol/L)",
+      data: sampled.map((r) => r.glucose_mmol),
+      borderColor: "#162231",
+      backgroundColor: "rgba(22, 34, 49, 0.08)",
+      tension: 0.25,
+      pointRadius: 2,
     },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      scales: {
-        y: { suggestedMin: 2, suggestedMax: 16 },
-      },
+    {
+      label: "Previsione +30 min (mmol/L)",
+      data: predicted,
+      borderColor: "#145da0",
+      borderDash: [4, 4],
+      tension: 0.25,
+      pointRadius: 1,
     },
-  });
+  ]);
 
   const tbody = document.getElementById("mealsTableBody");
   if (data.meals.length === 0) {

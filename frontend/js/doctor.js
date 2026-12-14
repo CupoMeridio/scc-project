@@ -99,60 +99,44 @@ async function loadPatientDetail(patientId, range) {
     `deviazioni significative ${t.significant_deviations_count} su ${t.evaluated_predictions} previsioni verificabili) — ` +
     `Segnalazioni ipo/iper nel periodo: <strong>${t.flagged_events_count}</strong>.`;
 
-  const raw = d.readings;
-  const step = Math.max(1, Math.floor(raw.length / 80));
-  const sampled = raw.filter((_, idx) => idx % step === 0);
-  const labels = sampled.map((r) => formatDateTime(r.recorded_at));
+  const sampled = downsampleReadings(d.readings);
   // Le previsioni a +30 min sono i valori reali prodotti dal modello alla dichiarazione
   // del pasto (RF10), non un campo inventato per singola lettura.
   const predicted = alignMealForecasts(sampled, d.meals);
   const significant = alignSignificantDeviations(sampled, d.deviations);
 
-  const ctx = document.getElementById("doctorChart").getContext("2d");
-  if (doctorChart) doctorChart.destroy();
-  doctorChart = new Chart(ctx, {
-    type: "line",
-    data: {
-      labels,
-      datasets: [
-        {
-          label: "Misurato CGM (mmol/L)",
-          data: sampled.map((r) => r.glucose_mmol),
-          borderColor: "#162231",
-          tension: 0.25,
-          pointRadius: 2,
-        },
-        {
-          label: "Predetto +30m (mmol/L)",
-          data: predicted,
-          borderColor: "#145da0",
-          tension: 0.25,
-          pointRadius: 2,
-        },
-        {
-          label: "Deviazione significativa (RF11)",
-          data: significant,
-          borderColor: "#dc2626",
-          backgroundColor: "#dc2626",
-          showLine: false,
-          pointRadius: 6,
-          pointStyle: "rectRot",
-        },
-        {
-          label: "Soglia Target Max",
-          data: sampled.map(() => d.target_max_mmol),
-          borderColor: "#dc2626",
-          borderDash: [6, 4],
-          pointRadius: 0,
-        },
-      ],
+  doctorChart = renderGlucoseChart("doctorChart", doctorChart, sampled, [
+    {
+      label: "Misurato CGM (mmol/L)",
+      data: sampled.map((r) => r.glucose_mmol),
+      borderColor: "#162231",
+      tension: 0.25,
+      pointRadius: 2,
     },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      scales: { y: { suggestedMin: 2, suggestedMax: 16 } },
+    {
+      label: "Predetto +30m (mmol/L)",
+      data: predicted,
+      borderColor: "#145da0",
+      tension: 0.25,
+      pointRadius: 2,
     },
-  });
+    {
+      label: "Deviazione significativa (RF11)",
+      data: significant,
+      borderColor: "#dc2626",
+      backgroundColor: "#dc2626",
+      showLine: false,
+      pointRadius: 6,
+      pointStyle: "rectRot",
+    },
+    {
+      label: "Soglia Target Max",
+      data: sampled.map(() => d.target_max_mmol),
+      borderColor: "#dc2626",
+      borderDash: [6, 4],
+      pointRadius: 0,
+    },
+  ]);
 
   renderPendingFlags(d.pending_flags);
   renderDeviations(d.deviations);
