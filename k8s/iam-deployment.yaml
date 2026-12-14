@@ -77,7 +77,7 @@ spec:
             - name: COOKIE_SECURE
               value: "true"
             - name: JWT_EXPIRE_MINUTES
-              value: "10"
+              value: "15"
             - name: REDIS_CA_CERT_PATH
               value: "/etc/internal-ca/ca.crt"
             - name: DATABASE_URL

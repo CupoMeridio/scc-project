@@ -5,7 +5,7 @@ RUOLO: Router HTTP per autenticazione EdDSA (cookie HttpOnly), revoca Redis/DB e
 
 import secrets
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
@@ -16,7 +16,8 @@ from sqlalchemy.orm import Session
 from saas_app import repositories as repo
 from saas_app.auth import (
     add_audit_event,
-    create_access_token,
+    close_all_sessions,
+    close_session,
     create_known_browser_token,
     decode_token_locally,
     _DUMMY_PASSWORD_HASH,
@@ -26,11 +27,14 @@ from saas_app.auth import (
     get_current_user,
     hash_password,
     is_known_browser,
+    IssuedSession,
     login_rate_limiter,
     password_needs_rehash,
     password_version,
-    publish_revoked_jti,
+    publish_revocations,
     publish_revoked_pwdv,
+    rotate_refresh_token,
+    start_session,
     verify_local_user_from_token,
     verify_password,
 )
@@ -66,6 +70,30 @@ def _client_ip(request: Request) -> str:
     if fwd:
         return fwd.split(",")[-1].strip()
     return request.client.host if request.client else "unknown"
+
+
+def _set_cookie(response: Response, name: str, value: str, max_age: int) -> None:
+    response.set_cookie(
+        key=name,
+        value=value,
+        httponly=True,
+        secure=saas_settings.COOKIE_SECURE,
+        samesite="strict",
+        max_age=max(1, max_age),
+        path="/",
+    )
+
+
+def _set_session_cookies(response: Response, issued: IssuedSession) -> None:
+    """Cookie HttpOnly, Secure, SameSite=Strict: token di accesso e refresh token."""
+    _set_cookie(response, saas_settings.COOKIE_NAME, issued.access_token, saas_settings.JWT_EXPIRE_MINUTES * 60)
+    remaining = int((issued.session_expires_at - datetime.now(timezone.utc)).total_seconds())
+    _set_cookie(response, saas_settings.REFRESH_COOKIE_NAME, issued.refresh_token, remaining)
+
+
+def _clear_session_cookies(response: Response) -> None:
+    for name in (saas_settings.COOKIE_NAME, saas_settings.REFRESH_COOKIE_NAME):
+        response.delete_cookie(key=name, path="/", httponly=True, secure=saas_settings.COOKIE_SECURE, samesite="strict")
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -116,28 +144,12 @@ def login(
             detail="Account disattivato. Contatta l'amministratore.",
         )
 
-    token, _, _ = create_access_token(user)
+    issued = start_session(db, user)
     add_audit_event(db, user, "LOGIN", getattr(request.state, "request_id", "unknown"))
     db.commit()
 
-    response.set_cookie(
-        key=saas_settings.COOKIE_NAME,
-        value=token,
-        httponly=True,
-        secure=saas_settings.COOKIE_SECURE,
-        samesite="strict",
-        max_age=saas_settings.JWT_EXPIRE_MINUTES * 60,
-        path="/",
-    )
-    response.set_cookie(
-        key=saas_settings.KNOWN_BROWSER_COOKIE_NAME,
-        value=create_known_browser_token(user),
-        httponly=True,
-        secure=saas_settings.COOKIE_SECURE,
-        samesite="strict",
-        max_age=30 * 24 * 3600,
-        path="/",
-    )
+    _set_session_cookies(response, issued)
+    _set_cookie(response, saas_settings.KNOWN_BROWSER_COOKIE_NAME, create_known_browser_token(user), 30 * 24 * 3600)
     return TokenResponse(
         expires_in_minutes=saas_settings.JWT_EXPIRE_MINUTES,
         user=_build_user_info(db, user),
@@ -171,20 +183,15 @@ def change_password(
     old_pwdv = password_version(current_user.password_hash)
     current_user.password_hash = hash_password(payload.new_password)
     current_user.must_change_password = False
+    # Tutte le sessioni dell'account (anche su altri dispositivi) si chiudono; ne parte una nuova qui.
+    revoked = close_all_sessions(db, current_user.id)
+    issued = start_session(db, current_user)
     add_audit_event(db, current_user, "PASSWORD_CHANGED", getattr(request.state, "request_id", "unknown"))
     db.commit()
     publish_revoked_pwdv(current_user.id, old_pwdv)
+    publish_revocations(revoked)
 
-    token, _, _ = create_access_token(current_user)
-    response.set_cookie(
-        key=saas_settings.COOKIE_NAME,
-        value=token,
-        httponly=True,
-        secure=saas_settings.COOKIE_SECURE,
-        samesite="strict",
-        max_age=saas_settings.JWT_EXPIRE_MINUTES * 60,
-        path="/",
-    )
+    _set_session_cookies(response, issued)
     return {"status": "password_changed"}
 
 
@@ -196,26 +203,35 @@ def logout(
     db: Session = Depends(get_db),
 ) -> dict:
     raw_token = _extract_raw_token(request)
-    jti_to_revoke: Optional[str] = None
-    exp_ts: Optional[datetime] = None
+    revoked: List[Tuple[str, datetime]] = []
     if raw_token:
         payload = decode_token_locally(raw_token, db)
-        jti_to_revoke = str(payload["jti"])
-        exp_ts = datetime.fromtimestamp(int(payload["exp"]), tz=timezone.utc)
-        repo.revoke_jti(db, jti_to_revoke, exp_ts)
+        if payload.get("sid"):
+            revoked = close_session(db, str(payload["sid"]))
+        jti = str(payload["jti"])
+        if jti not in {revoked_jti for revoked_jti, _ in revoked}:
+            exp_ts = datetime.fromtimestamp(int(payload["exp"]), tz=timezone.utc)
+            repo.revoke_jti(db, jti, exp_ts)
+            revoked.append((jti, exp_ts))
     add_audit_event(db, current_user, "LOGOUT", getattr(request.state, "request_id", "unknown"))
     db.commit()
-    if jti_to_revoke and exp_ts is not None:
-        publish_revoked_jti(jti_to_revoke, exp_ts)
+    publish_revocations(revoked)
 
-    response.delete_cookie(
-        key=saas_settings.COOKIE_NAME,
-        path="/",
-        httponly=True,
-        secure=saas_settings.COOKIE_SECURE,
-        samesite="strict",
-    )
+    _clear_session_cookies(response)
     return {"status": "logged_out"}
+
+
+@router.post("/refresh")
+def refresh_session(request: Request, response: Response, db: Session = Depends(get_db)) -> dict:
+    """
+    Nuovo token di accesso dal refresh token (cookie). Il refresh token è monouso e viene
+    sostituito a ogni uso; uno già usato ripresentato chiude l'intera sessione.
+    """
+    user, issued = rotate_refresh_token(db, request.cookies.get(saas_settings.REFRESH_COOKIE_NAME))
+    add_audit_event(db, user, "SESSION_REFRESHED", getattr(request.state, "request_id", "unknown"))
+    db.commit()
+    _set_session_cookies(response, issued)
+    return {"status": "refreshed", "expires_in_minutes": saas_settings.JWT_EXPIRE_MINUTES}
 
 
 @router.get("/verify", include_in_schema=False)

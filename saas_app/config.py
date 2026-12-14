@@ -32,7 +32,10 @@ class SaasSettings:
     # per verifica locale senza chiamate HTTP verso IAM ad ogni richiesta (V1).
     JWT_PRIVATE_KEY_PEM: str = os.getenv("JWT_PRIVATE_KEY_PEM", "").replace("\\n", "\n")
     JWT_PUBLIC_KEY_PEM: str = os.getenv("JWT_PUBLIC_KEY_PEM", "").replace("\\n", "\n")
-    JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "10"))
+    # Token di accesso brevi (15 minuti), rinnovati con un refresh token monouso; la sessione
+    # termina comunque REFRESH_SESSION_HOURS dopo il login.
+    JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "15"))
+    REFRESH_SESSION_HOURS: int = int(os.getenv("REFRESH_SESSION_HOURS", "8"))
 
     # Provisioning pazienti in due passi (SOLO clinical -> iam con credenziale dedicata).
     # Il manager non possiede alcuna credenziale né percorso di rete verso IAM.
@@ -44,6 +47,7 @@ class SaasSettings:
     # Cookie firmato di un browser che ha già fatto login con l'account: esenta dal ritardo
     # sui tentativi falliti, così chi indovina password non blocca l'utente legittimo.
     KNOWN_BROWSER_COOKIE_NAME: str = os.getenv("KNOWN_BROWSER_COOKIE_NAME", "__Host-scc_known")
+    REFRESH_COOKIE_NAME: str = os.getenv("REFRESH_COOKIE_NAME", "__Host-scc_refresh")
     COOKIE_SECURE: bool = os.getenv(
         "COOKIE_SECURE",
         "false" if SAAS_ENV in ("test", "dev") else "true",
@@ -114,10 +118,12 @@ class SaasSettings:
         if not require_jwt:
             return
 
-        if not (1 <= self.JWT_EXPIRE_MINUTES <= 10):
+        if not (1 <= self.JWT_EXPIRE_MINUTES <= 15):
             raise RuntimeError(
-                "[FAIL-CLOSED] JWT_EXPIRE_MINUTES in produzione deve essere compreso tra 1 e 10 minuti (V1)."
+                "[FAIL-CLOSED] JWT_EXPIRE_MINUTES in produzione deve essere compreso tra 1 e 15 minuti."
             )
+        if not (1 <= self.REFRESH_SESSION_HOURS <= 8):
+            raise RuntimeError("[FAIL-CLOSED] REFRESH_SESSION_HOURS in produzione deve essere compreso tra 1 e 8 ore.")
 
         if self.SERVICE_MODE in ("all", "iam") and "BEGIN PRIVATE KEY" not in self.JWT_PRIVATE_KEY_PEM:
             raise RuntimeError("[FAIL-CLOSED] JWT_PRIVATE_KEY_PEM (Ed25519 PKCS8) mancante o non valida.")

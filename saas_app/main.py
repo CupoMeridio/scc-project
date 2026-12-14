@@ -10,7 +10,7 @@ from fastapi import FastAPI, Request, Response
 from sqlalchemy import text
 
 from common.http_security import apply_security_headers, request_id_from_header
-from saas_app.auth import _get_revocation_redis, reset_revocation_redis
+from saas_app.auth import _get_revocation_redis, reload_revocations_into_identity_store, reset_revocation_redis
 from saas_app.config import saas_settings
 from saas_app.db import SessionLocal
 from saas_app.iam_client import close_iam_client
@@ -34,6 +34,17 @@ _ROUTERS_BY_MODE = {
 }
 
 
+def _reload_revocations() -> None:
+    """L'identity store non ha volume: all'avvio dell'IAM riprende le revoche da PostgreSQL."""
+    try:
+        with SessionLocal() as db:
+            count = reload_revocations_into_identity_store(db)
+        logger.info("[✓] Revoche ancora valide ricaricate nell'identity store: %d.", count)
+    except Exception as exc:
+        # Non blocca l'avvio: le revoche restano comunque verificate su PostgreSQL dall'IAM.
+        logger.error("Ricaricamento delle revoche nell'identity store fallito: %s", exc)
+
+
 def create_app(service_mode: str | None = None) -> FastAPI:
     """Costruisce l'app FastAPI abilitando solo i router della zona applicativa scelta."""
     active_mode = (service_mode or saas_settings.SERVICE_MODE or "all").strip().lower()
@@ -49,6 +60,8 @@ def create_app(service_mode: str | None = None) -> FastAPI:
             saas_settings.SAAS_ENV,
             active_mode,
         )
+        if active_mode == "iam":
+            _reload_revocations()
         yield
         close_http_client()
         close_iam_client()

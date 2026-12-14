@@ -1607,3 +1607,60 @@ def test_gateway_verify_checks_identity_state_and_role(saas_env, monkeypatch):
     stale = TestClient(app)
     stale.cookies.set(saas_settings.COOKIE_NAME, saved)
     assert stale.get("/api/auth/verify", params={"role": "manager"}).status_code == 401
+
+
+def test_refresh_tokens_rotate_once_and_reuse_closes_session(saas_env):
+    """Access token 15 min + refresh monouso: il riuso dopo la tolleranza chiude la sessione."""
+    from datetime import datetime, timedelta, timezone
+
+    from saas_app.models import RefreshToken
+
+    app, SessionLocal, _, _ = saas_env
+    reset_rate_limiters()
+    client = _login_client(app, "manager", "TestManager-2026!")
+    first_refresh = client.cookies.get(saas_settings.REFRESH_COOKIE_NAME)
+    first_access = client.cookies.get(saas_settings.COOKIE_NAME)
+    assert first_refresh and first_access
+
+    # Rinnovo: nuovi cookie, il vecchio refresh token diventa usato.
+    r = client.post("/api/auth/refresh")
+    assert r.status_code == 200
+    second_refresh = client.cookies.get(saas_settings.REFRESH_COOKIE_NAME)
+    assert second_refresh != first_refresh
+    assert client.get("/api/auth/me").status_code == 200
+
+    # Riuso immediato (es. due schede): tollerato, la sessione resta aperta.
+    other_tab = TestClient(app, cookies={saas_settings.REFRESH_COOKIE_NAME: first_refresh})
+    assert other_tab.post("/api/auth/refresh").status_code == 409
+    assert client.get("/api/auth/me").status_code == 200
+
+    # Riuso oltre la tolleranza: token copiato, l'intera sessione si chiude.
+    with SessionLocal() as db:
+        used = db.query(RefreshToken).filter(RefreshToken.used_at.isnot(None)).one()
+        used.used_at = datetime.now(timezone.utc) - timedelta(seconds=60)
+        db.commit()
+    thief = TestClient(app, cookies={saas_settings.REFRESH_COOKIE_NAME: first_refresh})
+    assert thief.post("/api/auth/refresh").status_code == 401
+    assert client.get("/api/auth/me").status_code == 401  # token di accesso revocato
+    assert client.post("/api/auth/refresh").status_code == 401  # anche il refresh legittimo
+    with SessionLocal() as db:
+        assert db.query(RefreshToken).count() == 0
+
+    # Logout: la sessione e il suo refresh token spariscono.
+    client = _login_client(app, "manager", "TestManager-2026!")
+    assert client.post("/api/auth/logout").status_code == 200
+    stale = TestClient(app, cookies={saas_settings.REFRESH_COOKIE_NAME: client.cookies.get(saas_settings.REFRESH_COOKIE_NAME) or "x"})
+    assert stale.post("/api/auth/refresh").status_code == 401
+
+    # Cambio password: chiude le sessioni sugli altri dispositivi, non quella corrente.
+    laptop = _login_client(app, "dr.bianchi", "TestDoctor-2026!")
+    phone = _login_client(app, "dr.bianchi", "TestDoctor-2026!")
+    changed = laptop.post(
+        "/api/auth/change-password",
+        json={"old_password": "TestDoctor-2026!", "new_password": "NuovaPassword-Robusta-2026!"},
+    )
+    assert changed.status_code == 200
+    assert laptop.get("/api/auth/me").status_code == 200
+    assert phone.get("/api/auth/me").status_code == 401
+    assert phone.post("/api/auth/refresh").status_code == 401
+    assert laptop.post("/api/auth/refresh").status_code == 200

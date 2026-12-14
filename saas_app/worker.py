@@ -56,13 +56,15 @@ def _handle_stop(signum, _frame):
 
 
 def _cleanup_revoked_tokens() -> None:
-    """Rimuove i token revocati scaduti: la tabella revoked_tokens non cresce senza limite (P12)."""
+    """Rimuove token revocati e sessioni scaduti: le tabelle non crescono senza limite (P12)."""
     try:
         with SessionLocal() as db:
-            removed = repo.delete_expired_revoked_tokens(db, datetime.now(timezone.utc))
+            now = datetime.now(timezone.utc)
+            removed = repo.delete_expired_revoked_tokens(db, now)
+            sessions = repo.delete_expired_refresh_tokens(db, now)
             db.commit()
-        if removed:
-            logger.info("[✓] Rimossi %d token revocati scaduti.", removed)
+        if removed or sessions:
+            logger.info("[✓] Rimossi %d token revocati e %d refresh token scaduti.", removed, sessions)
     except Exception as exc:  # pragma: no cover - solo diagnostico
         logger.error("Pulizia dei token revocati fallita: %s", exc)
 

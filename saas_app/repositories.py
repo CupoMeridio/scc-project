@@ -20,6 +20,7 @@ from saas_app.models import (
     Intervention,
     MealPrediction,
     Patient,
+    RefreshToken,
     RevokedToken,
     User,
     ensure_utc,
@@ -354,6 +355,12 @@ def refresh_manager_views(db: Session) -> bool:
 def revoke_jti(db: Session, jti: str, expires_at: datetime) -> None:
     if db.execute(select(RevokedToken.id).where(RevokedToken.jti == jti)).first() is None:
         db.add(RevokedToken(jti=jti, expires_at=expires_at))
+
+
+def delete_expired_refresh_tokens(db: Session, now: datetime) -> int:
+    """Elimina i refresh token delle sessioni terminate (scadenza assoluta superata)."""
+    result = db.execute(delete(RefreshToken).where(RefreshToken.expires_at < now))
+    return int(result.rowcount or 0)
 
 
 def delete_expired_revoked_tokens(db: Session, now: datetime) -> int:

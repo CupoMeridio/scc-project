@@ -76,7 +76,7 @@ spec:
             - name: SERVICE_MODE
               value: "manager"
             - name: JWT_EXPIRE_MINUTES
-              value: "10"
+              value: "15"
             - name: ML_HEADLESS_HOST
               value: "diabetes-forecasting-headless"
             - name: ML_METRICS_PORT

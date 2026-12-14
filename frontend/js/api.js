@@ -28,8 +28,35 @@ async function logout() {
   window.location.href = "/index.html";
 }
 
+let refreshInFlight = null;
+
+/**
+ * Rinnova la sessione con il refresh token (cookie HttpOnly). Una sola richiesta alla volta:
+ * più chiamate scadute insieme aspettano lo stesso rinnovo, perché il refresh token è
+ * monouso e un secondo uso farebbe chiudere la sessione. 409 = rinnovata da un'altra scheda.
+ */
+function refreshSession() {
+  if (!refreshInFlight) {
+    refreshInFlight = fetch("/api/auth/refresh", { method: "POST", credentials: "same-origin" })
+      .then((res) => res.ok || res.status === 409)
+      .catch(() => false)
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+}
+
+/** fetch con la sessione: su 401 rinnova una volta e ripete la richiesta. */
+async function fetchWithSession(path, init) {
+  const res = await fetch(path, { ...init, credentials: "same-origin" });
+  if (res.status !== 401) return res;
+  if (!(await refreshSession())) return res;
+  return fetch(path, { ...init, credentials: "same-origin" });
+}
+
 async function fetchCurrentUser() {
-  const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+  const res = await fetchWithSession("/api/auth/me", {});
   if (!res.ok) return null;
   return res.json();
 }
@@ -57,11 +84,7 @@ async function apiFetch(path, options = {}) {
     "Content-Type": "application/json",
     ...(options.headers || {}),
   };
-  const res = await fetch(path, {
-    ...options,
-    headers,
-    credentials: "same-origin",
-  });
+  const res = await fetchWithSession(path, { ...options, headers });
   if (res.status === 401) {
     window.location.href = "/index.html";
     throw new Error("Sessione non autenticata o scaduta");

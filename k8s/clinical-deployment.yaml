@@ -77,7 +77,7 @@ spec:
             - name: SERVICE_MODE
               value: "clinical"
             - name: JWT_EXPIRE_MINUTES
-              value: "10"
+              value: "15"
             - name: IAM_INTERNAL_URL
               value: "https://diabetes-iam-service"
             - name: IAM_CA_CERT_PATH
