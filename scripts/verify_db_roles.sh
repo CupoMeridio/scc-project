@@ -118,6 +118,9 @@ expect_deny saas_aggregator "$PG_AGG" "SELECT count(*) FROM meals_predictions;"
 expect_deny saas_worker "$PG_WRK" "SELECT * FROM v_manager_overview;"
 
 expect_ok saas_trainer "$PG_TRN" "SELECT count(*) FROM v_training_cgm_series;"
+expect_ok saas_trainer "$PG_TRN" "SELECT count(*) FROM v_training_forecasts;"
+expect_deny saas_trainer "$PG_TRN" "SELECT count(*) FROM meals_predictions;"
+expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM v_training_forecasts;"
 expect_deny saas_trainer "$PG_TRN" "SELECT count(*) FROM users;"
 expect_deny saas_trainer "$PG_TRN" "SELECT count(*) FROM patients;"
 

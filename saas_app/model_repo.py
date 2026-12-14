@@ -37,11 +37,11 @@ import tempfile
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, List, Literal, Optional, Tuple
 
 from fastapi import FastAPI, Header, HTTPException, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from common.model_integrity import ModelIntegrityError, sha256_file, verify_model_dir
 
@@ -82,6 +82,14 @@ def _active_file() -> Path:
 
 def _history_file() -> Path:
     return MODEL_REPO_DIR / "history.jsonl"
+
+
+def _reports_dir() -> Path:
+    return MODEL_REPO_DIR / "reports"
+
+
+# Report dei controlli di qualità del Champion conservati (uno a settimana: circa un anno).
+MAX_REPORTS = 52
 
 
 def _signing_key() -> str:
@@ -512,6 +520,57 @@ def download_version_artifact(version: str, filename: str):
     return _artifact_response(_resolve_version_dir(version), filename)
 
 
+class QualityReport(BaseModel):
+    """Report del controllo settimanale del Champion (solo metriche, nessun dato sanitario)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    type: Literal["champion_quality"]
+    run_at: datetime
+    champion_version: str
+    status: Literal["ok", "alert", "insufficient_data"]
+    n_forecasts: int
+    reasons: List[str] = []
+    retrain_outcome: Optional[str] = None
+
+
+def save_report(report: QualityReport) -> str:
+    reports = _reports_dir()
+    reports.mkdir(parents=True, exist_ok=True)
+    name = report.run_at.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + ".json"
+    with _repo_lock():
+        (reports / name).write_text(report.model_dump_json(indent=2), encoding="utf-8")
+        for old in sorted(reports.glob("*.json"))[:-MAX_REPORTS]:
+            old.unlink(missing_ok=True)
+    if report.status == "alert":
+        logger.warning("[QUALITÀ CHAMPION] Alert per la versione %s: %s",
+                       report.champion_version, "; ".join(report.reasons))
+    return name
+
+
+def latest_reports(limit: int = 1) -> List[dict]:
+    files = sorted(_reports_dir().glob("*.json"))[-limit:] if _reports_dir().is_dir() else []
+    return [json.loads(f.read_text(encoding="utf-8")) for f in reversed(files)]
+
+
+@app.put("/reports")
+def put_report(report: QualityReport, x_repo_token: Optional[str] = Header(default=None)) -> dict:
+    """Il trainer salva il report del giro (stesso token della pubblicazione)."""
+    expected_token = MODEL_REPO_UPLOAD_TOKEN or os.getenv("MODEL_REPO_UPLOAD_TOKEN", "")
+    if not expected_token or not x_repo_token or not secrets.compare_digest(x_repo_token, expected_token):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token upload non valido.")
+    return {"status": "stored", "report": save_report(report)}
+
+
+@app.get("/reports/latest")
+def get_latest_report() -> dict:
+    """Stato dell'ultimo controllo di qualità, letto dall'SLA monitor."""
+    found = latest_reports(1)
+    if not found:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nessun report disponibile.")
+    return found[0]
+
+
 class PublishBundle(BaseModel):
     metadata_b64: str
     onnx_b64: str
@@ -567,6 +626,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("versions", help="Elenca le versioni conservate e quella attiva.")
     sub.add_parser("history", help="Mostra il registro di pubblicazioni, promozioni e rollback.")
+    rp = sub.add_parser("reports", help="Mostra gli ultimi report di qualità del Champion.")
+    rp.add_argument("--last", type=int, default=5, help="Quanti report mostrare (default 5).")
     pr = sub.add_parser("promote", help="Mette in servizio una versione pubblicata.")
     pr.add_argument("--to", dest="to_version", default=None,
                     help="Versione da mettere in servizio (default: la più recente).")
@@ -587,6 +648,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             signed = "firmata" if v["signed"] else "NON firmata"
             gate = {"passed": "gate superato", "failed": "gate NON superato", "none": "-"}[str(v["gate"])]
             print(f"{mark} {v['model_version']:<20} {signed:<12} {gate:<18} creata {v['created_at']}  sha256 {v['model_sha256']}")
+        return 0
+    if args.command == "reports":
+        for report in latest_reports(max(1, args.last)):
+            print(json.dumps(report, ensure_ascii=False))
         return 0
     if args.command == "history":
         for entry in read_history():

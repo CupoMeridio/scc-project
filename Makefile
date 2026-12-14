@@ -3,7 +3,7 @@
 
 # .PHONY: Dichiara a Make che i nomi elencati NON sono file fisici su disco, ma "bersagli" (target) da eseguire sempre.
 # Senza .PHONY, la presenza di una directory omonima ai target ne impedirebbe la regolare esecuzione.
-.PHONY: help env env-cpu-minimal env-cpu-train train retrain model-versions model-show model-promote model-rollback test test-pg build scan cluster-up cluster-start cluster-stop deploy reset verify-netpol verify-db-roles verify-backup seed-demo test-endpoint simulate-cgm simulate-cgm-ingest stress-test cluster-down logs clean
+.PHONY: help env env-cpu-minimal env-cpu-train train retrain model-versions model-reports model-show model-promote model-rollback test test-pg build scan cluster-up cluster-start cluster-stop deploy reset verify-netpol verify-db-roles verify-backup seed-demo test-endpoint simulate-cgm simulate-cgm-ingest stress-test cluster-down logs clean
 
 # VARIABILI:
 # ?= significa "assegna questo valore se la variabile non e gia stata definita esternamente".
@@ -33,6 +33,7 @@ help:
 	@echo "  make retrain          - Avvia il Job Champion/Challenger: pubblica il Challenger con l'esito del gate, senza metterlo in servizio"
 	@echo "  make model-versions   - Elenca le versioni del modello: in servizio (*) e in attesa di promozione (?)"
 	@echo "  make model-show       - Metriche ed esito del gate della versione più recente (o MODEL_VERSION=x.y.z)"
+	@echo "  make model-reports    - Ultimi report del controllo settimanale di qualità del Champion"
 	@echo "  make model-promote    - Mette in servizio la versione pubblicata (o MODEL_VERSION=x.y.z) e riavvia i pod ML;"
 	@echo "                          se non ha superato il gate servono FORCE=1 REASON=\"motivazione\""
 	@echo "  make model-rollback   - Ripristina la versione precedente (o MODEL_VERSION=x.y.z) e riavvia i pod ML"
@@ -286,6 +287,10 @@ retrain:
 # attiva. Poi il rolling update dei pod di predizione carica la versione ripristinata.
 model-versions:
 	kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo versions
+
+# Ultimi report del controllo settimanale di qualità del Champion (stato ok, alert o dati insufficienti).
+model-reports:
+	kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo reports
 
 # Metriche ed esito del gate di una versione (default: la più recente, oppure MODEL_VERSION=x.y.z).
 model-show:

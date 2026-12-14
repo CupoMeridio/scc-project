@@ -40,7 +40,7 @@ RUN apt-get update && \
 
 COPY --from=builder --chown=appuser:appgroup /root/.local /home/appuser/.local
 COPY --chown=appuser:appgroup common/ /app/common/
-COPY --chown=appuser:appgroup model/train_lstm.py model/retrain_pipeline.py /app/model/
+COPY --chown=appuser:appgroup model/train_lstm.py model/retrain_pipeline.py model/quality_check.py /app/model/
 
 RUN chown -R appuser:appgroup /app
 

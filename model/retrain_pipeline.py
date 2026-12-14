@@ -47,6 +47,7 @@ from torch.utils.data import DataLoader, TensorDataset
 from common import MMOL_TO_MGDL, RISK_CLASSES
 from common.model_integrity import public_pem_from_private, sha256_file, verify_model_dir
 from common.model_signing import sign_manifest_ed25519
+from model.quality_check import QUALITY_WINDOW_DAYS, check_champion_quality, fetch_recent_forecasts
 from model.train_lstm import (
     EXOG,
     GlucoseHybridLSTM,
@@ -674,6 +675,19 @@ def publish_challenger_artifacts(repo_url: str, token: str, challenger_dir: Path
     return resp.json()
 
 
+def publish_quality_report(repo_url: str, token: str, report: Dict[str, Any]) -> None:
+    """Il report del giro resta nel Model Repository: l'SLA monitor ne legge lo stato."""
+    import httpx
+
+    verify_opt: bool | str = os.getenv("MODEL_CA_CERT_PATH", "") or True
+    try:
+        resp = httpx.put(repo_url.rstrip("/") + "/reports", json=report, headers={"X-Repo-Token": token},
+                         verify=verify_opt, timeout=10.0)
+        resp.raise_for_status()
+    except Exception as exc:
+        logger.error("Report di qualità non salvato nel Model Repository: %s", exc)
+
+
 def run_retrain_job(
     database_url: str,
     model_repo_url: str,
@@ -686,11 +700,9 @@ def run_retrain_job(
     epochs: int = 12,
 ) -> str:
     rows = fetch_training_rows(database_url)
-    if not rows:
-        logger.info("Nessuna riga disponibile in v_training_cgm_series: retraining saltato.")
-        return "skipped"
-
     work_dir = Path(tempfile.mkdtemp(prefix="retrain_"))
+    quality: Optional[Dict[str, Any]] = None
+    outcome = "failed"
     try:
         champion_dir = work_dir / "champion"
         challenger_dir = work_dir / "challenger"
@@ -701,6 +713,22 @@ def run_retrain_job(
         verify_model_dir(champion_dir, public_pem_from_private(signing_private_pem))
         champ_meta_raw = json.loads((champion_dir / "model_metadata.json").read_text(encoding="utf-8"))
         trained_until = _parse_iso_utc(champ_meta_raw.get("trained_until"))
+
+        # Prima del training: qualità in servizio del Champion sulle previsioni della settimana.
+        now = datetime.datetime.now(datetime.timezone.utc)
+        quality = check_champion_quality(
+            fetch_recent_forecasts(database_url, now - datetime.timedelta(days=QUALITY_WINDOW_DAYS)),
+            champ_meta_raw, now,
+        )
+        log = logger.warning if quality["status"] == "alert" else logger.info
+        log("Qualità in servizio del Champion %s: %s (previsioni=%d, RMSE=%s, accuratezza=%s) %s",
+            quality["champion_version"], quality["status"].upper(), quality["n_forecasts"],
+            quality["rmse_mmol_l"], quality["band_accuracy"], "; ".join(quality["reasons"]))
+
+        if not rows:
+            logger.info("Nessuna riga disponibile in v_training_cgm_series: retraining saltato.")
+            outcome = "skipped"
+            return outcome
 
         train, val, test = build_temporal_splits_from_series(rows, trained_until=trained_until)
         total_windows = len(train.y_delta) + len(val.y_delta) + len(test.y_delta)
@@ -719,7 +747,8 @@ def run_retrain_job(
                 "Finestre insufficienti (tot=%d<%d o test=%d<%d): retraining saltato.",
                 total_windows, min_sequences, len(test.y_delta), min_test_windows,
             )
-            return "skipped"
+            outcome = "skipped"
+            return outcome
 
         champ_rmse, champ_mae, champ_acc, champ_meta, champ_pred = evaluate_onnx_champion_with_preds(
             champion_dir, test
@@ -791,13 +820,18 @@ def run_retrain_job(
         res = publish_challenger_artifacts(model_repo_url, repo_upload_token, challenger_dir)
         if publishable:
             logger.info("[✓] Challenger PUBBLICATO, gate SUPERATO: in attesa di promozione (%s).", res)
-            return "published_gate_passed"
+            outcome = "published_gate_passed"
+            return outcome
         logger.info(
             "[!] Challenger PUBBLICATO, gate NON superato (IC 95%%, soglie puntuali o ipoglicemie): "
             "resta in attesa e si promuove solo con conferma esplicita dell'amministratore (%s).", res,
         )
-        return "published_gate_failed"
+        outcome = "published_gate_failed"
+        return outcome
     finally:
+        if quality is not None:
+            quality["retrain_outcome"] = outcome
+            publish_quality_report(model_repo_url, repo_upload_token, quality)
         shutil.rmtree(work_dir, ignore_errors=True)
 
 

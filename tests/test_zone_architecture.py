@@ -911,3 +911,40 @@ def test_revocation_redis_client_per_url(monkeypatch: pytest.MonkeyPatch):
         assert saas_auth._get_revocation_redis(readonly=True) is reader
     finally:
         saas_auth.reset_revocation_redis()
+
+
+def test_champion_quality_check_and_reports(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Qualità in servizio: alert oltre +20% di RMSE o -5 punti di accuratezza; report nel repository."""
+    import datetime as dt
+
+    from model.quality_check import MIN_FORECASTS, ForecastOutcome, check_champion_quality
+
+    now = dt.datetime(2026, 12, 14, tzinfo=dt.timezone.utc)
+    meta = {"model_version": "1.0.2", "test_metrics": {"test_rmse_mmol_l": 1.0, "test_risk_class_accuracy": 0.80}}
+
+    def forecasts(error: float, n: int = MIN_FORECASTS, version: str = "1.0.2"):
+        # Glicemie a 6 mmol/L: un errore di 0.5 resta nella stessa fascia, uno di 3 no.
+        return [ForecastOutcome(version, 6.0 + error, 6.0) for _ in range(n)]
+
+    ok = check_champion_quality(forecasts(0.5), meta, now)
+    assert ok["status"] == "ok" and ok["rmse_mmol_l"] == 0.5 and ok["band_accuracy"] == 1.0
+    worse = check_champion_quality(forecasts(1.25), meta, now)  # +25% di RMSE
+    assert worse["status"] == "alert" and "RMSE" in worse["reasons"][0]
+    bands = check_champion_quality(forecasts(0.0, n=28) + forecasts(3.0, n=12), meta, now)  # 70%
+    assert bands["band_accuracy"] < 0.75 and any("accuratezza" in r for r in bands["reasons"])
+    # Previsioni di un'altra versione o troppo poche: il confronto non è significativo.
+    assert check_champion_quality(forecasts(3.0, version="1.0.1"), meta, now)["status"] == "insufficient_data"
+    assert check_champion_quality(forecasts(3.0, n=MIN_FORECASTS - 1), meta, now)["status"] == "insufficient_data"
+
+    monkeypatch.setattr(model_repo, "MODEL_REPO_DIR", tmp_path / "repo_storage")
+    monkeypatch.setattr(model_repo, "BASELINE_MODEL_DIR", Path(__file__).resolve().parent.parent / "model")
+    monkeypatch.setattr(model_repo, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
+    monkeypatch.setattr(model_repo, "SAAS_ENV", "test")
+    with TestClient(model_repo.app) as tc:
+        assert tc.get("/reports/latest").status_code == 404
+        worse["retrain_outcome"] = "published_gate_failed"
+        assert tc.put("/reports", json=worse).status_code == 401
+        assert tc.put("/reports", json=worse, headers={"X-Repo-Token": "r" * 40}).status_code == 200
+        latest = tc.get("/reports/latest").json()
+        assert latest["status"] == "alert" and latest["champion_version"] == "1.0.2"
+        assert latest["retrain_outcome"] == "published_gate_failed"
