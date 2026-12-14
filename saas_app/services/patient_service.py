@@ -302,11 +302,11 @@ def declare_meal(
 
     try:
         ml_resp = call_ml_predict(patient.patient_code, glucose_history, exog)
-    except MlServiceUnavailableError:
+    except MlServiceUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Servizio di predizione ML temporaneamente non disponibile.",
-        )
+        ) from exc
 
     forecast_mmol = ml_resp.forecasted_glucose_mmol_l
     current_mmol = ml_resp.current_glucose_mmol_l

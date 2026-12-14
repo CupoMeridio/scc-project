@@ -28,7 +28,6 @@ import inspect    # Ispezione firma torch.onnx.export (compatibilità PyTorch >=
 import json       # Serializzazione e salvataggio dei metadati e dei parametri di normalizzazione
 import datetime   # Generazione di timestamp per tracciare la data esatta di addestramento
 import argparse   # Gestione dei parametri passati da riga di comando (es. --epochs, --data)
-from pathlib import Path # Gestione object-oriented dei percorsi su Windows/Linux/macOS
 from typing import Any, Dict
 
 import numpy as np  # Libreria fondamentale per il calcolo scientifico e la manipolazione di tensori
@@ -381,7 +380,7 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
     print(f"Campioni estratti -> Training: {len(df_train)} | Validazione: {len(df_val)} | Test: {len(df_test)}")
     
     # Estrazione delle matrici numeriche
-    S_train, E_train, y_train, g_now_train, cls_train = extract_features_and_targets(df_train)
+    S_train, E_train, y_train, _, _ = extract_features_and_targets(df_train)
     S_val, E_val, y_val, g_now_val, cls_val = extract_features_and_targets(df_val)
     S_test, E_test, y_test, g_now_test, cls_test = extract_features_and_targets(df_test)
     S_ho, E_ho, y_ho, g_now_ho, cls_ho = extract_features_and_targets(df_heldout)

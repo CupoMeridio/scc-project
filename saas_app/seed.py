@@ -231,7 +231,7 @@ def _seed_database_locked(
     # risponde, il seed prosegue senza pasti: nessuna previsione viene inventata.
     ml_available = True
 
-    for idx, (code, full_name, doc_idx, diet_limit) in enumerate(DEMO_PATIENTS):
+    for code, full_name, doc_idx, diet_limit in DEMO_PATIENTS:
         p_user = User(
             username=f"patient_{code}",
             password_hash=patient_pw_hash,

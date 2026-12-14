@@ -381,7 +381,7 @@ def decode_token_locally(raw_token: str, db: Optional[Session] = None) -> dict:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token non valido o scaduto.",
-        )
+        ) from None
 
     _check_redis_revocation(payload)
     if db is not None and saas_settings.SERVICE_MODE in ("all", "iam"):

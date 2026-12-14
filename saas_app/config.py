@@ -75,8 +75,6 @@ class SaasSettings:
     # Ogni quanto il worker rigenera la vista aggregata del manager (punto 12).
     MANAGER_VIEW_REFRESH_SECONDS: int = int(os.getenv("MANAGER_VIEW_REFRESH_SECONDS", "300"))
 
-    TLS_CERT_FILE: str = os.getenv("TLS_CERT_FILE", "")
-    TLS_KEY_FILE: str = os.getenv("TLS_KEY_FILE", "")
 
     # Il dataset OhioT1DM non è né nel git né nell'immagine seed.
     # Il Job di seed lo riceve da un volume montato in sola lettura (k8s/seed-demo-job.yaml).

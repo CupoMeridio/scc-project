@@ -23,7 +23,7 @@ from app.config import settings as ml_settings
 from saas_app import auth as saas_auth
 from saas_app import db as saas_db
 from saas_app import iam_client, model_repo
-from saas_app.auth import login_rate_limiter, reset_rate_limiters
+from saas_app.auth import reset_rate_limiters
 from saas_app.config import SaasSettings, saas_settings
 from saas_app.main import create_app
 from saas_app.models import User

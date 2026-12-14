@@ -32,7 +32,7 @@ def _ephemeral_ed25519_pems() -> tuple[str, str]:
 from app.main import app as ml_app
 from saas_app import db as saas_db
 from saas_app import repositories as saas_repo
-from saas_app.auth import hash_device_key, login_rate_limiter, reset_rate_limiters, verify_password
+from saas_app.auth import hash_device_key, reset_rate_limiters, verify_password
 from saas_app.config import SaasSettings, saas_settings
 from saas_app.main import app as saas_app
 from saas_app.models import AuditLog, CgmReading, Device, MealPrediction, Patient, User

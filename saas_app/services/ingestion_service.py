@@ -53,11 +53,11 @@ def enqueue_or_ingest_sample(
                     "cho_rate": payload.cho_rate,
                 }
             )
-        except Exception:
+        except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Coda di ingestione CGM temporaneamente non disponibile.",
-            )
+            ) from exc
         return CgmIngestResponse(status="queued", patient_code=patient.patient_code, recorded_at=ts)
 
     return persist_sample(db, payload, patient, ts)

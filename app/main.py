@@ -21,7 +21,6 @@ import os     # Interazione con il file system (verifica presenza del file model
 import re     # Espressioni regolari per sanitizzazione degli header HTTP e prevenzione log injection
 import json   # Lettura del file dei metadati del modello
 import time   # Misurazione del tempo di elaborazione della richiesta per calcolare la latenza
-import uuid   # Generazione di identificativi casuali univoci a 128 bit (UUID4) per il tracciamento
 import math   # Funzioni matematiche per verifica anti-NaN e anti-Inf
 import shutil # Copia/pulizia sicura della cache modello
 import ssl    # Contesto TLS verificato verso Model Repository interno
@@ -46,6 +45,7 @@ from app.schemas import (
     RISK_METADATA,
 )
 from common import classify_glucose, mmol_to_mgdl
+from common.http_security import apply_security_headers, request_id_from_header
 
 # -----------------------------------------------------------------------------
 # CONFIGURAZIONE DEI LOG STRUTTURATI
@@ -344,25 +344,18 @@ async def security_and_tracing_middleware(request: Request, call_next) -> Respon
     """
     Middleware HTTP asincrono per tracciabilità distribuita, telemetria di latenza e sicurezza OWASP.
     """
-    raw_req_id = request.headers.get("X-Request-ID", "")
-    # Sanitizzazione per prevenire Log Injection o Header Injection:
-    # Accetta solo identificativi alfanumerici e trattini (max 64 caratteri)
-    if raw_req_id and re.match(r"^[A-Za-z0-9_\-]{1,64}$", raw_req_id):
-        request_id = raw_req_id
-    else:
-        request_id = uuid.uuid4().hex[:12]
+    # Request-ID sanificato (log injection / header injection): common/http_security.py
+    request_id = request_id_from_header(request.headers.get("X-Request-ID", ""))
     request.state.request_id = request_id
 
     start_time = time.perf_counter()
     response: Response = await call_next(request)
     process_time_ms = (time.perf_counter() - start_time) * 1000.0
 
-    response.headers["X-Request-ID"] = request_id
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    if request.url.path not in ("/docs", "/redoc", "/docs/openapi.json"):
-        response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none';"
-    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    # Le pagine di documentazione (solo fuori produzione) caricano script: niente CSP restrittiva.
+    apply_security_headers(
+        response, request_id, with_csp=request.url.path not in ("/docs", "/redoc", "/docs/openapi.json")
+    )
     response.headers["X-Process-Time-Ms"] = f"{process_time_ms:.2f}"
 
     # Telemetria Service Monitoring (RF18 / RNF01): tracciamento automatico end-to-end
@@ -552,4 +545,4 @@ def predict(payload: PredictionRequest, request: Request) -> PredictionResponse:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Errore interno durante l'elaborazione dell'inferenza. Ref={request_id}"
-        )
+        ) from e

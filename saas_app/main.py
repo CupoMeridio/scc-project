@@ -4,13 +4,12 @@ RUOLO: Applicazione FastAPI SaaS con validazione fail-fast dei segreti e header 
 """
 
 import logging
-import re
-import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from sqlalchemy import text
 
+from common.http_security import apply_security_headers, request_id_from_header
 from saas_app.auth import _get_revocation_redis, reset_revocation_redis
 from saas_app.config import saas_settings
 from saas_app.db import SessionLocal
@@ -70,20 +69,10 @@ def create_app(service_mode: str | None = None) -> FastAPI:
 
     @application.middleware("http")
     async def security_tracing_middleware(request: Request, call_next) -> Response:
-        raw_req_id = request.headers.get("X-Request-ID", "")
-        if raw_req_id and re.match(r"^[A-Za-z0-9_\-]{1,64}$", raw_req_id):
-            request_id = raw_req_id
-        else:
-            request_id = uuid.uuid4().hex[:12]
+        request_id = request_id_from_header(request.headers.get("X-Request-ID", ""))
         request.state.request_id = request_id
-
         response: Response = await call_next(request)
-        response.headers["X-Request-ID"] = request_id
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none';"
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        apply_security_headers(response, request_id)
         return response
 
     @application.get("/api/health", tags=["Monitoring"])

@@ -247,12 +247,12 @@ def register_patient(
         db.add(new_user)
         try:
             db.flush()
-        except IntegrityError:
+        except IntegrityError as exc:
             db.rollback()
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Username, email o codice paziente già registrato.",
-            )
+            ) from exc
         new_user_id = new_user.id
 
     new_patient = Patient(
@@ -271,13 +271,13 @@ def register_patient(
         add_audit_event(db, current_user, "DOCTOR_REGISTER_PATIENT", request_id, new_patient.id)
         db.commit()
         db.refresh(new_patient)
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
         # L'account IAM rimane nello stato non attivabile `pending` (nessun endpoint DELETE).
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Username, email o codice paziente già registrato.",
-        )
+        ) from exc
 
     if use_iam_service:
         activate_patient_account_via_iam(new_user_id, provision_key)

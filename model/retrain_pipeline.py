@@ -610,9 +610,8 @@ def fetch_training_rows(database_url: str) -> List[TrainingRow]:
                 "SELECT pseudo_patient_id, recorded_at, glucose_mmol, insulin_u, cho_rate "
                 "FROM v_training_cgm_series ORDER BY pseudo_patient_id, recorded_at ASC"
             )
-            for pid, rec_at, g, ins, cho in cur.fetchall():
-                if rec_at.tzinfo is None:
-                    rec_at = rec_at.replace(tzinfo=datetime.timezone.utc)
+            for pid, raw_at, g, ins, cho in cur.fetchall():
+                rec_at = raw_at if raw_at.tzinfo else raw_at.replace(tzinfo=datetime.timezone.utc)
                 rows.append(
                     TrainingRow(
                         pseudo_patient_id=str(pid),

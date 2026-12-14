@@ -300,12 +300,12 @@ def internal_provision_patient_account(
     try:
         db.commit()
         db.refresh(new_user)
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Username già registrato.",
-        )
+        ) from exc
     return {"user_id": new_user.id, "temporary_password": temporary_password}
 
 
