@@ -28,18 +28,19 @@ spec:
         zone: application
     spec:
       automountServiceAccountToken: false
-      affinity:
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                labelSelector:
-                  matchExpressions:
-                    - key: app
-                      operator: In
-                      values:
-                        - diabetes-clinical-api
-                topologyKey: kubernetes.io/hostname
+      # Repliche distribuite sui due worker (al più una di differenza): ogni servizio ha una
+      # replica su ciascun worker. Un nodo guasto riceve un taint ed esce dal conteggio
+      # (nodeTaintsPolicy: Honor), così le repliche perse si ricreano sull'altro.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          matchLabelKeys:
+            - pod-template-hash
+          labelSelector:
+            matchLabels:
+              app: diabetes-clinical-api
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

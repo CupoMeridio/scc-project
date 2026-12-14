@@ -58,24 +58,19 @@ spec:
       # di comunicare con le API di Kubernetes, eliminando il rischio di furto credenziali (Credential Exfiltration).
       automountServiceAccountToken: false
 
-      # ------------------------------------------------------------------------
-      # ALTA DISPONIBILITÀ REALE (POD ANTI-AFFINITY MULTI-NODO)
-      # ------------------------------------------------------------------------
-      # Impone allo scheduler di Kubernetes di distribuire le 3 repliche su nodi worker differenti.
-      # preferredDuringScheduling... garantisce la massima dispersione tra i nodi worker (worker e worker2),
-      # prevenendo la concentrazione di tutti i pod su una singola macchina (Single Point of Failure).
-      affinity:
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                labelSelector:
-                  matchExpressions:
-                    - key: app
-                      operator: In
-                      values:
-                        - diabetes-forecasting-api
-                topologyKey: kubernetes.io/hostname
+      # Repliche distribuite sui due worker (al più una di differenza): ogni servizio ha una
+      # replica su ciascun worker. Un nodo guasto riceve un taint ed esce dal conteggio
+      # (nodeTaintsPolicy: Honor), così le repliche perse si ricreano sull'altro.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          matchLabelKeys:
+            - pod-template-hash
+          labelSelector:
+            matchLabels:
+              app: diabetes-forecasting-api
 
       # ------------------------------------------------------------------------
       # 2. POD SECURITY CONTEXT (Sicurezza a livello di Macchina/Pod)
