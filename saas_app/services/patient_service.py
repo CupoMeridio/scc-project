@@ -41,6 +41,11 @@ def _require_patient_profile(db: Session, user: Principal) -> Patient:
     patient = repo.get_patient_by_user_id(db, user.id)
     if patient is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Profilo paziente non trovato.")
+    if not patient.has_consent:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Consenso revocato: i dati non vengono più trattati e saranno cancellati.",
+        )
     return patient
 
 

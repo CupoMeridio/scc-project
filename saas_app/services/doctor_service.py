@@ -104,6 +104,7 @@ def list_patients(db: Session, current_user: Principal, request: Request) -> Lis
                 active_flags_count=flags_count,
                 status_color=color,
                 status_summary=summary,
+                consent_withdrawn=p.consent_withdrawn_at is not None,
             )
         )
 
@@ -264,6 +265,8 @@ def register_patient(
         diet_carb_limit_g=payload.diet_carb_limit_g,
         target_min_mmol=payload.target_min_mmol,
         target_max_mmol=payload.target_max_mmol,
+        # Il medico conferma il consenso raccolto (consent_confirmed è obbligatorio e vero).
+        consent_given_at=datetime.now(timezone.utc),
     )
     db.add(new_patient)
     try:
@@ -319,6 +322,21 @@ def update_diet(
     add_audit_event(db, current_user, "DOCTOR_UPDATE_DIET", request_id, patient.id)
     db.commit()
     return {"status": "updated", "diet_carb_limit_g": patient.diet_carb_limit_g}
+
+
+def withdraw_consent(db: Session, current_user: Principal, patient_id: int, request: Request) -> dict:
+    """
+    Il paziente revoca il consenso (lo comunica al centro, il medico lo registra). Da subito
+    il worker scarta i suoi campioni e il servizio paziente non tratta più i suoi dati; entro
+    un giorno il job di retention li cancella tutti, account compreso.
+    """
+    request_id = getattr(request.state, "request_id", "unknown")
+    patient = _require_assigned_patient(db, current_user, patient_id, request_id)
+    if patient.consent_withdrawn_at is None:
+        patient.consent_withdrawn_at = datetime.now(timezone.utc)
+        add_audit_event(db, current_user, "DOCTOR_RECORD_CONSENT_WITHDRAWAL", request_id, patient.id)
+        db.commit()
+    return {"status": "consent_withdrawn", "withdrawn_at": patient.consent_withdrawn_at.isoformat()}
 
 
 def create_intervention(

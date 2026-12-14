@@ -67,6 +67,17 @@ def update_patient_diet(
     return doctor_service.update_diet(db, current_user, patient_id, payload, request)
 
 
+@router.post("/patients/{patient_id}/consent-withdrawal")
+def record_consent_withdrawal(
+    patient_id: int,
+    request: Request,
+    current_user: Principal = Depends(require_roles("doctor")),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Registra la revoca del consenso: i dati del paziente vengono cancellati entro un giorno."""
+    return doctor_service.withdraw_consent(db, current_user, patient_id, request)
+
+
 @router.post("/patients/{patient_id}/interventions", response_model=InterventionItem, status_code=status.HTTP_201_CREATED)
 def create_intervention(
     patient_id: int,

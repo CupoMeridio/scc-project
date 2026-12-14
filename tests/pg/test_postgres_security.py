@@ -39,6 +39,7 @@ ROLES = (
     "saas_worker",
     "saas_trainer",
     "saas_aggregator",
+    "saas_retention",
 )
 
 
@@ -306,3 +307,33 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
     finally:
         mig_engine.dispose()
         clin_engine2.dispose()
+
+    # 7. Job di retention con il suo ruolo: cancella tutti i dati di un paziente che ha
+    #    revocato il consenso, senza poter leggere i dati clinici, e lo registra nell'audit log.
+    from datetime import datetime, timezone
+
+    from sqlalchemy.orm import Session
+
+    from saas_app import retention
+
+    mig_engine3 = _role_engine(migrator_url)
+    ret_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_retention", role_pws["saas_retention"], dbname))
+    try:
+        with mig_engine3.begin() as conn:
+            pid, uid = conn.execute(text("SELECT id, user_id FROM patients ORDER BY id LIMIT 1")).one()
+            conn.execute(text("UPDATE patients SET consent_withdrawn_at = NOW() WHERE id = :p"), {"p": pid})
+        with Session(ret_engine) as db:
+            summary = retention.run(db, datetime.now(timezone.utc))
+        assert summary["patients_erased"] == 1
+        with mig_engine3.connect() as conn:
+            assert conn.execute(text("SELECT count(*) FROM patients WHERE id = :p"), {"p": pid}).scalar_one() == 0
+            assert conn.execute(text("SELECT count(*) FROM users WHERE id = :u"), {"u": uid}).scalar_one() == 0
+            assert conn.execute(text("SELECT count(*) FROM cgm_readings WHERE patient_id = :p"), {"p": pid}).scalar_one() == 0
+            assert conn.execute(text(
+                "SELECT count(*) FROM audit_logs WHERE action = 'RETENTION_PATIENT_ERASED' AND target_patient_id = :p"
+            ), {"p": pid}).scalar_one() == 1
+        _assert_denied(ret_engine, "SELECT glucose_mmol FROM cgm_readings LIMIT 1")
+        _assert_denied(ret_engine, "SELECT full_name FROM patients LIMIT 1")
+    finally:
+        mig_engine3.dispose()
+        ret_engine.dispose()

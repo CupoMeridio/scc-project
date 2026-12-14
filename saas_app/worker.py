@@ -7,7 +7,6 @@ import logging
 import os
 import signal
 import time
-from datetime import datetime, timezone
 
 from saas_app import repositories as repo
 from saas_app.config import saas_settings
@@ -36,8 +35,6 @@ logger = logging.getLogger("cgm-ingestion-worker")
 HEARTBEAT_PATH = os.getenv("WORKER_HEARTBEAT_PATH", "/tmp/cgm-worker-alive")
 _running = True
 
-# Cadenza della manutenzione periodica (pulizia dei token revocati scaduti).
-_MAINTENANCE_INTERVAL_SECONDS = 3600
 
 
 def _heartbeat() -> None:
@@ -55,20 +52,6 @@ def _handle_stop(signum, _frame):
     _running = False
 
 
-def _cleanup_revoked_tokens() -> None:
-    """Rimuove token revocati e sessioni scaduti: le tabelle non crescono senza limite (P12)."""
-    try:
-        with SessionLocal() as db:
-            now = datetime.now(timezone.utc)
-            removed = repo.delete_expired_revoked_tokens(db, now)
-            sessions = repo.delete_expired_refresh_tokens(db, now)
-            db.commit()
-        if removed or sessions:
-            logger.info("[✓] Rimossi %d token revocati e %d refresh token scaduti.", removed, sessions)
-    except Exception as exc:  # pragma: no cover - solo diagnostico
-        logger.error("Pulizia dei token revocati fallita: %s", exc)
-
-
 def process_raw_message(raw_payload: str) -> None:
     data, _attempt = decode_envelope(raw_payload)
     req = CgmIngestRequest.model_validate(data)
@@ -76,6 +59,10 @@ def process_raw_message(raw_payload: str) -> None:
         patient = repo.get_patient_ref_by_code(db, req.patient_code)
         if patient is None:
             raise ValueError(f"Paziente '{req.patient_code}' non trovato per l'evento in coda.")
+        if not repo.patient_consent_active(db, patient.id):
+            # Senza consenso (o dopo la revoca) il campione non viene mai salvato.
+            logger.info("Campione scartato: consenso assente o revocato (paziente id %s).", patient.id)
+            return
         # persist_sample salva la lettura e, nella stessa transazione, assegna la verità a
         # terra (actual_glucose_30m_mmol) ai pasti il cui +30 min è ora raggiunto (P9).
         persist_sample(db, req, patient)
@@ -89,16 +76,11 @@ def main() -> None:
 
     client = build_sync_redis()
     recover_inflight(client)
-    _cleanup_revoked_tokens()
-    last_maintenance = time.monotonic()
     _heartbeat()
     logger.info("[✓] Ingestion Worker avviato in ascolto su coda '%s'.", saas_settings.REDIS_QUEUE_NAME)
 
     while _running:
         _heartbeat()
-        if time.monotonic() - last_maintenance >= _MAINTENANCE_INTERVAL_SECONDS:
-            _cleanup_revoked_tokens()
-            last_maintenance = time.monotonic()
         try:
             raw_payload = claim_for_processing(client, timeout=5)
         except Exception as exc:

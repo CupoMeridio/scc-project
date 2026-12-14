@@ -250,6 +250,7 @@ def _seed_database_locked(
             diet_carb_limit_g=diet_limit,
             target_min_mmol=3.9,
             target_max_mmol=10.0,
+            consent_given_at=datetime.now(timezone.utc),
         )
         db.add(patient)
         db.flush()

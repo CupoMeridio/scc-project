@@ -1,5 +1,7 @@
 let doctorChart = null;
 let selectedPatientId = null;
+// Pazienti che hanno revocato il consenso (dalla lista): il pulsante di revoca non serve più.
+let withdrawnPatientIds = new Set();
 let activeDocRange = "week";
 
 document.addEventListener("DOMContentLoaded", async () => {
@@ -27,12 +29,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("dietForm").addEventListener("submit", onUpdateDiet);
   document.getElementById("interventionForm").addEventListener("submit", onCreateIntervention);
   document.getElementById("reviewAllFlagsBtn").addEventListener("click", () => reviewFlags(null));
+  document.getElementById("withdrawConsentBtn").addEventListener("click", onWithdrawConsent);
 
   await loadPatientsList(true);
 });
 
 async function loadPatientsList(selectFirst = false) {
   const patients = await apiFetch("/api/doctor/patients");
+  withdrawnPatientIds = new Set(patients.filter((p) => p.consent_withdrawn).map((p) => p.patient_id));
   const listEl = document.getElementById("patientsList");
 
   if (patients.length === 0) {
@@ -50,7 +54,7 @@ async function loadPatientsList(selectFirst = false) {
       <div class="patient-item ${p.patient_id === selectedPatientId ? "selected" : ""}" data-id="${p.patient_id}">
         <div>
           <strong>${escapeHtml(p.full_name)}</strong> <span class="muted">(#${escapeHtml(p.patient_code)})</span><br>
-          <span class="muted">${escapeHtml(p.status_summary)}</span>
+          <span class="muted">${p.consent_withdrawn ? "Consenso revocato: dati in cancellazione" : escapeHtml(p.status_summary)}</span>
         </div>
         <span class="dot dot-${escapeHtml(p.status_color)}" title="${escapeHtml(p.status_summary)}"></span>
       </div>`
@@ -78,6 +82,8 @@ async function loadPatientDetail(patientId, range) {
   document.getElementById("detailMeta").textContent =
     `Email: ${d.email} | Dieta attuale: ${d.diet_carb_limit_g} g | Target: ${d.target_min_mmol}–${d.target_max_mmol} mmol/L | ` +
     `Pasti sopra dieta: ${d.trends.above_diet_meals_pct}% | Regolarità: ${d.trends.meal_regularity_per_day} pasti/giorno`;
+
+  document.getElementById("withdrawConsentBtn").classList.toggle("hidden", withdrawnPatientIds.has(patientId));
 
   document.getElementById("dietCarbLimit").value = d.diet_carb_limit_g;
   document.getElementById("dietMinMmol").value = d.target_min_mmol;
@@ -233,6 +239,22 @@ async function reviewFlags(mealIds) {
   }
 }
 
+/** Il paziente ha revocato il consenso: da ora nessun nuovo dato, cancellazione entro un giorno. */
+async function onWithdrawConsent() {
+  if (!selectedPatientId) return;
+  const ok = window.confirm(
+    "Registrare la revoca del consenso? Da subito i dati del paziente non vengono più raccolti " +
+      "ed entro un giorno vengono cancellati tutti, account compreso. L'operazione non è reversibile."
+  );
+  if (!ok) return;
+  try {
+    await apiFetch(`/api/doctor/patients/${selectedPatientId}/consent-withdrawal`, { method: "POST" });
+    await loadPatientsList();
+  } catch (err) {
+    window.alert(err.message);
+  }
+}
+
 async function onRegisterPatient(e) {
   e.preventDefault();
   const msgBox = document.getElementById("registerMsg");
@@ -246,6 +268,7 @@ async function onRegisterPatient(e) {
         email: document.getElementById("regEmail").value.trim(),
         patient_code: document.getElementById("regCode").value.trim(),
         diet_carb_limit_g: parseFloat(document.getElementById("regDiet").value),
+        consent_confirmed: document.getElementById("regConsent").checked,
       }),
     });
     // La password temporanea è generata dal server e mostrata una sola volta (N3).

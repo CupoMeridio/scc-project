@@ -85,6 +85,9 @@ class SaasSettings:
     # totale (~83/s): un utente può usarne al massimo 120/min (2/s, circa il 2.4%), molto sopra
     # l'uso reale (ogni pagina fa 2-5 chiamate API). La dichiarazione del pasto chiama il
     # modello: 6/min per paziente. Valore 0 = limite disattivato (solo per gli stress test).
+    # Periodo di conservazione dei campioni, dei pasti e delle previsioni concordato con il
+    # centro: oltre, il job di retention li cancella.
+    RETENTION_DAYS: int = int(os.getenv("RETENTION_DAYS", "365"))
     USER_RATE_LIMIT_PER_MIN: int = int(os.getenv("USER_RATE_LIMIT_PER_MIN", "120"))
     MEAL_RATE_LIMIT_PER_MIN: int = int(os.getenv("MEAL_RATE_LIMIT_PER_MIN", "6"))
 

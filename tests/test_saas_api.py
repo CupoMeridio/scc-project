@@ -259,6 +259,7 @@ def test_register_patient_returns_server_generated_password_once(saas_env, caplo
                 "username": "patient_777",
                 "email": "giulia@diabetes-saas.local",
                 "patient_code": "777",
+                "consent_confirmed": True,
                 "diet_carb_limit_g": 60,
                 "password": "PasswordSceltaDalMedico1!",
             },
@@ -494,6 +495,7 @@ def test_doctor_ownership_conflict_and_intervention(saas_env):
         "email": "p999@diabetes-saas.local",
         "full_name": "Nuovo Paziente Test",
         "patient_code": "999",
+        "consent_confirmed": True,
         "diet_carb_limit_g": 55.0,
     }
     reg = rossi.post("/api/doctor/patients", json=new_payload)
@@ -526,6 +528,7 @@ def test_no_recent_data_uses_null_and_is_excluded_from_stats(saas_env):
             "email": "p888@diabetes-saas.local",
             "full_name": "Paziente Senza Sensore",
             "patient_code": "888",
+            "consent_confirmed": True,
             "diet_carb_limit_g": 60,
         },
     )
@@ -642,6 +645,7 @@ def test_p9_ground_truth_backfill_and_optional_mae(saas_env):
             "email": "p901@diabetes-saas.local",
             "full_name": "Paziente Backfill",
             "patient_code": "901",
+            "consent_confirmed": True,
             "diet_carb_limit_g": 60,
         },
     )
@@ -1785,3 +1789,83 @@ def test_aggregated_views_hide_groups_below_five_patients(saas_env):
     dashboard = manager.get("/api/manager/dashboard").json()
     assert dashboard["aggregated_risk_distribution"]["7"] == 0
     assert dashboard["small_group_suppressed"] is (dashboard["total_patients"] < 5)
+
+
+def test_consent_withdrawal_stops_ingestion_and_retention_erases_everything(saas_env, monkeypatch):
+    """Consenso: obbligatorio alla registrazione; dopo la revoca niente nuovi dati e cancellazione completa."""
+    from saas_app import queue_client as qc
+    from saas_app import retention, worker
+    from saas_app.models import Intervention, RefreshToken, RevokedToken
+
+    app, SessionLocal, _, _ = saas_env
+    reset_rate_limiters()
+    monkeypatch.setattr(worker, "SessionLocal", SessionLocal)
+    doctor = _login_client(app, "dr.rossi", "TestDoctor-2026!")
+    payload = {
+        "username": "patient_777", "email": "p777@diabetes-saas.local", "full_name": "Paziente Consenso",
+        "patient_code": "777", "diet_carb_limit_g": 60,
+    }
+    assert doctor.post("/api/doctor/patients", json=payload).status_code == 422  # consenso mancante
+    reg = doctor.post("/api/doctor/patients", json={**payload, "consent_confirmed": True})
+    assert reg.status_code == 201
+    patient_id = reg.json()["patient_id"]
+    patient = _login_client(app, "patient_777", reg.json()["temporary_password"])
+    patient.post("/api/auth/change-password",
+                 json={"old_password": reg.json()["temporary_password"], "new_password": "Consenso-2026!"})
+
+    def sample(minutes_ago: int, glucose: float) -> str:
+        ts = (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat()
+        return qc.encode_event({"patient_code": "777", "recorded_at": ts, "glucose_mmol": glucose,
+                                "insulin_u": 0.0, "insulin_next_u": [0.0] * 6, "cho_rate": 0.0})
+
+    worker.process_raw_message(sample(10, 6.1))
+    with SessionLocal() as db:
+        assert db.query(CgmReading).filter(CgmReading.patient_id == patient_id).count() == 1
+        db.add(Intervention(patient_id=patient_id, doctor_id=db.get(Patient, patient_id).doctor_id,
+                            intervention_type="reminder", cause="patient_behavior", notes="t",
+                            created_at=datetime.now(timezone.utc)))
+        db.commit()
+
+    # Revoca registrata dal medico: niente nuovi campioni, il servizio paziente non tratta più i dati.
+    out = doctor.post(f"/api/doctor/patients/{patient_id}/consent-withdrawal")
+    assert out.status_code == 200
+    listed = next(p for p in doctor.get("/api/doctor/patients").json() if p["patient_id"] == patient_id)
+    assert listed["consent_withdrawn"] is True
+    worker.process_raw_message(sample(5, 7.2))
+    with SessionLocal() as db:
+        assert db.query(CgmReading).filter(CgmReading.patient_id == patient_id).count() == 1
+    assert patient.get("/api/patient/summary").status_code == 403
+    assert patient.post("/api/patient/meals", json={"carbs_g": 30.0}).status_code == 403
+
+    # Dati scaduti di un altro paziente e token scaduti.
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        other = db.query(Patient).filter(Patient.patient_code == "591").one()
+        other_id = other.id
+        erased_user_id = db.get(Patient, patient_id).user_id
+        old = now - timedelta(days=saas_settings.RETENTION_DAYS + 1)
+        db.add(CgmReading(patient_id=other.id, recorded_at=old, glucose_mmol=5.0, insulin_u=0.0,
+                          insulin_next_u=[0.0] * 6, cho_rate=0.0))
+        db.add(RevokedToken(jti="expired-jti", expires_at=now - timedelta(minutes=1)))
+        db.add(RevokedToken(jti="valid-jti", expires_at=now + timedelta(minutes=10)))
+        db.commit()
+    with SessionLocal() as db:
+        other_cgm = db.query(CgmReading).filter(CgmReading.patient_id == other_id).count()
+
+    with SessionLocal() as db:
+        summary = retention.run(db, now)
+    assert summary["patients_erased"] == 1
+    assert summary["cgm_readings"] >= 1 and summary["revoked_tokens"] >= 1
+    with SessionLocal() as db:
+        assert db.get(Patient, patient_id) is None
+        assert db.query(User).filter(User.username == "patient_777").first() is None
+        for model in (CgmReading, MealPrediction, Intervention, Device):
+            assert db.query(model).filter(model.patient_id == patient_id).count() == 0
+        assert db.query(RefreshToken).filter(RefreshToken.user_id == erased_user_id).count() == 0
+        assert db.query(CgmReading).filter(CgmReading.patient_id == other_id).count() == other_cgm - 1
+        assert {t.jti for t in db.query(RevokedToken).all()} >= {"valid-jti"}
+        assert "expired-jti" not in {t.jti for t in db.query(RevokedToken).all()}
+        erased = db.query(AuditLog).filter(AuditLog.action == "RETENTION_PATIENT_ERASED").one()
+        assert erased.target_patient_id == patient_id and erased.actor_role == "system"
+    # L'account non esiste più.
+    assert TestClient(app).post("/api/auth/login", json={"username": "patient_777", "password": "Consenso-2026!"}).status_code == 401

@@ -157,6 +157,8 @@ class DoctorPatientItem(BaseModel):
     active_flags_count: int
     status_color: Literal["green", "orange", "red"]
     status_summary: str
+    # Consenso revocato: i dati del paziente saranno cancellati dal job di retention.
+    consent_withdrawn: bool = False
 
 
 class InterventionItem(BaseModel):
@@ -249,6 +251,8 @@ class RegisterPatientRequest(BaseModel):
     diet_carb_limit_g: float = Field(default=60.0, ge=10.0, le=300.0)
     target_min_mmol: float = Field(default=3.9, ge=2.5, le=6.0)
     target_max_mmol: float = Field(default=10.0, ge=6.0, le=18.0)
+    # Il medico dichiara di aver raccolto il consenso del paziente: senza, nessuna registrazione.
+    consent_confirmed: Literal[True]
 
 
 class RegisterPatientResponse(DoctorPatientItem):

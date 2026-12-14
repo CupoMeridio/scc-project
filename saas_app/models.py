@@ -88,6 +88,14 @@ class Patient(Base):
     target_min_mmol: Mapped[float] = mapped_column(Float, default=3.9, nullable=False)
     target_max_mmol: Mapped[float] = mapped_column(Float, default=10.0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    # Consenso al trattamento dei dati sanitari: registrato dal medico, revocabile. Dopo la
+    # revoca il worker scarta i campioni e il job di retention cancella i dati del paziente.
+    consent_given_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    consent_withdrawn_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    @property
+    def has_consent(self) -> bool:
+        return self.consent_given_at is not None and self.consent_withdrawn_at is None
 
     user: Mapped["User"] = relationship("User", back_populates="patient_profile", foreign_keys=[user_id])
     doctor: Mapped["User"] = relationship("User", foreign_keys=[doctor_id])

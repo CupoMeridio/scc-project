@@ -26,6 +26,7 @@ PG_ING=$(kubectl get secret -n "$NAMESPACE" pg-role-ingest -o jsonpath='{.data.p
 PG_WRK=$(kubectl get secret -n "$NAMESPACE" pg-role-worker -o jsonpath='{.data.password}' | base64 -d)
 PG_TRN=$(kubectl get secret -n "$NAMESPACE" pg-role-trainer -o jsonpath='{.data.password}' | base64 -d)
 PG_AGG=$(kubectl get secret -n "$NAMESPACE" pg-role-aggregator -o jsonpath='{.data.password}' | base64 -d)
+PG_RET=$(kubectl get secret -n "$NAMESPACE" pg-role-retention -o jsonpath='{.data.password}' | base64 -d)
 PG_MIG=$(kubectl get secret -n "$NAMESPACE" migrator-secrets -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
 
 expect_ok() {
@@ -92,8 +93,19 @@ expect_deny saas_worker "$PG_WRK" "SELECT email FROM patients LIMIT 1;"
 expect_deny saas_worker "$PG_WRK" "SELECT carbs_g FROM meals_predictions LIMIT 1;"
 expect_deny saas_worker "$PG_WRK" "SELECT count(*) FROM users;"
 expect_deny saas_worker "$PG_WRK" "SELECT count(*) FROM devices;"
-expect_ok saas_worker "$PG_WRK" "SELECT count(expires_at) FROM refresh_tokens;"
-expect_deny saas_worker "$PG_WRK" "SELECT token_hash FROM refresh_tokens LIMIT 1;"
+expect_ok saas_worker "$PG_WRK" "SELECT count(*) FROM patients WHERE consent_given_at IS NOT NULL AND consent_withdrawn_at IS NULL;"
+expect_deny saas_worker "$PG_WRK" "SELECT count(expires_at) FROM refresh_tokens;"
+expect_deny saas_worker "$PG_WRK" "DELETE FROM revoked_tokens WHERE expires_at < now() - interval '100 years';"
+
+# Job di retention: solo cancellazioni (con le colonne per scegliere le righe) e audit log.
+expect_ok saas_retention "$PG_RET" "DELETE FROM cgm_readings WHERE recorded_at < now() - interval '100 years';"
+expect_ok saas_retention "$PG_RET" "DELETE FROM revoked_tokens WHERE expires_at < now() - interval '100 years';"
+expect_ok saas_retention "$PG_RET" "SELECT count(*) FROM patients WHERE consent_withdrawn_at IS NOT NULL;"
+expect_deny saas_retention "$PG_RET" "SELECT glucose_mmol FROM cgm_readings LIMIT 1;"
+expect_deny saas_retention "$PG_RET" "SELECT full_name, email FROM patients LIMIT 1;"
+expect_deny saas_retention "$PG_RET" "SELECT password_hash FROM users LIMIT 1;"
+expect_deny saas_retention "$PG_RET" "UPDATE patients SET consent_withdrawn_at = NULL WHERE false;"
+expect_deny saas_retention "$PG_RET" "DELETE FROM audit_logs WHERE false;"
 expect_deny saas_worker "$PG_WRK" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_overview;"
 
 # Job di aggregazione: solo REFRESH (MAINTAIN), nessuna lettura delle viste o delle tabelle.

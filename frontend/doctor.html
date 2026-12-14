@@ -54,6 +54,12 @@
               <label for="regDiet">Limite Carboidrati Dieta (g)</label>
               <input id="regDiet" type="number" min="10" max="300" value="60" required />
             </div>
+            <div class="form-row">
+              <label for="regConsent">
+                <input id="regConsent" type="checkbox" required />
+                Il paziente ha firmato il consenso al trattamento dei dati sanitari
+              </label>
+            </div>
             <button type="submit" class="btn btn-primary btn-block">Registra Paziente</button>
             <p class="muted mt-8px">La password iniziale è generata dal server e mostrata una sola volta al termine della registrazione.</p>
           </form>
@@ -67,6 +73,7 @@
             <div>
               <h2 id="detailName" class="mb-2px">Seleziona un paziente</h2>
               <div class="muted" id="detailMeta">--</div>
+              <button type="button" id="withdrawConsentBtn" class="btn btn-outline btn-sm mt-8px hidden">Registra la revoca del consenso</button>
             </div>
             <div class="btn-group" id="docRangeButtons">
               <button type="button" class="btn btn-secondary btn-sm active" data-range="week">Settimana</button>

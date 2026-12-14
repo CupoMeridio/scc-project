@@ -277,6 +277,7 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
                     "username": "patient_888",
                     "full_name": "Paziente Otto",
                     "email": "p888@example.test",
+                    "consent_confirmed": True,
                 },
             )
             assert reg_res.status_code == 201
@@ -291,6 +292,7 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
                     "username": "patient_888_dup",
                     "full_name": "Paziente Duplicato",
                     "email": "p888_dup@example.test",
+                    "consent_confirmed": True,
                 },
             )
             assert dup_res.status_code == 409

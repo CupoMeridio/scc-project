@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import delete, desc, func, select, text, update
+from sqlalchemy import desc, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -20,7 +20,6 @@ from saas_app.models import (
     Intervention,
     MealPrediction,
     Patient,
-    RefreshToken,
     RevokedToken,
     User,
     ensure_utc,
@@ -232,6 +231,14 @@ def get_patient_ref_by_code(db: Session, patient_code: str) -> Optional[PatientR
     return PatientRef(id=row.id, patient_code=row.patient_code) if row else None
 
 
+def patient_consent_active(db: Session, patient_id: int) -> bool:
+    """Worker: il campione si salva solo se il consenso è registrato e non revocato."""
+    row = db.execute(
+        select(Patient.consent_given_at, Patient.consent_withdrawn_at).where(Patient.id == patient_id)
+    ).first()
+    return row is not None and row.consent_given_at is not None and row.consent_withdrawn_at is None
+
+
 def get_active_device_by_key_hash(db: Session, key_hash: str) -> Optional[DeviceRef]:
     """Lookup dell'ingest: legge solo le colonne concesse a saas_ingest su devices e patients."""
     row = db.execute(
@@ -360,15 +367,3 @@ def refresh_manager_views(db: Session) -> bool:
 def revoke_jti(db: Session, jti: str, expires_at: datetime) -> None:
     if db.execute(select(RevokedToken.id).where(RevokedToken.jti == jti)).first() is None:
         db.add(RevokedToken(jti=jti, expires_at=expires_at))
-
-
-def delete_expired_refresh_tokens(db: Session, now: datetime) -> int:
-    """Elimina i refresh token delle sessioni terminate (scadenza assoluta superata)."""
-    result = db.execute(delete(RefreshToken).where(RefreshToken.expires_at < now))
-    return int(result.rowcount or 0)
-
-
-def delete_expired_revoked_tokens(db: Session, now: datetime) -> int:
-    """Elimina i token revocati ormai scaduti: la tabella non cresce all'infinito (P12)."""
-    result = db.execute(delete(RevokedToken).where(RevokedToken.expires_at < now))
-    return int(result.rowcount or 0)
