@@ -47,7 +47,7 @@ help:
 	@echo "  make deploy           - Deploy ripetibile: crea il cluster se manca, conserva dati e segreti"
 	@echo "  make reset            - DISTRUTTIVO: elimina il cluster e i suoi dati, poi esegue make deploy"
 	@echo "  make verify-netpol    - Verifica assertiva dell'enforcement delle NetworkPolicy (P4)"
-	@echo "  make verify-db-roles  - Verifica assertiva sul cluster dei 6 ruoli PostgreSQL e viste"
+	@echo "  make verify-db-roles  - Verifica assertiva sul cluster dei ruoli PostgreSQL e dei permessi"
 	@echo "  make verify-backup    - Verifica assertiva di backup cifrato X25519+AES-GCM e restore"
 	@echo "  make seed-demo        - (OPT-IN) Carica dati demo con password casuali e le stampa a schermo"
 	@echo "  make test-endpoint    - Invia richieste curl di prova (/health e /predict)"
@@ -190,18 +190,18 @@ seed-demo:
 	DEMO_PATIENT_PASSWORD=$$(openssl rand -hex 12); \
 	DEMO_DOCTOR_PASSWORD=$$(openssl rand -hex 12); \
 	DEMO_MANAGER_PASSWORD=$$(openssl rand -hex 12); \
-	kubectl delete secret demo-credentials --ignore-not-found >/dev/null 2>&1 || true; \
-	kubectl create secret generic demo-credentials \
+	kubectl delete secret demo-credentials -n data --ignore-not-found >/dev/null 2>&1 || true; \
+	kubectl create secret generic demo-credentials -n data \
 	  --from-literal=DEMO_PATIENT_PASSWORD="$$DEMO_PATIENT_PASSWORD" \
 	  --from-literal=DEMO_DOCTOR_PASSWORD="$$DEMO_DOCTOR_PASSWORD" \
 	  --from-literal=DEMO_MANAGER_PASSWORD="$$DEMO_MANAGER_PASSWORD" >/dev/null; \
-	kubectl delete job diabetes-saas-demo --ignore-not-found >/dev/null 2>&1 || true; \
+	kubectl delete job diabetes-saas-demo -n data --ignore-not-found >/dev/null 2>&1 || true; \
 	sed 's/:1\.0\.0/:$(IMAGE_TAG)/g' k8s/seed-demo-job.yaml | kubectl apply -f - >/dev/null; \
-	kubectl wait --for=condition=complete job/diabetes-saas-demo --timeout=180s >/dev/null; \
-	DEVICE_ARGS=$$(kubectl logs job/diabetes-saas-demo 2>/dev/null | sed -n 's/.*DEVICE_KEY \([^ ]*\) \([^ ]*\).*/--from-literal=\1=\2/p'); \
+	kubectl wait --for=condition=complete job/diabetes-saas-demo -n data --timeout=180s >/dev/null; \
+	DEVICE_ARGS=$$(kubectl logs job/diabetes-saas-demo -n data 2>/dev/null | sed -n 's/.*DEVICE_KEY \([^ ]*\) \([^ ]*\).*/--from-literal=\1=\2/p'); \
 	if [ -n "$$DEVICE_ARGS" ]; then \
-	  kubectl delete secret device-keys --ignore-not-found >/dev/null 2>&1 || true; \
-	  kubectl create secret generic device-keys $$DEVICE_ARGS >/dev/null; \
+	  kubectl delete secret device-keys -n data --ignore-not-found >/dev/null 2>&1 || true; \
+	  kubectl create secret generic device-keys -n data $$DEVICE_ARGS >/dev/null; \
 	  echo "[✓] Secret device-keys creato con $$(echo "$$DEVICE_ARGS" | wc -l) chiavi dispositivo (N1)."; \
 	else \
 	  echo "[!] Nessuna chiave dispositivo nei log del Job (DB già popolato?):"; \
@@ -237,10 +237,10 @@ simulate-cgm:
 # Legge la chiave del dispositivo dal Secret `device-keys` creato dal Job di seed (N1)
 # e invia i campioni attraverso il gateway, come un dispositivo reale (/api/cgm/ingest).
 simulate-cgm-ingest:
-	@KEY=$$(kubectl get secret device-keys -o jsonpath='{.data.patient_$(PATIENT)}' 2>/dev/null | base64 -d); \
+	@KEY=$$(kubectl get secret device-keys -n data -o jsonpath='{.data.patient_$(PATIENT)}' 2>/dev/null | base64 -d); \
 	if [ -z "$$KEY" ]; then \
 	  echo "[-] Chiave del paziente $(PATIENT) assente nel Secret device-keys."; \
-	  echo "    Esegui prima 'make seed-demo' e verifica con: kubectl get secret device-keys"; \
+	  echo "    Esegui prima 'make seed-demo' e verifica con: kubectl get secret device-keys -n data"; \
 	  exit 1; \
 	fi; \
 	$(PYTHON) scripts/simulate_cgm_patient.py --ingest --endpoint https://localhost --insecure \
@@ -256,23 +256,23 @@ retrain:
 	@bash -euo pipefail -c '\
 	  mkdir -p docs/audit_reports; \
 	  REPORT="docs/audit_reports/retrain_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
-	  kubectl delete job diabetes-model-trainer-manual --ignore-not-found >/dev/null; \
-	  kubectl create job --from=cronjob/diabetes-model-trainer diabetes-model-trainer-manual >/dev/null; \
+	  kubectl delete job diabetes-model-trainer-manual -n training --ignore-not-found >/dev/null; \
+	  kubectl create job -n training --from=cronjob/diabetes-model-trainer diabetes-model-trainer-manual >/dev/null; \
 	  for i in $$(seq 1 240); do \
-	    STATE=$$(kubectl get job diabetes-model-trainer-manual -o jsonpath="{.status.conditions[?(@.status==\"True\")].type}"); \
+	    STATE=$$(kubectl get job diabetes-model-trainer-manual -n training -o jsonpath="{.status.conditions[?(@.status==\"True\")].type}"); \
 	    case "$$STATE" in *Complete*|*Failed*) break;; esac; sleep 5; \
 	  done; \
 	  echo "Stato del job: $${STATE:-timeout dopo 20 minuti}"; \
 	  { \
 	    echo "=== Model Retrain & Champion/Challenger Report (V3/V4) ==="; \
 	    echo "Date (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
-	    echo "Command: kubectl create job --from=cronjob/diabetes-model-trainer diabetes-model-trainer-manual"; \
+	    echo "Command: kubectl create job -n training --from=cronjob/diabetes-model-trainer diabetes-model-trainer-manual"; \
 	    echo "--- ML Deployment After Job ---"; \
-	    kubectl get deployment diabetes-forecasting-api -o wide; \
+	    kubectl get deployment diabetes-forecasting-api -n app -o wide; \
 	    echo "--- Trainer Job Logs ---"; \
-	    kubectl logs job/diabetes-model-trainer-manual; \
+	    kubectl logs job/diabetes-model-trainer-manual -n training; \
 	    echo "--- Versione pubblicata (esito del gate) ---"; \
-	    kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo show; \
+	    kubectl exec -n data deploy/diabetes-model-repo -- python -m saas_app.model_repo show; \
 	  } | tee "$$REPORT"; \
 	  echo "[✓] Report retraining salvato in $$REPORT"; \
 	  case "$$STATE" in *Complete*) ;; *) echo "[-] Job di retraining non completato: vedi il report." >&2; exit 1;; esac'
@@ -282,15 +282,15 @@ retrain:
 # repository, riverifica hash e firma della versione e sposta il puntatore della versione
 # attiva. Poi il rolling update dei pod di predizione carica la versione ripristinata.
 model-versions:
-	kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo versions
+	kubectl exec -n data deploy/diabetes-model-repo -- python -m saas_app.model_repo versions
 
 # Ultimi report del controllo settimanale di qualità del Champion (stato ok, alert o dati insufficienti).
 model-reports:
-	kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo reports
+	kubectl exec -n data deploy/diabetes-model-repo -- python -m saas_app.model_repo reports
 
 # Metriche ed esito del gate di una versione (default: la più recente, oppure MODEL_VERSION=x.y.z).
 model-show:
-	kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo show $(MODEL_VERSION)
+	kubectl exec -n data deploy/diabetes-model-repo -- python -m saas_app.model_repo show $(MODEL_VERSION)
 
 # Promozione: l'amministratore mette in servizio la versione pubblicata dal retraining
 # (per default la più recente, oppure MODEL_VERSION=x.y.z), dopo aver letto il report di
@@ -307,16 +307,16 @@ model-promote:
 	    echo "=== Model Promotion Report ==="; \
 	    echo "Date (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	    if [ "$(FORCE)" = "1" ]; then \
-	      kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo promote $(if $(MODEL_VERSION),--to $(MODEL_VERSION)) --force --reason "$$PROMOTE_REASON"; \
+	      kubectl exec -n data deploy/diabetes-model-repo -- python -m saas_app.model_repo promote $(if $(MODEL_VERSION),--to $(MODEL_VERSION)) --force --reason "$$PROMOTE_REASON"; \
 	    else \
-	      kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo promote $(if $(MODEL_VERSION),--to $(MODEL_VERSION)); \
+	      kubectl exec -n data deploy/diabetes-model-repo -- python -m saas_app.model_repo promote $(if $(MODEL_VERSION),--to $(MODEL_VERSION)); \
 	    fi; \
-	    kubectl rollout restart deployment/diabetes-forecasting-api; \
-	    kubectl rollout status deployment/diabetes-forecasting-api --timeout=180s; \
+	    kubectl rollout restart deployment/diabetes-forecasting-api -n app; \
+	    kubectl rollout status deployment/diabetes-forecasting-api -n app --timeout=180s; \
 	    echo "--- Versioni nel repository ---"; \
-	    kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo versions; \
+	    kubectl exec -n data deploy/diabetes-model-repo -- python -m saas_app.model_repo versions; \
 	    echo "--- Registro ---"; \
-	    kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo history; \
+	    kubectl exec -n data deploy/diabetes-model-repo -- python -m saas_app.model_repo history; \
 	  } | tee "$$REPORT"; \
 	  echo "[✓] Report promozione salvato in $$REPORT"'
 
@@ -327,19 +327,19 @@ model-rollback:
 	  { \
 	    echo "=== Model Rollback Report ==="; \
 	    echo "Date (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
-	    kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo rollback $(if $(MODEL_VERSION),--to $(MODEL_VERSION)); \
-	    kubectl rollout restart deployment/diabetes-forecasting-api; \
-	    kubectl rollout status deployment/diabetes-forecasting-api --timeout=180s; \
+	    kubectl exec -n data deploy/diabetes-model-repo -- python -m saas_app.model_repo rollback $(if $(MODEL_VERSION),--to $(MODEL_VERSION)); \
+	    kubectl rollout restart deployment/diabetes-forecasting-api -n app; \
+	    kubectl rollout status deployment/diabetes-forecasting-api -n app --timeout=180s; \
 	    echo "--- Versioni nel repository ---"; \
-	    kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo versions; \
+	    kubectl exec -n data deploy/diabetes-model-repo -- python -m saas_app.model_repo versions; \
 	    echo "--- Registro ---"; \
-	    kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo history; \
+	    kubectl exec -n data deploy/diabetes-model-repo -- python -m saas_app.model_repo history; \
 	  } | tee "$$REPORT"; \
 	  echo "[✓] Report rollback salvato in $$REPORT"'
 
 # 11. OSSERVABILITÀ DEI LOG:
 logs:
-	kubectl logs -l 'app in (diabetes-forecasting-api,diabetes-iam-api,diabetes-patient-api,diabetes-doctor-api,diabetes-manager-api,diabetes-ingest-api,diabetes-ingestion-worker,diabetes-model-repo,diabetes-frontend)' -f --max-log-requests=20
+	kubectl logs -A -l 'app in (diabetes-forecasting-api,diabetes-iam-api,diabetes-patient-api,diabetes-doctor-api,diabetes-manager-api,diabetes-ingest-api,diabetes-ingestion-worker,diabetes-model-repo,diabetes-frontend,diabetes-sla-monitor)' -f --prefix --max-log-requests=25
 
 # 11. AVVIO/ARRESTO/PULIZIA DEL CLUSTER:
 # Avvia manualmente i container nodo KinD esistenti (nessun avvio automatico al boot del PC).
@@ -350,13 +350,17 @@ cluster-start:
 	  docker update --restart=no $$NODES >/dev/null; \
 	  docker start $$NODES >/dev/null; \
 	  for _i in $$(seq 1 30); do \
-	    if kubectl get --raw=/readyz >/dev/null 2>&1 && kubectl auth can-i get clusters.postgresql.cnpg.io >/dev/null 2>&1; then break; fi; \
+	    if kubectl get --raw=/readyz >/dev/null 2>&1 && kubectl auth can-i get clusters.postgresql.cnpg.io -n data >/dev/null 2>&1; then break; fi; \
 	    sleep 2; \
 	  done; \
 	  kubectl wait --for=condition=Ready nodes --all --timeout=120s; \
 	  kubectl wait --namespace nginx-ingress --for=condition=ready pod --selector=app.kubernetes.io/name=nginx-ingress --timeout=120s; \
-	  kubectl wait --for=condition=Ready cluster/diabetes-pg --timeout=180s; \
-	  kubectl wait --for=condition=Available deployment/diabetes-redis-queue deployment/diabetes-redis-identity deployment/diabetes-model-repo deployment/diabetes-forecasting-api deployment/diabetes-iam-api deployment/diabetes-patient-api deployment/diabetes-doctor-api deployment/diabetes-manager-api deployment/diabetes-ingest-api deployment/diabetes-ingestion-worker deployment/diabetes-frontend --timeout=180s; \
+	  kubectl wait --for=condition=Ready cluster/diabetes-pg -n data --timeout=180s; \
+	  kubectl wait --for=condition=Available -n identity deployment/diabetes-redis-identity deployment/diabetes-iam-api --timeout=180s; \
+	  kubectl wait --for=condition=Available -n data deployment/diabetes-model-repo --timeout=180s; \
+	  kubectl wait --for=condition=Available -n app deployment/diabetes-redis-queue deployment/diabetes-forecasting-api deployment/diabetes-patient-api deployment/diabetes-doctor-api deployment/diabetes-manager-api deployment/diabetes-ingestion-worker --timeout=180s; \
+	  kubectl wait --for=condition=Available -n dmz deployment/diabetes-ingest-api deployment/diabetes-frontend --timeout=180s; \
+	  kubectl wait --for=condition=Available -n monitoring deployment/diabetes-sla-monitor --timeout=180s; \
 	  echo "[✓] Cluster '\''$(CLUSTER_NAME)'\'' avviato e pronto (tutti i servizi Ready)."'
 
 # Ferma i container nodo KinD senza eliminare dati, PVC o segreti (disabilita restart automatico al boot).

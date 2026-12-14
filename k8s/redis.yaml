@@ -14,7 +14,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: diabetes-redis-queue
-  namespace: default
+  namespace: app
   labels:
     app: diabetes-redis-queue
     zone: data
@@ -138,7 +138,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: redis-queue
-  namespace: default
+  namespace: app
   labels:
     app: diabetes-redis-queue
 spec:
@@ -155,7 +155,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: diabetes-redis-identity
-  namespace: default
+  namespace: identity
   labels:
     app: diabetes-redis-identity
     zone: identity
@@ -284,7 +284,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: redis-identity
-  namespace: default
+  namespace: identity
   labels:
     app: diabetes-redis-identity
 spec:

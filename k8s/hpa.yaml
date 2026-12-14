@@ -8,7 +8,7 @@ apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: diabetes-forecasting-hpa
-  namespace: default
+  namespace: app
   labels:
     app: diabetes-forecasting-api
 spec:
@@ -30,7 +30,7 @@ apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: diabetes-patient-hpa
-  namespace: default
+  namespace: app
   labels:
     app: diabetes-patient-api
 spec:
@@ -54,7 +54,7 @@ apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: diabetes-iam-hpa
-  namespace: default
+  namespace: identity
   labels:
     app: diabetes-iam-api
 spec:

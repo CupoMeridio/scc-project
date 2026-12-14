@@ -9,7 +9,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: diabetes-sla-monitor
-  namespace: default
+  namespace: monitoring
   labels:
     app: diabetes-sla-monitor
     zone: monitoring
@@ -52,7 +52,7 @@ spec:
             - name: GATEWAY_CA_CERT_PATH
               value: "/etc/gateway-ca/tls.crt"
             - name: MODEL_REPO_URL
-              value: "https://diabetes-model-repo"
+              value: "https://diabetes-model-repo.data.svc"
             - name: MODEL_CA_CERT_PATH
               value: "/etc/internal-ca/ca.crt"
             - name: DATABASE_URL
@@ -115,13 +115,11 @@ spec:
             items:
               - key: ca.crt
                 path: ca.crt
-        # Solo il certificato pubblico del gateway, non la chiave.
+        # Solo il certificato pubblico del gateway (copiato dal deploy in una ConfigMap del
+        # namespace monitoring): la chiave resta nel namespace dmz.
         - name: gateway-ca
-          secret:
-            secretName: diabetes-tls-cert
-            items:
-              - key: tls.crt
-                path: tls.crt
+          configMap:
+            name: gateway-ca
         - name: internal-ca
           configMap:
             name: internal-ca

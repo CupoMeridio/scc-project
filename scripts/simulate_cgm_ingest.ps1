@@ -26,10 +26,10 @@ Write-Host " INGESTIONE CGM VERSO IL CLUSTER (paziente $Patient) " -ForegroundCo
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 # 1. Lettura della chiave del dispositivo dal Secret 'device-keys' (una voce per paziente).
-$keyB64 = kubectl get secret device-keys -o "jsonpath={.data.patient_$Patient}" 2>$null
+$keyB64 = kubectl get secret device-keys -n data -o "jsonpath={.data.patient_$Patient}" 2>$null
 if ([string]::IsNullOrWhiteSpace($keyB64)) {
     Write-Host "[-] Chiave del paziente $Patient assente nel Secret device-keys." -ForegroundColor Red
-    Write-Host "    Esegui prima 'make seed-demo' (o il Job di seed) e verifica con: kubectl get secret device-keys" -ForegroundColor Yellow
+    Write-Host "    Esegui prima 'make seed-demo' (o il Job di seed) e verifica con: kubectl get secret device-keys -n data" -ForegroundColor Yellow
     exit 1
 }
 $deviceKey = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($keyB64))

@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # FILE: scripts/verify_netpol.sh
-# RUOLO: Verifica ASSERTIVA dell'enforcement NetworkPolicy tra tutte le zone (arch.pdf):
-#   1. Pod non autorizzato (nessuna label): bloccato verso Redis, PG, ML, ModelRepo, IAM.
+# RUOLO: Verifica ASSERTIVA dell'enforcement NetworkPolicy tra tutte le zone (una per namespace).
+#   Ogni sonda gira nel namespace della zona che rappresenta, con la label del servizio, e
+#   raggiunge le altre zone con <service>.<namespace>.svc.
+#   1. Pod non autorizzato (nessuna label, zona app): bloccato verso Redis, PG, ML, ModelRepo, IAM.
+#   1b. Pod con la label del servizio paziente ma nella zona dmz: la label da sola non apre flussi.
 #   2. Servizio paziente (`app=diabetes-patient-api`): raggiunge PG/ML/identity store, bloccato da IAM/ModelRepo/coda.
 #      Servizio medico (`app=diabetes-doctor-api`): raggiunge IAM/PG/identity store, bloccato da ML/ModelRepo/coda.
-#   3. Pod Application Manager (`app=diabetes-manager-api`): raggiunge IAM/PG/ML, bloccato da Redis/ModelRepo.
+#   3. Pod Application Manager (`app=diabetes-manager-api`): raggiunge PG/ML/identity store, bloccato da IAM/ModelRepo/coda.
 #   4. Pod Training Zone (`app=diabetes-model-trainer`): raggiunge PG/ModelRepo, bloccato da Redis/IAM/ML.
+#      Endpoint di ingestione (dmz) e SLA monitor (monitoring): solo i rispettivi flussi.
 #   5. Gateway F5 NGINX Ingress (namespace nginx-ingress, label app.kubernetes.io/name=nginx-ingress):
 #      raggiunge frontend/IAM/paziente/medico/Manager/Ingest, bloccato verso Ingest interno/Redis/PG.
 #   - Rileva e verifica gli IP cablati per kube-apiserver + subnet kind.
@@ -17,7 +21,7 @@
 
 set -euo pipefail
 
-NAMESPACE="${NAMESPACE:-default}"
+NAMESPACE="${NAMESPACE:-app}"
 TIMEOUT=3
 REPORT_DIR="docs/audit_reports"
 REPORT="${REPORT_DIR}/netpol_$(date -u +%Y%m%d-%H%M%S).txt"
@@ -29,7 +33,7 @@ mkdir -p "$REPORT_DIR"
 say() { printf '%s\n' "$*" | tee -a "$REPORT"; }
 say_cmd() { printf '%s\n' "$*" | tee -a "$REPORT"; }
 
-say "=== Verifica enforcement NetworkPolicy per Zone | $(date -u +%Y-%m-%dT%H:%M:%SZ) | namespace=${NAMESPACE} ==="
+say "=== Verifica enforcement NetworkPolicy per Zone | $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
 
 say ""
 say "[+] Versione kind:"
@@ -66,22 +70,41 @@ if [ -n "$DOCKER_SUBNET" ]; then
   fi
 fi
 
+# Le sonde girano nei namespace delle zone (Pod Security restricted): utente non root, nessun
+# privilegio, nessun token. Il container deve chiamarsi come il pod: kubectl run unisce le
+# override per nome (--override-type=strategic): con il merge JSON di default la lista dei
+# container verrebbe sostituita e il comando della sonda andrebbe perso.
+probe_overrides() {
+  printf '{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"%s","image":"busybox:1.36","securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}}]}}' "$1"
+}
+
+# Nomi dei servizi qualificati con il namespace della zona.
+IAM="diabetes-iam-service.identity.svc:443"
+ID_STORE="redis-identity.identity.svc:6379"
+QUEUE="redis-queue.app.svc:6379"
+ML="diabetes-forecasting-service.app.svc:443"
+PG="diabetes-pg-rw.data.svc:5432"
+REPO="diabetes-model-repo.data.svc:443"
+GATEWAY="nginx-ingress-controller.nginx-ingress.svc:443"
+
+pod_ip() { kubectl get pod -n "$1" -l "$2" -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true; }
+
 # Step 1: pod senza label -> traffico diretto verso IP dei pod bloccato
 say ""
-say "[+] Step 1: pod NON autorizzato (nessuna label) - tutte le connessioni dirette devono FALLIRE..."
-REDIS_POD_IP="$(kubectl get pod -l app=diabetes-redis-identity -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
-QUEUE_POD_IP="$(kubectl get pod -l app=diabetes-redis-queue -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
-PG_POD_IP="$(kubectl get pod -l cnpg.io/cluster=diabetes-pg -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
-ML_POD_IP="$(kubectl get pod -l app=diabetes-forecasting-api -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
-REPO_POD_IP="$(kubectl get pod -l app=diabetes-model-repo -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
-IAM_POD_IP="$(kubectl get pod -l app=diabetes-iam-api -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
+say "[+] Step 1: pod NON autorizzato (nessuna label, zona app) - tutte le connessioni dirette devono FALLIRE..."
+REDIS_POD_IP="$(pod_ip identity app=diabetes-redis-identity)"
+QUEUE_POD_IP="$(pod_ip app app=diabetes-redis-queue)"
+PG_POD_IP="$(pod_ip data cnpg.io/cluster=diabetes-pg)"
+ML_POD_IP="$(pod_ip app app=diabetes-forecasting-api)"
+REPO_POD_IP="$(pod_ip data app=diabetes-model-repo)"
+IAM_POD_IP="$(pod_ip identity app=diabetes-iam-api)"
 if [ -z "$REDIS_POD_IP" ] || [ -z "$QUEUE_POD_IP" ] || [ -z "$PG_POD_IP" ] || [ -z "$ML_POD_IP" ] || [ -z "$REPO_POD_IP" ] || [ -z "$IAM_POD_IP" ]; then
   say "    [FAIL] Impossibile rilevare i pod IP di destinazione."
   exit 1
 fi
 
 UNAUTH_OUT="$(kubectl run np-test-unauth --rm -i --restart=Never --image=busybox:1.36 \
-  --namespace "$NAMESPACE" --timeout=60s -- \
+  --namespace "$NAMESPACE" --timeout=60s --override-type=strategic --overrides="$(probe_overrides np-test-unauth)" -- \
   sh -c "
     reach=0; blocked=0;
     for pair in '${REDIS_POD_IP} 6379' '${QUEUE_POD_IP} 6379' '${PG_POD_IP} 5432' '${ML_POD_IP} 8000' '${REPO_POD_IP} 8002' '${IAM_POD_IP} 8001'; do
@@ -115,10 +138,11 @@ run_zone_probe() {
   say "[+] Probe zona '${label_selector}' (namespace ${probe_ns})..."
   local out
   out="$(kubectl run "$pod_name" --rm -i --restart=Never --image=busybox:1.36 \
-    --namespace "$probe_ns" --timeout=60s --labels="${label_selector}" -- \
+    --namespace "$probe_ns" --timeout=60s --labels="${label_selector}" --override-type=strategic --overrides="$(probe_overrides "$pod_name")" -- \
     sh -c "
       allow_ok=0; allow_fail=0; deny_ok=0; deny_fail=0;
-      for pair in ${allow_list}; do
+      allow='${allow_list}'; deny='${deny_list}';
+      for pair in \$allow; do
         h=\${pair%:*}; p=\${pair#*:};
         if nc -w ${TIMEOUT} \"\$h\" \"\$p\" </dev/null >/dev/null 2>&1; then
           echo \"ALLOW OK \$h:\$p\"; allow_ok=\$((allow_ok+1));
@@ -126,7 +150,7 @@ run_zone_probe() {
           echo \"ALLOW FAIL \$h:\$p\"; allow_fail=\$((allow_fail+1));
         fi;
       done;
-      for pair in ${deny_list}; do
+      for pair in \$deny; do
         h=\${pair%:*}; p=\${pair#*:};
         if nc -w ${TIMEOUT} \"\$h\" \"\$p\" </dev/null >/dev/null 2>&1; then
           echo \"DENY BREACH \$h:\$p\"; deny_fail=\$((deny_fail+1));
@@ -140,45 +164,59 @@ run_zone_probe() {
   local summary
   summary="$(printf '%s\n' "$out" | grep 'ZONE SUMMARY' || true)"
   if [ "$summary" = "$expected_summary" ]; then
-    say "    [OK] ${label_selector}: ${summary}"
+    say "    [OK] ${probe_ns}/${label_selector}: ${summary}"
   else
-    say "    [FAIL] ${label_selector}: atteso '${expected_summary}', trovato '${summary:-nessuno}'"
+    say "    [FAIL] ${probe_ns}/${label_selector}: atteso '${expected_summary}', trovato '${summary:-nessuno}'"
     FAILED=1
   fi
 }
 
+# Step 1b: la label del servizio paziente in un'altra zona (dmz) non apre nessun flusso: le
+# policy indicano sempre namespace + label.
+run_zone_probe "np-test-spoof" "app=diabetes-patient-api" \
+  "" \
+  "$ML $PG $ID_STORE" \
+  "ZONE SUMMARY allow_ok=0 allow_fail=0 deny_ok=3 deny_fail=0" dmz
+
 # Step 2: servizio paziente -> PG/ML/identity store; bloccato da IAM (non registra pazienti),
 # ModelRepo e coda.
 run_zone_probe "np-test-patient" "app=diabetes-patient-api" \
-  "diabetes-pg-rw:5432 diabetes-forecasting-service:443 redis-identity:6379" \
-  "diabetes-iam-service:443 diabetes-model-repo:443 redis-queue:6379" \
-  "ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0"
+  "$PG $ML $ID_STORE" \
+  "$IAM $REPO $QUEUE" \
+  "ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0" app
 
 # Step 2b: servizio medico -> IAM (provisioning)/PG/identity store; bloccato dal servizio di
 # previsione (non produce previsioni), da ModelRepo e coda.
 run_zone_probe "np-test-doctor" "app=diabetes-doctor-api" \
-  "diabetes-iam-service:443 diabetes-pg-rw:5432 redis-identity:6379" \
-  "diabetes-forecasting-service:443 diabetes-model-repo:443 redis-queue:6379" \
-  "ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0"
+  "$IAM $PG $ID_STORE" \
+  "$ML $REPO $QUEUE" \
+  "ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0" app
 
-# Step 3: Manager API -> accede PG/ML/Redis(revoca RO); BLOCCATA da IAM e ModelRepo (V1)
+# Step 3: Manager API -> accede PG/ML/identity store; BLOCCATA da IAM, ModelRepo e coda (V1)
 run_zone_probe "np-test-manager" "app=diabetes-manager-api" \
-  "diabetes-pg-rw:5432 diabetes-forecasting-service:443 redis-identity:6379" \
-  "diabetes-iam-service:443 diabetes-model-repo:443 redis-queue:6379" \
-  "ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0"
+  "$PG $ML $ID_STORE" \
+  "$IAM $REPO $QUEUE" \
+  "ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0" app
 
 # Step 4: Training Zone -> accede PG/ModelRepo, bloccata da Redis/IAM/ML
 run_zone_probe "np-test-trainer" "app=diabetes-model-trainer" \
-  "diabetes-pg-rw:5432 diabetes-model-repo:443" \
-  "redis-identity:6379 redis-queue:6379 diabetes-iam-service:443 diabetes-forecasting-service:443" \
-  "ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=4 deny_fail=0"
+  "$PG $REPO" \
+  "$ID_STORE $QUEUE $IAM $ML" \
+  "ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=4 deny_fail=0" training
 
 # Step 4b: endpoint di ingestione (DMZ) -> accoda e verifica il dispositivo; non raggiunge
 # l'identity store, l'IAM né il servizio di previsione.
 run_zone_probe "np-test-ingest" "app=diabetes-ingest-api" \
-  "redis-queue:6379 diabetes-pg-rw:5432" \
-  "redis-identity:6379 diabetes-iam-service:443 diabetes-forecasting-service:443" \
-  "ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=3 deny_fail=0"
+  "$QUEUE $PG" \
+  "$ID_STORE $IAM $ML" \
+  "ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=3 deny_fail=0" dmz
+
+# Step 4c: SLA monitor (monitoring) -> gateway, PG (misure), ModelRepo (report); nessun
+# accesso diretto ai servizi.
+run_zone_probe "np-test-sla" "app=diabetes-sla-monitor" \
+  "$GATEWAY $PG $REPO" \
+  "$IAM $ID_STORE $ML" \
+  "ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0" monitoring
 
 # Step 5: Gateway F5 NGINX Ingress (namespace + label del controller) -> raggiunge i servizi
 # esposti, compreso l'endpoint di ingestione dei dispositivi, non Redis e PostgreSQL.
@@ -186,11 +224,9 @@ say ""
 say "[+] Step 5: controller F5 NGINX Ingress (namespace nginx-ingress)..."
 if kubectl get namespace nginx-ingress >/dev/null 2>&1; then
   say_cmd "$(kubectl get pods -n nginx-ingress -o wide 2>&1 || true)"
-  # La sonda gira nel namespace nginx-ingress: i Service vanno qualificati con .default,
-  # altrimenti non si risolvono e i DENY risulterebbero "bloccati" senza merito.
   run_zone_probe "np-test-gateway" "app.kubernetes.io/name=nginx-ingress" \
-    "diabetes-frontend-service.default:80 diabetes-iam-service.default:443 diabetes-patient-service.default:443 diabetes-doctor-service.default:443 diabetes-manager-service.default:443 diabetes-ingest-service.default:443" \
-    "redis-identity.default:6379 redis-queue.default:6379 diabetes-pg-rw.default:5432" \
+    "diabetes-frontend-service.dmz.svc:80 $IAM diabetes-patient-service.app.svc:443 diabetes-doctor-service.app.svc:443 diabetes-manager-service.app.svc:443 diabetes-ingest-service.dmz.svc:443" \
+    "$ID_STORE $QUEUE $PG" \
     "ZONE SUMMARY allow_ok=6 allow_fail=0 deny_ok=3 deny_fail=0" \
     "nginx-ingress"
 else
@@ -199,7 +235,7 @@ fi
 
 say ""
 if [ "$FAILED" -eq 0 ]; then
-  say "[✓] NetworkPolicy per zone enforce correttamente su ${NAMESPACE}."
+  say "[✓] NetworkPolicy per zone enforce correttamente."
   say "[✓] Report salvato in ${REPORT}."
   exit 0
 fi

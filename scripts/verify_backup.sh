@@ -6,7 +6,7 @@
 
 set -euo pipefail
 
-NAMESPACE="${NAMESPACE:-default}"
+NAMESPACE="${NAMESPACE:-data}"
 PRIV_FILE="${BACKUP_PRIVATE_KEY_FILE:-${HOME}/.config/scc-cluster/backup_private.b64}"
 PY_BIN="./venv/bin/python3"
 if [ ! -x "$PY_BIN" ]; then
@@ -57,8 +57,9 @@ JOB_LOG="$(kubectl logs job/pg-backup-verify -n "$NAMESPACE")"
 say "$JOB_LOG"
 
 # 3. Estrazione ultimo .dump.enc dal PVC
+# Pod conforme al livello restricted della zona data, con lo stesso utente del job di backup.
 kubectl run pg-backup-fetch -n "$NAMESPACE" --restart=Never --image=busybox:1.36 \
-  --overrides='{"spec":{"containers":[{"name":"fetch","image":"busybox:1.36","command":["sh","-c","sleep 60"],"volumeMounts":[{"name":"bk","mountPath":"/backups","readOnly":true}]}],"volumes":[{"name":"bk","persistentVolumeClaim":{"claimName":"pg-backups"}}]}}' >/dev/null
+  --overrides='{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":10001,"runAsGroup":10001,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"fetch","image":"busybox:1.36","command":["sh","-c","sleep 60"],"securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}},"volumeMounts":[{"name":"bk","mountPath":"/backups","readOnly":true}]}],"volumes":[{"name":"bk","persistentVolumeClaim":{"claimName":"pg-backups"}}]}}' >/dev/null
 kubectl wait --for=condition=Ready pod/pg-backup-fetch -n "$NAMESPACE" --timeout=60s >/dev/null
 ENC_NAME="$(kubectl exec -n "$NAMESPACE" pg-backup-fetch -- sh -c 'ls -t /backups/*.dump.enc | head -n1')"
 kubectl cp "${NAMESPACE}/pg-backup-fetch:${ENC_NAME}" "${TMP_DIR}/backup.dump.enc" >/dev/null
@@ -107,11 +108,21 @@ docker cp "${TMP_DIR}/restored.dump" "${RESTORE_CID}:/tmp/restored.dump" >/dev/n
 docker exec "$RESTORE_CID" pg_restore -U postgres -d diabetes_restore --no-owner /tmp/restored.dump >/dev/null
 docker exec "$RESTORE_CID" rm -f /tmp/restored.dump >/dev/null
 
-SRC_COUNTS="$(kubectl exec -n "$NAMESPACE" "$(kubectl get cluster diabetes-pg -n "$NAMESPACE" -o jsonpath='{.status.currentPrimary}')" -c postgres -- env PGPASSWORD="$PG_MIG" psql -h 127.0.0.1 -U saas_migrator -d diabetes_saas -At -c "SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM patients), (SELECT count(*) FROM cgm_readings), (SELECT count(*) FROM meals_predictions), (SELECT count(*) FROM audit_logs);")"
-DST_COUNTS="$(docker exec "$RESTORE_CID" psql -U postgres -d diabetes_restore -At -c "SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM patients), (SELECT count(*) FROM cgm_readings), (SELECT count(*) FROM meals_predictions), (SELECT count(*) FROM audit_logs);")"
+# Il servizio resta in uso durante la verifica (lo SLA monitor dichiara un pasto ogni 30 s): le
+# righe scritte dopo il dump non sono nel backup. Ogni tabella ha un id crescente, quindi la
+# sorgente si conta fino all'ultimo id presente nella copia ripristinata.
+TABLES="users patients cgm_readings meals_predictions audit_logs"
+DST_COUNTS=""; SRC_QUERY=""
+for t in $TABLES; do
+  read -r cnt maxid < <(docker exec "$RESTORE_CID" psql -U postgres -d diabetes_restore -At -F ' ' \
+    -c "SELECT count(*), coalesce(max(id), 0) FROM ${t};")
+  DST_COUNTS="${DST_COUNTS:+${DST_COUNTS}|}${cnt}"
+  SRC_QUERY="${SRC_QUERY:+${SRC_QUERY}, }(SELECT count(*) FROM ${t} WHERE id <= ${maxid})"
+done
+SRC_COUNTS="$(kubectl exec -n "$NAMESPACE" "$(kubectl get cluster diabetes-pg -n "$NAMESPACE" -o jsonpath='{.status.currentPrimary}')" -c postgres -- env PGPASSWORD="$PG_MIG" psql -h 127.0.0.1 -U saas_migrator -d diabetes_saas -At -c "SELECT ${SRC_QUERY};")"
 
-say "Source row counts (users|patients|cgm|meals|audit):   ${SRC_COUNTS}"
-say "Restored row counts (users|patients|cgm|meals|audit): ${DST_COUNTS}"
+say "Source row counts up to the dump (users|patients|cgm|meals|audit): ${SRC_COUNTS}"
+say "Restored row counts               (users|patients|cgm|meals|audit): ${DST_COUNTS}"
 if [ "$SRC_COUNTS" != "$DST_COUNTS" ]; then
   say "[-] FAIL: conteggi sorgente e ripristino non coincidono!"
   exit 1

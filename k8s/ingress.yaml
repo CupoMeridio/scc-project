@@ -1,5 +1,10 @@
 # FILE: k8s/ingress.yaml
 # RUOLO: Gateway F5 NGINX Ingress Controller con VirtualServer + Policy CRD-native.
+#
+# NAMESPACE: il VirtualServer, le Policy e il certificato TLS stanno nella zona dmz con il
+# front-end e l'endpoint di ingestione. Un VirtualServer raggiunge solo i Service del proprio
+# namespace: le route verso l'IAM (identity) e verso i servizi paziente, medico e manager (app)
+# sono delegate a VirtualServerRoute nei rispettivi namespace, che usano le Policy della dmz.
 # Sostituisce i 6 Ingress community (archiviati) con configurazione strutturata.
 #
 # MIGRAZIONE: community ingress-nginx v1.15.1 (29C/107H, archiviato)
@@ -33,7 +38,7 @@
 # immediata via Redis (la cache 30s del community era ottimizzazione, non controllo
 # di sicurezza). I servizi mantengono la verifica JWT locale.
 # - fail-closed: se lo IAM non risponde, NGINX rifiuta la richiesta (auth_request).
-# - sslEnabled: true (HTTPS verso diabetes-iam-service:443).
+# - sslEnabled: true (HTTPS verso diabetes-iam-service:443 nel namespace identity).
 # - sslVerify: false (certificato self-signed in KinD; equivalente al community
 #   backend-protocol:HTTPS che non verifica il certificato upstream).
 #   NOTA: per abilitare la verifica servirebbe trustedCertSecret + EgressMTLS Policy.
@@ -50,7 +55,7 @@ apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
   name: api-rate-limit
-  namespace: default
+  namespace: dmz
 spec:
   ingressClassName: nginx
   rateLimit:
@@ -68,7 +73,7 @@ apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
   name: login-rate-limit
-  namespace: default
+  namespace: dmz
 spec:
   ingressClassName: nginx
   rateLimit:
@@ -85,7 +90,7 @@ apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
   name: frontend-rate-limit
-  namespace: default
+  namespace: dmz
 spec:
   ingressClassName: nginx
   rateLimit:
@@ -101,7 +106,7 @@ apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
   name: api-conn-limit
-  namespace: default
+  namespace: dmz
 spec:
   ingressClassName: nginx
   connectionLimit:
@@ -115,7 +120,7 @@ apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
   name: login-conn-limit
-  namespace: default
+  namespace: dmz
 spec:
   ingressClassName: nginx
   connectionLimit:
@@ -129,12 +134,12 @@ apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
   name: patient-auth
-  namespace: default
+  namespace: dmz
 spec:
   ingressClassName: nginx
   externalAuth:
     authURI: /api/auth/verify?role=patient
-    authServiceName: diabetes-iam-service
+    authServiceName: identity/diabetes-iam-service
     authServicePorts:
       - 443
     sslEnabled: true
@@ -146,12 +151,12 @@ apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
   name: doctor-auth
-  namespace: default
+  namespace: dmz
 spec:
   ingressClassName: nginx
   externalAuth:
     authURI: /api/auth/verify?role=doctor
-    authServiceName: diabetes-iam-service
+    authServiceName: identity/diabetes-iam-service
     authServicePorts:
       - 443
     sslEnabled: true
@@ -163,26 +168,27 @@ apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
   name: manager-auth
-  namespace: default
+  namespace: dmz
 spec:
   ingressClassName: nginx
   externalAuth:
     authURI: /api/auth/verify?role=manager
-    authServiceName: diabetes-iam-service
+    authServiceName: identity/diabetes-iam-service
     authServicePorts:
       - 443
     sslEnabled: true
     sslVerify: false
 ---
-# VIRTUALSERVER: gateway unico per host localhost con TLS e routing per zona.
-# Sostituisce i 6 Ingress community con 8 route e 5 upstream.
+# ---------------------------------------------------------------------------
+# VIRTUALSERVER (dmz): gateway unico per host localhost con TLS e instradamento per zona.
 # /predict e /metrics non sono esposti (nessuna route li definisce); /api/cgm/ingest
 # riceve i campioni dei dispositivi CGM (chiave del dispositivo verificata dal servizio).
+# ---------------------------------------------------------------------------
 apiVersion: k8s.nginx.org/v1
 kind: VirtualServer
 metadata:
   name: diabetes-gateway
-  namespace: default
+  namespace: dmz
 spec:
   host: localhost
   ingressClassName: nginx
@@ -192,81 +198,7 @@ spec:
       enable: true
       code: 308
   upstreams:
-    # IAM (API): /api/auth, /api/health, /api/ready.
-    # TLS upstream abilitato (HTTPS:443). Verifica certificato non abilitata
-    # (equivale a backend-protocol:HTTPS del community; per abilitarla serve
-    # EgressMTLS Policy con trustedCertSecret).
-    - name: iam
-      service: diabetes-iam-service
-      port: 443
-      tls:
-        enable: true
-      client-max-body-size: 1m
-      buffer-size: 16k
-      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
-      buffers:
-        number: 4
-        size: 16k
-      connect-timeout: 5s
-      read-timeout: 10s
-      send-timeout: 10s
-    # IAM (login): body 16k (piu' restrittivo), stessi timeout.
-    # Upstream separato per applicare client-max-body-size diverso sulla stessa
-    # service:port.
-    - name: iam-login
-      service: diabetes-iam-service
-      port: 443
-      tls:
-        enable: true
-      client-max-body-size: 16k
-      connect-timeout: 5s
-      read-timeout: 10s
-      send-timeout: 10s
-    # Servizio paziente (/api/patient) e servizio medico (/api/doctor): Deployment separati.
-    - name: patient
-      service: diabetes-patient-service
-      port: 443
-      tls:
-        enable: true
-      client-max-body-size: 1m
-      buffer-size: 16k
-      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
-      buffers:
-        number: 4
-        size: 16k
-      connect-timeout: 5s
-      read-timeout: 10s
-      send-timeout: 10s
-    - name: doctor
-      service: diabetes-doctor-service
-      port: 443
-      tls:
-        enable: true
-      client-max-body-size: 1m
-      buffer-size: 16k
-      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
-      buffers:
-        number: 4
-        size: 16k
-      connect-timeout: 5s
-      read-timeout: 10s
-      send-timeout: 10s
-    # Manager: /api/manager.
-    - name: manager
-      service: diabetes-manager-service
-      port: 443
-      tls:
-        enable: true
-      client-max-body-size: 1m
-      buffer-size: 16k
-      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
-      buffers:
-        number: 4
-        size: 16k
-      connect-timeout: 5s
-      read-timeout: 10s
-      send-timeout: 10s
-    # Ingestion endpoint (DMZ): campioni dei dispositivi, body piccolo.
+    # Ingestion endpoint: campioni dei dispositivi, body piccolo.
     - name: ingest
       service: diabetes-ingest-service
       port: 443
@@ -282,15 +214,6 @@ spec:
       port: 80
       client-max-body-size: 1m
   routes:
-    # Login: exact match (=/api/auth/login). Limite piu' stretto (20/min, 5
-    # connessioni, body 16k). Deve precedere /api/auth (prefix) per specificita'
-    # nginx: exact (=) > prefix.
-    - path: =/api/auth/login
-      policies:
-        - name: login-rate-limit
-        - name: login-conn-limit
-      action:
-        pass: iam-login
     # Campioni CGM dei dispositivi: limite per indirizzo qui, per dispositivo nel servizio.
     - path: =/api/cgm/ingest
       policies:
@@ -298,54 +221,20 @@ spec:
         - name: api-conn-limit
       action:
         pass: ingest
-    # Health/Ready: exact match, rate limit API standard.
-    - path: =/api/health
-      policies:
-        - name: api-rate-limit
-        - name: api-conn-limit
-      action:
-        pass: iam
-    - path: =/api/ready
-      policies:
-        - name: api-rate-limit
-        - name: api-conn-limit
-      action:
-        pass: iam
-    # IAM API: prefix match per /api/auth (login escluso via exact sopra).
-    # Auth non richiesta: /api/auth/* include login, refresh, logout — lo IAM
-    # gestisce autonomamente la verifica sessione/token.
+    # Zona identity: login, sessioni, verifica dei token, health e ready del servizio.
     - path: /api/auth
-      policies:
-        - name: api-rate-limit
-        - name: api-conn-limit
-      action:
-        pass: iam
-    # Patient: prefix match, external auth con ruolo patient.
-    # Un cookie patient non accede alle API doctor o manager (route distinte
-    # con Policy auth diverse; i servizi rifanno i propri controlli JWT).
+      route: identity/iam-auth
+    - path: /api/health
+      route: identity/iam-health
+    - path: /api/ready
+      route: identity/iam-ready
+    # Zona app: ogni ruolo ha il proprio servizio e la propria verifica del ruolo.
     - path: /api/patient
-      policies:
-        - name: patient-auth
-        - name: api-rate-limit
-        - name: api-conn-limit
-      action:
-        pass: patient
-    # Doctor: prefix match, external auth con ruolo doctor.
+      route: app/patient-api
     - path: /api/doctor
-      policies:
-        - name: doctor-auth
-        - name: api-rate-limit
-        - name: api-conn-limit
-      action:
-        pass: doctor
-    # Manager: prefix match, external auth con ruolo manager.
+      route: app/doctor-api
     - path: /api/manager
-      policies:
-        - name: manager-auth
-        - name: api-rate-limit
-        - name: api-conn-limit
-      action:
-        pass: manager
+      route: app/manager-api
     # Frontend: prefix match per / (portale statico, rate limit piu' ampio).
     - path: /
       policies:
@@ -353,3 +242,239 @@ spec:
         - name: api-conn-limit
       action:
         pass: frontend
+---
+# IDENTITY — route /api/auth delegate dal VirtualServer della dmz.
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: iam-auth
+  namespace: identity
+spec:
+  host: localhost
+  ingressClassName: nginx
+  upstreams:
+    - name: iam
+      service: diabetes-iam-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      buffers:
+        number: 4
+        size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+    # Login: body 16k (piu' restrittivo). Upstream separato per un client-max-body-size
+    # diverso sulla stessa service:port.
+    - name: iam-login
+      service: diabetes-iam-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+  subroutes:
+    # Login: limite piu' stretto (20/min, 5 connessioni). Le subroute delegate devono usare
+    # tutte lo stesso tipo di match: con il prefix match NGINX sceglie il prefisso piu' lungo,
+    # quindi /api/auth/login prevale su /api/auth.
+    - path: /api/auth/login
+      policies:
+        - name: login-rate-limit
+          namespace: dmz
+        - name: login-conn-limit
+          namespace: dmz
+      action:
+        pass: iam-login
+    # Resto di /api/auth (refresh, logout, verify, MFA): lo IAM verifica da se' sessione e token.
+    - path: /api/auth
+      policies:
+        - name: api-rate-limit
+          namespace: dmz
+        - name: api-conn-limit
+          namespace: dmz
+      action:
+        pass: iam
+---
+# IDENTITY — /api/health del servizio IAM, rate limit API standard.
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: iam-health
+  namespace: identity
+spec:
+  host: localhost
+  ingressClassName: nginx
+  upstreams:
+    - name: iam
+      service: diabetes-iam-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      buffers:
+        number: 4
+        size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+  subroutes:
+    - path: /api/health
+      policies:
+        - name: api-rate-limit
+          namespace: dmz
+        - name: api-conn-limit
+          namespace: dmz
+      action:
+        pass: iam
+---
+# IDENTITY — /api/ready del servizio IAM, rate limit API standard.
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: iam-ready
+  namespace: identity
+spec:
+  host: localhost
+  ingressClassName: nginx
+  upstreams:
+    - name: iam
+      service: diabetes-iam-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      buffers:
+        number: 4
+        size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+  subroutes:
+    - path: /api/ready
+      policies:
+        - name: api-rate-limit
+          namespace: dmz
+        - name: api-conn-limit
+          namespace: dmz
+      action:
+        pass: iam
+---
+# APP — /api/patient: prima di inoltrare, lo IAM verifica sessione, account e ruolo patient
+# (externalAuth); un cookie di un altro ruolo riceve 403 e non raggiunge il servizio.
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: patient-api
+  namespace: app
+spec:
+  host: localhost
+  ingressClassName: nginx
+  upstreams:
+    - name: patient
+      service: diabetes-patient-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      buffers:
+        number: 4
+        size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+  subroutes:
+    - path: /api/patient
+      policies:
+        - name: patient-auth
+          namespace: dmz
+        - name: api-rate-limit
+          namespace: dmz
+        - name: api-conn-limit
+          namespace: dmz
+      action:
+        pass: patient
+---
+# APP — /api/doctor: prima di inoltrare, lo IAM verifica sessione, account e ruolo doctor
+# (externalAuth); un cookie di un altro ruolo riceve 403 e non raggiunge il servizio.
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: doctor-api
+  namespace: app
+spec:
+  host: localhost
+  ingressClassName: nginx
+  upstreams:
+    - name: doctor
+      service: diabetes-doctor-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      buffers:
+        number: 4
+        size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+  subroutes:
+    - path: /api/doctor
+      policies:
+        - name: doctor-auth
+          namespace: dmz
+        - name: api-rate-limit
+          namespace: dmz
+        - name: api-conn-limit
+          namespace: dmz
+      action:
+        pass: doctor
+---
+# APP — /api/manager: prima di inoltrare, lo IAM verifica sessione, account e ruolo manager
+# (externalAuth); un cookie di un altro ruolo riceve 403 e non raggiunge il servizio.
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: manager-api
+  namespace: app
+spec:
+  host: localhost
+  ingressClassName: nginx
+  upstreams:
+    - name: manager
+      service: diabetes-manager-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      buffers:
+        number: 4
+        size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+  subroutes:
+    - path: /api/manager
+      policies:
+        - name: manager-auth
+          namespace: dmz
+        - name: api-rate-limit
+          namespace: dmz
+        - name: api-conn-limit
+          namespace: dmz
+      action:
+        pass: manager

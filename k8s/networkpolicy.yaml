@@ -1,12 +1,16 @@
 # FILE: k8s/networkpolicy.yaml
-# RUOLO: Isolamento perimetrale per zona (DMZ, Identity, Application, Data, Training).
-#        default-deny globale + allowlist esplicita su porte e servizi effettivamente usati.
-
+# RUOLO: firewall interno. Una zona per namespace (dmz, identity, app, data, training,
+#        monitoring): in ognuno una policy nega tutto il traffico in ingresso e in uscita,
+#        un'altra permette la risoluzione DNS, le altre solo i flussi tra servizi elencati.
+#        Ogni sorgente e destinazione è indicata con namespace + label del pod: una label
+#        copiata in un altro namespace non apre nessun flusso.
+#        File generato con lo stesso schema per ogni flusso: si modifica a mano con cura.
+# Zona dmz: nessun flusso se non quelli consentiti dalle policy seguenti.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny-all
-  namespace: default
+  namespace: dmz
 spec:
   podSelector: {}
   policyTypes:
@@ -17,26 +21,9 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-dns-egress
-  namespace: default
+  namespace: dmz
 spec:
-  podSelector:
-    matchExpressions:
-      - key: app
-        operator: In
-        values:
-          - diabetes-iam-api
-          - diabetes-patient-api
-          - diabetes-doctor-api
-          - diabetes-manager-api
-          - diabetes-ingest-api
-          - diabetes-ingestion-worker
-          - diabetes-saas-seed
-          - diabetes-pg-backup
-          - diabetes-model-trainer
-          - diabetes-aggregation
-          - diabetes-retention
-          - diabetes-sla-monitor
-          - diabetes-forecasting-api
+  podSelector: {}
   policyTypes:
     - Egress
   egress:
@@ -53,11 +40,187 @@ spec:
         - protocol: TCP
           port: 53
 ---
+# Zona identity: nessun flusso se non quelli consentiti dalle policy seguenti.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: identity
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: identity
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Zona app: nessun flusso se non quelli consentiti dalle policy seguenti.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: app
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: app
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Zona data: nessun flusso se non quelli consentiti dalle policy seguenti.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: data
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: data
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Zona training: nessun flusso se non quelli consentiti dalle policy seguenti.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: training
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: training
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Zona monitoring: nessun flusso se non quelli consentiti dalle policy seguenti.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: monitoring
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: monitoring
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# DMZ — front-end statico: raggiungibile solo dal gateway, nessuna uscita.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: frontend-policy
-  namespace: default
+  namespace: dmz
 spec:
   podSelector:
     matchLabels:
@@ -70,17 +233,67 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: nginx-ingress
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: nginx-ingress
       ports:
         - protocol: TCP
           port: 8080
 ---
-# Identity Zone: raggiungibile SOLO da Ingress (/api/auth) e dal servizio medico (provisioning 2-step).
-# Il servizio manager NON può raggiungere IAM (V1).
+# DMZ — endpoint di ingestione: campioni dei dispositivi dal gateway; accoda sulla coda
+# (zona app) e verifica il dispositivo su PostgreSQL. Nessun accesso all'identity store.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingest-api-policy
+  namespace: dmz
+spec:
+  podSelector:
+    matchLabels:
+      app: diabetes-ingest-api
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nginx-ingress
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: nginx-ingress
+      ports:
+        - protocol: TCP
+          port: 8001
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
+            matchLabels:
+              app: diabetes-redis-queue
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: diabetes-pg
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+# Identity — IAM: dal gateway (login, verifica dei token) e dal servizio medico (solo
+# registrazione dei pazienti). Il manager e il servizio paziente non lo raggiungono.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: iam-api-policy
-  namespace: default
+  namespace: identity
 spec:
   podSelector:
     matchLabels:
@@ -93,7 +306,13 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: nginx-ingress
-        - podSelector:
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: nginx-ingress
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
             matchLabels:
               app: diabetes-doctor-api
       ports:
@@ -101,27 +320,76 @@ spec:
           port: 8001
   egress:
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
             matchLabels:
               cnpg.io/cluster: diabetes-pg
       ports:
         - protocol: TCP
           port: 5432
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
             matchLabels:
               app: diabetes-redis-identity
       ports:
         - protocol: TCP
           port: 6379
 ---
-# Application Zone — servizio paziente: chiama il modello (/predict), PostgreSQL e l'identity
-# store (revoche in sola lettura, contatori). ZERO IAM: non registra pazienti.
+# Identity — identity store (revoche, contatori): IAM e servizi paziente, medico e
+# manager. L'endpoint di ingestione no. Nessuna uscita.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-identity-policy
+  namespace: identity
+spec:
+  podSelector:
+    matchLabels:
+      app: diabetes-redis-identity
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app: diabetes-iam-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
+            matchLabels:
+              app: diabetes-patient-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
+            matchLabels:
+              app: diabetes-doctor-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
+            matchLabels:
+              app: diabetes-manager-api
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+# App — servizio paziente: previsione, PostgreSQL, identity store. Nessun accesso all'IAM.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: patient-api-policy
-  namespace: default
+  namespace: app
 spec:
   podSelector:
     matchLabels:
@@ -134,39 +402,50 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: nginx-ingress
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: nginx-ingress
       ports:
         - protocol: TCP
           port: 8001
   egress:
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
             matchLabels:
               app: diabetes-forecasting-api
       ports:
         - protocol: TCP
           port: 8000
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
             matchLabels:
               cnpg.io/cluster: diabetes-pg
       ports:
         - protocol: TCP
           port: 5432
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
             matchLabels:
               app: diabetes-redis-identity
       ports:
         - protocol: TCP
           port: 6379
 ---
-# Application Zone — servizio medico: chiama l'IAM (solo provisioning), PostgreSQL e l'identity
-# store. ZERO modello: non produce previsioni.
+# App — servizio medico: IAM (solo registrazione), PostgreSQL, identity store. Nessuna previsione.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: doctor-api-policy
-  namespace: default
+  namespace: app
 spec:
   podSelector:
     matchLabels:
@@ -179,38 +458,51 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: nginx-ingress
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: nginx-ingress
       ports:
         - protocol: TCP
           port: 8001
   egress:
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
             matchLabels:
               app: diabetes-iam-api
       ports:
         - protocol: TCP
           port: 8001
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
             matchLabels:
               cnpg.io/cluster: diabetes-pg
       ports:
         - protocol: TCP
           port: 5432
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
             matchLabels:
               app: diabetes-redis-identity
       ports:
         - protocol: TCP
           port: 6379
 ---
-# Application Zone — Center Manager: SOLO metriche ML + viste aggregate PG + Redis revoca RO. ZERO IAM (V1).
+# App — servizio manager: metriche del modello, viste aggregate e misure SLA, identity store.
+# Nessun accesso all'IAM.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: manager-api-policy
-  namespace: default
+  namespace: app
 spec:
   podSelector:
     matchLabels:
@@ -223,75 +515,51 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: nginx-ingress
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: nginx-ingress
       ports:
         - protocol: TCP
           port: 8001
   egress:
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
             matchLabels:
               app: diabetes-forecasting-api
       ports:
         - protocol: TCP
           port: 8000
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
             matchLabels:
               cnpg.io/cluster: diabetes-pg
       ports:
         - protocol: TCP
           port: 5432
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
             matchLabels:
               app: diabetes-redis-identity
       ports:
         - protocol: TCP
           port: 6379
 ---
-# DMZ Ingest: raggiungibile solo dal gateway (campioni dei dispositivi); accoda su Redis + verifica device su PG.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: ingest-api-policy
-  namespace: default
-spec:
-  podSelector:
-    matchLabels:
-      app: diabetes-ingest-api
-  policyTypes:
-    - Ingress
-    - Egress
-  # I dispositivi CGM arrivano solo dal gateway.
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: nginx-ingress
-      ports:
-        - protocol: TCP
-          port: 8001
-  egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              cnpg.io/cluster: diabetes-pg
-      ports:
-        - protocol: TCP
-          port: 5432
-    - to:
-        - podSelector:
-            matchLabels:
-              app: diabetes-redis-queue
-      ports:
-        - protocol: TCP
-          port: 6379
----
+# App — servizio di previsione: chiamato dai servizi paziente e manager e dal job di seed
+# (previsioni dei pasti dimostrativi); scarica i modelli firmati dal Model Repository.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: ml-api-policy
-  namespace: default
+  namespace: app
 spec:
   podSelector:
     matchLabels:
@@ -301,14 +569,22 @@ spec:
     - Egress
   ingress:
     - from:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
             matchLabels:
               app: diabetes-patient-api
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
             matchLabels:
               app: diabetes-manager-api
-        # Job di seed demo (opt-in, one-shot): previsioni reali per i pasti dimostrativi.
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
             matchLabels:
               app: diabetes-saas-seed
       ports:
@@ -316,78 +592,22 @@ spec:
           port: 8000
   egress:
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
             matchLabels:
               app: diabetes-model-repo
       ports:
         - protocol: TCP
           port: 8002
 ---
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: model-repo-policy
-  namespace: default
-spec:
-  podSelector:
-    matchLabels:
-      app: diabetes-model-repo
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app: diabetes-forecasting-api
-        - podSelector:
-            matchLabels:
-              app: diabetes-model-trainer
-        # SLA monitor: legge solo l'ultimo report di qualità.
-        - podSelector:
-            matchLabels:
-              app: diabetes-sla-monitor
-      ports:
-        - protocol: TCP
-          port: 8002
----
-# Identity store: IAM e servizi applicativi; l'endpoint di ingestione (DMZ) no. Nessuna uscita.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: redis-identity-policy
-  namespace: default
-spec:
-  podSelector:
-    matchLabels:
-      app: diabetes-redis-identity
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app: diabetes-iam-api
-        - podSelector:
-            matchLabels:
-              app: diabetes-patient-api
-        - podSelector:
-            matchLabels:
-              app: diabetes-doctor-api
-        - podSelector:
-            matchLabels:
-              app: diabetes-manager-api
-      ports:
-        - protocol: TCP
-          port: 6379
----
-# Coda di ingestione: solo l'endpoint che accoda e il worker che consuma. Nessuna uscita.
+# App — coda di ingestione: solo l'endpoint che accoda (dmz) e il worker che consuma. Nessuna uscita.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: redis-queue-policy
-  namespace: default
+  namespace: app
 spec:
   podSelector:
     matchLabels:
@@ -397,21 +617,28 @@ spec:
     - Egress
   ingress:
     - from:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: dmz
+          podSelector:
             matchLabels:
               app: diabetes-ingest-api
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
             matchLabels:
               app: diabetes-ingestion-worker
       ports:
         - protocol: TCP
           port: 6379
 ---
+# App — worker: legge la coda e scrive i campioni. Nessun ingresso.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: ingestion-worker-policy
-  namespace: default
+  namespace: app
 spec:
   podSelector:
     matchLabels:
@@ -421,25 +648,210 @@ spec:
     - Egress
   egress:
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
             matchLabels:
               app: diabetes-redis-queue
       ports:
         - protocol: TCP
           port: 6379
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
             matchLabels:
               cnpg.io/cluster: diabetes-pg
       ports:
         - protocol: TCP
           port: 5432
 ---
+# Data — PostgreSQL (CloudNativePG): ogni servizio con il proprio ruolo; l'operatore e le
+# istanze tra loro (replica, stato) sulla porta 8000; le istanze parlano con il kube-apiserver.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-ha-policy
+  namespace: data
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: diabetes-pg
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app: diabetes-iam-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
+            matchLabels:
+              app: diabetes-patient-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
+            matchLabels:
+              app: diabetes-doctor-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
+            matchLabels:
+              app: diabetes-manager-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: dmz
+          podSelector:
+            matchLabels:
+              app: diabetes-ingest-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
+            matchLabels:
+              app: diabetes-ingestion-worker
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              app: diabetes-saas-seed
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              app: diabetes-pg-backup
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              app: diabetes-aggregation
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              app: diabetes-retention
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: training
+          podSelector:
+            matchLabels:
+              app: diabetes-model-trainer
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app: diabetes-sla-monitor
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: diabetes-pg
+      ports:
+        - protocol: TCP
+          port: 5432
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: diabetes-pg
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: diabetes-pg
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 8000
+    # Instance manager CNPG -> kube-apiserver (verificati da scripts/verify_netpol.sh).
+    - to:
+        - ipBlock:
+            cidr: 10.96.0.1/32
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - ipBlock:
+            cidr: 172.18.0.0/16
+      ports:
+        - protocol: TCP
+          port: 6443
+---
+# Data — Model Repository: download dal servizio di previsione, pubblicazione dal training,
+# report di qualità per l'SLA monitor. Nessuna uscita.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: model-repo-policy
+  namespace: data
+spec:
+  podSelector:
+    matchLabels:
+      app: diabetes-model-repo
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
+            matchLabels:
+              app: diabetes-forecasting-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: training
+          podSelector:
+            matchLabels:
+              app: diabetes-model-trainer
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app: diabetes-sla-monitor
+      ports:
+        - protocol: TCP
+          port: 8002
+---
+# Data — job di seed e migrazioni: PostgreSQL e servizio di previsione.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: seed-job-policy
-  namespace: default
+  namespace: data
 spec:
   podSelector:
     matchLabels:
@@ -449,57 +861,57 @@ spec:
     - Egress
   egress:
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
             matchLabels:
               cnpg.io/cluster: diabetes-pg
       ports:
         - protocol: TCP
           port: 5432
-    # Previsioni dei pasti demo dal modello vero (seed.py): solo /predict del servizio ML.
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
             matchLabels:
               app: diabetes-forecasting-api
       ports:
         - protocol: TCP
           port: 8000
 ---
-# Training Zone (CronJob): ingresso negato, uscita solo verso PG (vista pseudonimizzata) e
-# Model Repository (publish). Nessun accesso al kube-apiserver: il job pubblica e basta.
+# Data — backup cifrato: solo PostgreSQL.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: trainer-policy
-  namespace: default
+  name: pg-backup-policy
+  namespace: data
 spec:
   podSelector:
     matchLabels:
-      app: diabetes-model-trainer
+      app: diabetes-pg-backup
   policyTypes:
     - Ingress
     - Egress
   egress:
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
             matchLabels:
               cnpg.io/cluster: diabetes-pg
       ports:
         - protocol: TCP
           port: 5432
-    - to:
-        - podSelector:
-            matchLabels:
-              app: diabetes-model-repo
-      ports:
-        - protocol: TCP
-          port: 8002
 ---
-# Job di aggregazione: ingresso negato, uscita solo verso PostgreSQL (REFRESH delle viste).
+# Data — job di aggregazione: solo PostgreSQL (REFRESH delle viste).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: aggregation-job-policy
-  namespace: default
+  namespace: data
 spec:
   podSelector:
     matchLabels:
@@ -509,20 +921,84 @@ spec:
     - Egress
   egress:
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
             matchLabels:
               cnpg.io/cluster: diabetes-pg
       ports:
         - protocol: TCP
           port: 5432
 ---
-# SLA monitor: ingresso negato; uscita verso il gateway (come un client esterno),
-# PostgreSQL (misure) e Model Repository (report di qualità).
+# Data — job di retention: solo PostgreSQL.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: retention-job-policy
+  namespace: data
+spec:
+  podSelector:
+    matchLabels:
+      app: diabetes-retention
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: diabetes-pg
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+# Training — job di addestramento: vista pseudonimizzata su PostgreSQL e pubblicazione sul
+# Model Repository. Nessun ingresso, nessun accesso al kube-apiserver.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trainer-policy
+  namespace: training
+spec:
+  podSelector:
+    matchLabels:
+      app: diabetes-model-trainer
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: diabetes-pg
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              app: diabetes-model-repo
+      ports:
+        - protocol: TCP
+          port: 8002
+---
+# Monitoring — SLA monitor: misura dal gateway come un client esterno, registra le misure
+# su PostgreSQL e legge il report di qualità dal Model Repository. Nessun ingresso.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: sla-monitor-policy
-  namespace: default
+  namespace: monitoring
 spec:
   podSelector:
     matchLabels:
@@ -542,172 +1018,28 @@ spec:
         - protocol: TCP
           port: 443
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
             matchLabels:
               cnpg.io/cluster: diabetes-pg
       ports:
         - protocol: TCP
           port: 5432
     - to:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
             matchLabels:
               app: diabetes-model-repo
       ports:
         - protocol: TCP
           port: 8002
 ---
-# Job di retention: ingresso negato, uscita solo verso PostgreSQL.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: retention-job-policy
-  namespace: default
-spec:
-  podSelector:
-    matchLabels:
-      app: diabetes-retention
-  policyTypes:
-    - Ingress
-    - Egress
-  egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              cnpg.io/cluster: diabetes-pg
-      ports:
-        - protocol: TCP
-          port: 5432
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: postgres-ha-policy
-  namespace: default
-spec:
-  podSelector:
-    matchLabels:
-      cnpg.io/cluster: diabetes-pg
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app: diabetes-iam-api
-        - podSelector:
-            matchLabels:
-              app: diabetes-patient-api
-        - podSelector:
-            matchLabels:
-              app: diabetes-doctor-api
-        - podSelector:
-            matchLabels:
-              app: diabetes-manager-api
-        - podSelector:
-            matchLabels:
-              app: diabetes-ingest-api
-        - podSelector:
-            matchLabels:
-              app: diabetes-ingestion-worker
-        - podSelector:
-            matchLabels:
-              app: diabetes-saas-seed
-        - podSelector:
-            matchLabels:
-              app: diabetes-pg-backup
-        - podSelector:
-            matchLabels:
-              app: diabetes-model-trainer
-        - podSelector:
-            matchLabels:
-              app: diabetes-aggregation
-        - podSelector:
-            matchLabels:
-              app: diabetes-retention
-        - podSelector:
-            matchLabels:
-              app: diabetes-sla-monitor
-        - podSelector:
-            matchLabels:
-              cnpg.io/cluster: diabetes-pg
-      ports:
-        - protocol: TCP
-          port: 5432
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: cnpg-system
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: cloudnative-pg
-        - podSelector:
-            matchLabels:
-              cnpg.io/cluster: diabetes-pg
-      ports:
-        - protocol: TCP
-          port: 8000
-  egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              cnpg.io/cluster: diabetes-pg
-      ports:
-        - protocol: TCP
-          port: 5432
-        - protocol: TCP
-          port: 8000
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    # Instance manager CNPG -> kube-apiserver (verificati da scripts/verify_netpol.sh).
-    - to:
-        - ipBlock:
-            cidr: 10.96.0.1/32
-      ports:
-        - protocol: TCP
-          port: 443
-    - to:
-        - ipBlock:
-            cidr: 172.18.0.0/16
-      ports:
-        - protocol: TCP
-          port: 6443
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: pg-backup-policy
-  namespace: default
-spec:
-  podSelector:
-    matchLabels:
-      app: diabetes-pg-backup
-  policyTypes:
-    - Ingress
-    - Egress
-  egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              cnpg.io/cluster: diabetes-pg
-      ports:
-        - protocol: TCP
-          port: 5432
----
-# ---------------------------------------------------------------------------
-# CONTROLLER F5 NGINX Ingress (namespace nginx-ingress)
-# Egress minimo verso i servizi del namespace default + DNS + kube-apiserver.
-# ---------------------------------------------------------------------------
+# Controller F5 NGINX Ingress (namespace nginx-ingress, terze parti): esce solo verso i servizi
+# esposti, il DNS e il kube-apiserver.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -720,66 +1052,50 @@ spec:
   policyTypes:
     - Egress
   egress:
-    # Frontend (HTTP:80) — portale statico.
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: default
+              kubernetes.io/metadata.name: dmz
           podSelector:
             matchLabels:
               app: diabetes-frontend
       ports:
         - protocol: TCP
           port: 8080
-    # IAM (HTTPS:443) — proxy API + subrequest external auth.
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: default
-          podSelector:
-            matchLabels:
-              app: diabetes-iam-api
-      ports:
-        - protocol: TCP
-          port: 8001
-    # Servizi paziente e medico (HTTPS:443).
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: default
-          podSelector:
-            matchExpressions:
-              - key: app
-                operator: In
-                values:
-                  - diabetes-patient-api
-                  - diabetes-doctor-api
-      ports:
-        - protocol: TCP
-          port: 8001
-    # Ingestion endpoint (HTTPS:443) — campioni dei dispositivi CGM.
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: default
+              kubernetes.io/metadata.name: dmz
           podSelector:
             matchLabels:
               app: diabetes-ingest-api
-      ports:
-        - protocol: TCP
-          port: 8001
-    # Manager (HTTPS:443) — proxy API manager.
-    - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: default
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app: diabetes-iam-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
+            matchLabels:
+              app: diabetes-patient-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+          podSelector:
+            matchLabels:
+              app: diabetes-doctor-api
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
           podSelector:
             matchLabels:
               app: diabetes-manager-api
       ports:
         - protocol: TCP
           port: 8001
-    # DNS (kube-system) — risoluzione nomi servizio.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -792,7 +1108,7 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # kube-apiserver — watch CRD (VirtualServer, Policy, IngressClass).
+    # Controller -> kube-apiserver (watch delle risorse).
     - to:
         - ipBlock:
             cidr: 10.96.0.1/32

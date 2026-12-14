@@ -5,7 +5,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: model-repo-pvc
-  namespace: default
+  namespace: data
   labels:
     app: diabetes-model-repo
     zone: data
@@ -20,7 +20,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: diabetes-model-repo
-  namespace: default
+  namespace: data
   labels:
     app: diabetes-model-repo
     zone: data
@@ -75,7 +75,7 @@ spec:
             - name: MODEL_REPO_UPLOAD_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: training-secrets
+                  name: model-repo-secrets
                   key: MODEL_REPO_UPLOAD_TOKEN
             - name: MODEL_SIGNING_PUBLIC_KEY_PEM
               valueFrom:
@@ -132,7 +132,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: diabetes-model-repo
-  namespace: default
+  namespace: data
   labels:
     app: diabetes-model-repo
     zone: data

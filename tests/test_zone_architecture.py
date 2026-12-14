@@ -733,80 +733,93 @@ def test_training_zone_splits_champion_eval_and_promotion_gate():
 
 
 def test_ingress_routes_each_role_through_iam_verification():
-    """Punto 11: VirtualServer F5 — ogni servizio di ruolo passa dalla verifica IAM (externalAuth Policy);
-    login, auth, health, ready e frontend no. /predict, /metrics e /api/cgm/ingest non esposti."""
+    """Punto 11: gateway F5 — ogni servizio di ruolo passa dalla verifica IAM (externalAuth Policy);
+    login, auth, health, ready, ingestione e frontend no. /predict e /metrics non esposti.
+    VirtualServer e Policy nella dmz; le route verso identity e app sono delegate a
+    VirtualServerRoute nei rispettivi namespace."""
     import yaml
 
     path = Path(__file__).resolve().parent.parent / "k8s" / "ingress.yaml"
     docs = [d for d in yaml.safe_load_all(path.read_text(encoding="utf-8")) if d]
 
-    # Separazione risorse per tipo
-    policies = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Policy"}
+    policies = {(d["metadata"]["namespace"], d["metadata"]["name"]): d for d in docs if d.get("kind") == "Policy"}
     virtualservers = [d for d in docs if d.get("kind") == "VirtualServer"]
-    ingresses = [d for d in docs if d.get("kind") == "Ingress"]
-
-    # Nessun Ingress community deve restare
-    assert len(ingresses) == 0, "nessun Ingress community deve essere presente"
+    vsrs = {(d["metadata"]["namespace"], d["metadata"]["name"]): d for d in docs if d.get("kind") == "VirtualServerRoute"}
+    assert not [d for d in docs if d.get("kind") == "Ingress"], "nessun Ingress community deve essere presente"
     assert len(virtualservers) == 1, "esattamente un VirtualServer"
     vs = virtualservers[0]
+    vs_ns = vs["metadata"]["namespace"]
+    assert vs_ns == "dmz"
+    assert {ns for ns, _ in policies} == {"dmz"}, "le Policy del gateway stanno nella dmz"
 
     # Nessuna annotazione legacy o snippet
-    vs_ann = vs["metadata"].get("annotations", {})
-    assert not any("snippet" in k.lower() for k in vs_ann), "nessuno snippet nel VirtualServer"
-    for pol in policies.values():
-        pol_ann = pol["metadata"].get("annotations", {})
-        assert not any("snippet" in k.lower() for k in pol_ann), f"nessuno snippet nella Policy {pol['metadata']['name']}"
+    for res in [vs, *policies.values(), *vsrs.values()]:
+        ann = res["metadata"].get("annotations", {})
+        assert not any("snippet" in k.lower() for k in ann), f"nessuno snippet in {res['metadata']['name']}"
 
-    # TLS redirect 308 + secret diabetes-tls-cert
+    # TLS redirect 308 + secret diabetes-tls-cert, ingressClassName nginx (F5 IngressClass)
     tls = vs["spec"].get("tls", {})
     assert tls.get("secret") == "diabetes-tls-cert"
     assert tls.get("redirect", {}).get("enable") is True
     assert tls.get("redirect", {}).get("code") == 308
-
-    # ingressClassName nginx (F5 IngressClass)
     assert vs["spec"].get("ingressClassName") == "nginx"
 
-    # Mappa route -> upstream + policies referenziate
+    # Route effettive: quelle del VirtualServer più le subroute delle VirtualServerRoute delegate.
+    # Ogni riferimento a una Policy deve risolversi nel namespace indicato (o in quello della risorsa).
+    def resolved(owner_ns, refs):
+        names = []
+        for ref in refs or []:
+            key = (ref.get("namespace", owner_ns), ref["name"])
+            assert key in policies, f"Policy {key} referenziata ma non definita"
+            names.append(key)
+        return names
+
     routes = {}
-    for r in vs["spec"].get("routes", []):
-        routes[r["path"]] = r
+    for r in vs["spec"]["routes"]:
+        if "route" in r:
+            ns, _, name = r["route"].partition("/")
+            vsr = vsrs.get((ns, name))
+            assert vsr is not None, f"VirtualServerRoute {r['route']} mancante"
+            assert vsr["spec"]["host"] == vs["spec"]["host"]
+            upstreams = {u["name"]: u for u in vsr["spec"]["upstreams"]}
+            for sub in vsr["spec"]["subroutes"]:
+                assert sub["path"].startswith(r["path"]), f"{sub['path']} fuori da {r['path']}"
+                assert upstreams[sub["action"]["pass"]]["tls"]["enable"] is True
+                routes[sub["path"]] = resolved(ns, sub.get("policies"))
+        else:
+            routes[r["path"]] = resolved(vs_ns, r.get("policies"))
 
-    # Endpoint non esposti (nessuna route li definisce)
-    for forbidden in ("/predict", "/metrics", "/api/cgm/ingest"):
-        assert forbidden not in routes, f"{forbidden} non deve essere esposto"
+    for forbidden in ("/predict", "/metrics"):
+        assert not any(p.lstrip("=").startswith(forbidden) for p in routes), f"{forbidden} non deve essere esposto"
 
-    # Ruoli protetti: patient/doctor/manager devono avere externalAuth Policy
-    expected_roles = {"/api/patient": "patient", "/api/doctor": "doctor", "/api/manager": "manager"}
-    for route_path, role in expected_roles.items():
+    # Ruoli protetti: patient/doctor/manager devono avere externalAuth Policy verso l'IAM (identity)
+    for role in ("patient", "doctor", "manager"):
+        route_path = f"/api/{role}"
         assert route_path in routes, f"route {route_path} mancante"
-        route = routes[route_path]
-        pol_refs = [p["name"] for p in route.get("policies", [])]
-        # La Policy externalAuth per il ruolo deve esistere ed essere referenziata
-        auth_pol_name = f"{role}-auth"
-        assert auth_pol_name in pol_refs, f"Policy {auth_pol_name} non referenziata in {route_path}"
-        assert auth_pol_name in policies, f"Policy {auth_pol_name} non definita"
-        ext_auth = policies[auth_pol_name]["spec"].get("externalAuth", {})
+        refs = routes[route_path]
+        auth = ("dmz", f"{role}-auth")
+        assert auth in refs, f"Policy {auth} non referenziata in {route_path}"
+        ext_auth = policies[auth]["spec"].get("externalAuth", {})
         assert ext_auth.get("authURI") == f"/api/auth/verify?role={role}"
-        assert ext_auth.get("authServiceName") == "diabetes-iam-service"
+        assert ext_auth.get("authServiceName") == "identity/diabetes-iam-service"
         assert ext_auth.get("authServicePorts") == [443]
         assert ext_auth.get("sslEnabled") is True
-        # Rate limit e connection limit devono essere referenziati
-        assert "api-rate-limit" in pol_refs, f"api-rate-limit non referenziata in {route_path}"
-        assert "api-conn-limit" in pol_refs, f"api-conn-limit non referenziata in {route_path}"
+        assert ("dmz", "api-rate-limit") in refs, f"api-rate-limit non referenziata in {route_path}"
+        assert ("dmz", "api-conn-limit") in refs, f"api-conn-limit non referenziata in {route_path}"
 
-    # Route senza auth: login (exact), health (exact), ready (exact), auth (prefix), frontend (/)
-    no_auth_routes = ["=/api/auth/login", "=/api/health", "=/api/ready", "/api/auth", "/"]
+    # Route senza verifica del ruolo al gateway: login, auth, health, ready, ingestione dei
+    # dispositivi (chiave verificata dal servizio) e frontend.
+    no_auth_routes = ["/api/auth/login", "/api/health", "/api/ready", "/api/auth", "=/api/cgm/ingest", "/"]
     for route_path in no_auth_routes:
         assert route_path in routes, f"route {route_path} mancante"
-        route = routes[route_path]
-        pol_refs = [p["name"] for p in route.get("policies", [])]
-        for pol_name in pol_refs:
-            assert pol_name in policies, f"Policy {pol_name} referenziata in {route_path} ma non definita"
-            # Nessuna Policy externalAuth su route non protette
-            pol_spec = policies[pol_name]["spec"]
-            assert "externalAuth" not in pol_spec, f"externalAuth non atteso su {route_path}"
+        for key in routes[route_path]:
+            assert "externalAuth" not in policies[key]["spec"], f"externalAuth non atteso su {route_path}"
+    assert ("dmz", "login-rate-limit") in routes["/api/auth/login"]
+    assert ("dmz", "login-conn-limit") in routes["/api/auth/login"]
+    assert ("dmz", "api-rate-limit") in routes["=/api/cgm/ingest"]
 
     # Verifica Policy rateLimit: API 10r/s burst 50, login 20r/m burst 20, frontend 20r/s burst 100
+    policies = {name: d for (_, name), d in policies.items()}
     api_rl = policies.get("api-rate-limit", {}).get("spec", {}).get("rateLimit", {})
     assert api_rl.get("rate") == "10r/s"
     assert api_rl.get("burst") == 50

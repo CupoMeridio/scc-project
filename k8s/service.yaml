@@ -15,7 +15,7 @@ metadata:
   # Altri pod nel cluster possono contattarlo semplicemente usando questo nome come host:
   # http://diabetes-forecasting-service/predict
   name: diabetes-forecasting-service
-  namespace: default
+  namespace: app
   labels:
     app: diabetes-forecasting-api
 

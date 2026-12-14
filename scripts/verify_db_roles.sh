@@ -5,7 +5,7 @@
 
 set -euo pipefail
 
-NAMESPACE="${NAMESPACE:-default}"
+NAMESPACE="${NAMESPACE:-data}"
 mkdir -p docs/audit_reports
 TS="$(date -u +%Y%m%d-%H%M%SZ)"
 REPORT="docs/audit_reports/db_roles_${TS}.txt"

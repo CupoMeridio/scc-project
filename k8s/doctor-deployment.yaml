@@ -8,7 +8,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: diabetes-doctor-api
-  namespace: default
+  namespace: app
   labels:
     app: diabetes-doctor-api
     zone: application
@@ -81,7 +81,7 @@ spec:
             - name: JWT_EXPIRE_MINUTES
               value: "15"
             - name: IAM_INTERNAL_URL
-              value: "https://diabetes-iam-service"
+              value: "https://diabetes-iam-service.identity.svc"
             - name: IAM_CA_CERT_PATH
               value: "/etc/internal-ca/ca.crt"
             - name: REDIS_CA_CERT_PATH
@@ -182,7 +182,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: diabetes-doctor-service
-  namespace: default
+  namespace: app
   labels:
     app: diabetes-doctor-api
     zone: application
@@ -200,7 +200,7 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: diabetes-doctor-pdb
-  namespace: default
+  namespace: app
 spec:
   minAvailable: 1
   selector:

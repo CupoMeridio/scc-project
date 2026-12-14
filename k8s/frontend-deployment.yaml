@@ -5,7 +5,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: diabetes-frontend
-  namespace: default
+  namespace: dmz
   labels:
     app: diabetes-frontend
     tier: frontend

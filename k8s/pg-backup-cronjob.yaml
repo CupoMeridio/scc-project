@@ -7,7 +7,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: pg-backups
-  namespace: default
+  namespace: data
   labels:
     app: diabetes-pg-backup
 spec:
@@ -21,7 +21,7 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: diabetes-pg-backup
-  namespace: default
+  namespace: data
   labels:
     app: diabetes-pg-backup
 spec:

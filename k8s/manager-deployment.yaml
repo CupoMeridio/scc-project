@@ -6,7 +6,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: diabetes-manager-api
-  namespace: default
+  namespace: app
   labels:
     app: diabetes-manager-api
     zone: application
@@ -175,7 +175,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: diabetes-manager-service
-  namespace: default
+  namespace: app
   labels:
     app: diabetes-manager-api
     zone: application
@@ -193,7 +193,7 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: diabetes-manager-pdb
-  namespace: default
+  namespace: app
 spec:
   minAvailable: 1
   selector:

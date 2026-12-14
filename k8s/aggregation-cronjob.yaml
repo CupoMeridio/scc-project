@@ -6,7 +6,7 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: diabetes-aggregation
-  namespace: default
+  namespace: data
   labels:
     app: diabetes-aggregation
 spec:

@@ -34,7 +34,7 @@ try {
     if ($inCluster) {
         Write-Host "[+] Pre-flight tramite port-forward temporaneo su svc/diabetes-forecasting-service (18000 -> 443 TLS)..." -ForegroundColor Yellow
         $portForward = Start-Process -FilePath "kubectl" `
-            -ArgumentList "port-forward", "svc/diabetes-forecasting-service", "18000:443" `
+            -ArgumentList "port-forward", "-n", "app", "svc/diabetes-forecasting-service", "18000:443" `
             -PassThru -NoNewWindow
         Start-Sleep -Seconds 2
     }
@@ -81,17 +81,21 @@ try {
         "Command: wrk -t$Threads -c$Connections -d$Duration -s test_predict.lua --latency $wrkUrl",
         "--- ML Deployment & Pods ---"
     )
-    $header += (kubectl get deployment diabetes-forecasting-api -o wide 2>&1)
-    $header += (kubectl get pods -l app=diabetes-forecasting-api -o wide 2>&1)
+    $header += (kubectl get deployment diabetes-forecasting-api -n app -o wide 2>&1)
+    $header += (kubectl get pods -n app -l app=diabetes-forecasting-api -o wide 2>&1)
     $header += "--- Raw wrk Output ---"
     $header | Set-Content -Path $ReportFile -Encoding UTF8
 
     Write-Host "`n[+] Esecuzione benchmark wrk..." -ForegroundColor Yellow
     if ($inCluster) {
-        kubectl create configmap $cmName "--from-file=test_predict.lua=$LuaScript" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
-        kubectl delete pod $podName --ignore-not-found | Out-Null
-        $overrides = "{`"spec`":{`"containers`":[{`"name`":`"$podName`",`"image`":`"williamyeh/wrk`",`"args`":[`"-t$Threads`",`"-c$Connections`",`"-d$Duration`",`"-s`",`"/scripts/test_predict.lua`",`"--latency`",`"$wrkUrl`"],`"volumeMounts`":[{`"name`":`"lua`",`"mountPath`":`"/scripts`"}]}],`"volumes`":[{`"name`":`"lua`",`"configMap`":{`"name`":`"$cmName`"}}]}}"
-        $wrkOutput = kubectl run $podName --rm -i --restart=Never --image=williamyeh/wrk --labels="app=diabetes-patient-api" "--overrides=$overrides"
+        kubectl create configmap $cmName -n app "--from-file=test_predict.lua=$LuaScript" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
+        kubectl delete pod $podName -n app --ignore-not-found | Out-Null
+        # Pod conforme al livello restricted della zona app e con risorse esplicite: i valori di
+        # default del namespace sarebbero troppo bassi per wrk.
+        $sec = "`"securityContext`":{`"allowPrivilegeEscalation`":false,`"capabilities`":{`"drop`":[`"ALL`"]}}"
+        $res = "`"resources`":{`"requests`":{`"cpu`":`"500m`",`"memory`":`"64Mi`"},`"limits`":{`"cpu`":`"2`",`"memory`":`"256Mi`"}}"
+        $overrides = "{`"spec`":{`"automountServiceAccountToken`":false,`"securityContext`":{`"runAsNonRoot`":true,`"runAsUser`":65534,`"seccompProfile`":{`"type`":`"RuntimeDefault`"}},`"containers`":[{`"name`":`"$podName`",`"image`":`"williamyeh/wrk`",`"args`":[`"-t$Threads`",`"-c$Connections`",`"-d$Duration`",`"-s`",`"/scripts/test_predict.lua`",`"--latency`",`"$wrkUrl`"],$sec,$res,`"volumeMounts`":[{`"name`":`"lua`",`"mountPath`":`"/scripts`"}]}],`"volumes`":[{`"name`":`"lua`",`"configMap`":{`"name`":`"$cmName`"}}]}}"
+        $wrkOutput = kubectl run $podName -n app --rm -i --restart=Never --image=williamyeh/wrk --labels="app=diabetes-patient-api" "--overrides=$overrides"
     } else {
         $wrkOutput = docker run --rm `
             -v "${ProjectRoot}/scripts:/scripts" `
@@ -152,7 +156,7 @@ try {
         Stop-Process -Id $portForward.Id -Force
     }
     if ($inCluster) {
-        kubectl delete pod $podName --ignore-not-found | Out-Null
-        kubectl delete configmap $cmName --ignore-not-found | Out-Null
+        kubectl delete pod $podName -n app --ignore-not-found | Out-Null
+        kubectl delete configmap $cmName -n app --ignore-not-found | Out-Null
     }
 }

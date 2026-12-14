@@ -3,14 +3,14 @@
 # RUOLO: Esecutore dello stress test con wrk e validatore automatico dell'SLA.
 #   - Target 'internal' (default): esegue un pre-flight check via port-forward
 #     e poi lancia `wrk` in-cluster (pod effimero con label app=diabetes-patient-api
-#     consentita da NetworkPolicy) verso https://diabetes-forecasting-service/predict,
+#     consentita da NetworkPolicy) verso https://diabetes-forecasting-service/predict (pod nel namespace app),
 #     monitorando l'HPA durante l'esecuzione (V2).
 #   - Target 'fullpath': esegue il login su https://localhost/api/auth/login e
-#     lancia `wrk` sul percorso end-to-end gateway (VirtualServer) -> servizio paziente -> ML -> PostgreSQL
+#     lancia `wrk` sul percorso end-to-end gateway (VirtualServer nella dmz, VirtualServerRoute nella zona app) -> servizio paziente -> ML -> PostgreSQL
 #     (/api/patient/meals) con cookie HttpOnly.
 #   - Salva l'output grezzo in docs/audit_reports/wrk_<data>.txt.
 #   - Gateway F5 NGINX Ingress: routing e limiti sono definiti dalle CRD VirtualServer
-#     `diabetes-gateway` e Policy (`api-rate-limit`, `api-conn-limit`, `patient-auth`), non più
+#     `diabetes-gateway`, VirtualServerRoute e Policy (`api-rate-limit`, `api-conn-limit`, `patient-auth`), non più
 #     da annotazioni. Lo script modifica le CRD e le ripristina all'uscita.
 #   - Rate limit (punto 10): lo SLA è un carico aggregato di molti utenti, mentre wrk usa un
 #     solo IP e un solo account. Nel target 'fullpath' lo script applica un'eccezione
@@ -19,7 +19,8 @@
 #     è scritta nel report. Con STRESS_KEEP_LIMITS=1 il test gira con i limiti reali e mostra
 #     le risposte 429.
 #   - Instradamento per ruolo (punto 11): con STRESS_NO_GATEWAY_AUTH=1 lo script toglie
-#     temporaneamente la Policy `patient-auth` dalla route /api/patient del VirtualServer, per
+#     temporaneamente la Policy `patient-auth` dalla route /api/patient (VirtualServerRoute
+#     app/patient-api, Policy nella dmz), per
 #     misurare la latenza con e senza la verifica dello IAM sullo stesso cluster. Ripristinata
 #     all'uscita.
 
@@ -41,7 +42,10 @@ LIMITS_RELAXED=0
 ORIG_RL_RATE=""
 ORIG_RL_BURST=""
 ORIG_CONN=""
-VS_NAME="diabetes-gateway"
+# Zone: Policy del gateway nella dmz, route del paziente e servizi applicativi nella zona app.
+NS_DMZ="dmz"
+NS_APP="app"
+VSR_NAME="patient-api"
 API_RL_POLICY="api-rate-limit"
 API_CONN_POLICY="api-conn-limit"
 PATIENT_AUTH_POLICY="patient-auth"
@@ -50,26 +54,26 @@ GATEWAY_AUTH_REMOVED=0
 AUTH_ROUTE_IDX0=""
 AUTH_POLICY_IDX0=""
 
-# Indice (0-based) della route con il path indicato dentro il VirtualServer.
+# Indice (0-based) della subroute con il path indicato dentro la VirtualServerRoute.
 route_index0() {
     local path="$1" idx
-    idx=$(kubectl get virtualserver "$VS_NAME" \
-          -o jsonpath='{range .spec.routes[*]}{.path}{"\n"}{end}' | grep -nxF "$path" | cut -d: -f1)
+    idx=$(kubectl get virtualserverroute "$VSR_NAME" -n "$NS_APP" \
+          -o jsonpath='{range .spec.subroutes[*]}{.path}{"\n"}{end}' | grep -nxF "$path" | cut -d: -f1)
     [ -n "$idx" ] && echo "$((idx - 1))"
 }
 
-# Indice (0-based) della Policy indicata fra quelle referenziate da una route.
+# Indice (0-based) della Policy indicata fra quelle referenziate da una subroute.
 policy_index0() {
     local ridx="$1" name="$2" idx
-    idx=$(kubectl get virtualserver "$VS_NAME" \
-          -o jsonpath="{.spec.routes[$ridx].policies[*].name}" | tr ' ' '\n' | grep -nxF "$name" | cut -d: -f1)
+    idx=$(kubectl get virtualserverroute "$VSR_NAME" -n "$NS_APP" \
+          -o jsonpath="{.spec.subroutes[$ridx].policies[*].name}" | tr ' ' '\n' | grep -nxF "$name" | cut -d: -f1)
     [ -n "$idx" ] && echo "$((idx - 1))"
 }
 
 remove_gateway_auth() {
     AUTH_ROUTE_IDX0=$(route_index0 "$PATIENT_ROUTE_PATH")
     if [ -z "$AUTH_ROUTE_IDX0" ]; then
-        echo "[-] Route $PATIENT_ROUTE_PATH non trovata nel VirtualServer $VS_NAME." >&2
+        echo "[-] Route $PATIENT_ROUTE_PATH non trovata nella VirtualServerRoute $NS_APP/$VSR_NAME." >&2
         exit 1
     fi
     AUTH_POLICY_IDX0=$(policy_index0 "$AUTH_ROUTE_IDX0" "$PATIENT_AUTH_POLICY")
@@ -79,43 +83,43 @@ remove_gateway_auth() {
     fi
     GATEWAY_AUTH_REMOVED=1
     echo "[!] Misura di confronto: Policy externalAuth ($PATIENT_AUTH_POLICY) rimossa dalla route $PATIENT_ROUTE_PATH fino alla fine del test."
-    kubectl patch virtualserver "$VS_NAME" --type=json \
-      -p "[{\"op\":\"remove\",\"path\":\"/spec/routes/$AUTH_ROUTE_IDX0/policies/$AUTH_POLICY_IDX0\"}]" >/dev/null
+    kubectl patch virtualserverroute "$VSR_NAME" -n "$NS_APP" --type=json \
+      -p "[{\"op\":\"remove\",\"path\":\"/spec/subroutes/$AUTH_ROUTE_IDX0/policies/$AUTH_POLICY_IDX0\"}]" >/dev/null
     sleep 3  # ricarica della configurazione NGINX (F5)
 }
 
 restore_gateway_auth() {
     [ "$GATEWAY_AUTH_REMOVED" -eq 1 ] || return 0
     GATEWAY_AUTH_REMOVED=0
-    kubectl patch virtualserver "$VS_NAME" --type=json \
-      -p "[{\"op\":\"add\",\"path\":\"/spec/routes/$AUTH_ROUTE_IDX0/policies/$AUTH_POLICY_IDX0\",\"value\":{\"name\":\"$PATIENT_AUTH_POLICY\"}}]" >/dev/null 2>&1 || true
+    kubectl patch virtualserverroute "$VSR_NAME" -n "$NS_APP" --type=json \
+      -p "[{\"op\":\"add\",\"path\":\"/spec/subroutes/$AUTH_ROUTE_IDX0/policies/$AUTH_POLICY_IDX0\",\"value\":{\"name\":\"$PATIENT_AUTH_POLICY\",\"namespace\":\"$NS_DMZ\"}}]" >/dev/null 2>&1 || true
     echo "[✓] Policy externalAuth ($PATIENT_AUTH_POLICY) ripristinata sulla route $PATIENT_ROUTE_PATH."
 }
 
 relax_rate_limits() {
-    ORIG_RL_RATE=$(kubectl get policies.k8s.nginx.org "$API_RL_POLICY" -o jsonpath='{.spec.rateLimit.rate}')
-    ORIG_RL_BURST=$(kubectl get policies.k8s.nginx.org "$API_RL_POLICY" -o jsonpath='{.spec.rateLimit.burst}')
-    ORIG_CONN=$(kubectl get policies.k8s.nginx.org "$API_CONN_POLICY" -o jsonpath='{.spec.connectionLimit.connections}')
+    ORIG_RL_RATE=$(kubectl get policies.k8s.nginx.org "$API_RL_POLICY" -n "$NS_DMZ" -o jsonpath='{.spec.rateLimit.rate}')
+    ORIG_RL_BURST=$(kubectl get policies.k8s.nginx.org "$API_RL_POLICY" -n "$NS_DMZ" -o jsonpath='{.spec.rateLimit.burst}')
+    ORIG_CONN=$(kubectl get policies.k8s.nginx.org "$API_CONN_POLICY" -n "$NS_DMZ" -o jsonpath='{.spec.connectionLimit.connections}')
     LIMITS_RELAXED=1
     echo "[!] Eccezione stress test: limiti per IP delle Policy ($API_RL_POLICY, $API_CONN_POLICY) e limiti per utente sul servizio paziente sospesi fino alla fine del test."
-    kubectl patch policies.k8s.nginx.org "$API_RL_POLICY" --type=merge \
+    kubectl patch policies.k8s.nginx.org "$API_RL_POLICY" -n "$NS_DMZ" --type=merge \
       -p '{"spec":{"rateLimit":{"rate":"1000r/s","burst":1000}}}' >/dev/null
-    kubectl patch policies.k8s.nginx.org "$API_CONN_POLICY" --type=merge \
+    kubectl patch policies.k8s.nginx.org "$API_CONN_POLICY" -n "$NS_DMZ" --type=merge \
       -p '{"spec":{"connectionLimit":{"connections":1000}}}' >/dev/null
-    kubectl set env deployment/diabetes-patient-api USER_RATE_LIMIT_PER_MIN=0 MEAL_RATE_LIMIT_PER_MIN=0 >/dev/null
-    kubectl rollout status deployment/diabetes-patient-api --timeout=180s >/dev/null
+    kubectl set env -n "$NS_APP" deployment/diabetes-patient-api USER_RATE_LIMIT_PER_MIN=0 MEAL_RATE_LIMIT_PER_MIN=0 >/dev/null
+    kubectl rollout status -n "$NS_APP" deployment/diabetes-patient-api --timeout=180s >/dev/null
     sleep 3  # ricarica della configurazione NGINX (F5)
 }
 
 restore_rate_limits() {
     [ "$LIMITS_RELAXED" -eq 1 ] || return 0
     LIMITS_RELAXED=0
-    kubectl patch policies.k8s.nginx.org "$API_RL_POLICY" --type=merge \
+    kubectl patch policies.k8s.nginx.org "$API_RL_POLICY" -n "$NS_DMZ" --type=merge \
       -p "{\"spec\":{\"rateLimit\":{\"rate\":\"${ORIG_RL_RATE:-10r/s}\",\"burst\":${ORIG_RL_BURST:-50}}}}" >/dev/null 2>&1 || true
-    kubectl patch policies.k8s.nginx.org "$API_CONN_POLICY" --type=merge \
+    kubectl patch policies.k8s.nginx.org "$API_CONN_POLICY" -n "$NS_DMZ" --type=merge \
       -p "{\"spec\":{\"connectionLimit\":{\"connections\":${ORIG_CONN:-20}}}}" >/dev/null 2>&1 || true
-    kubectl set env deployment/diabetes-patient-api USER_RATE_LIMIT_PER_MIN- MEAL_RATE_LIMIT_PER_MIN- >/dev/null 2>&1 || true
-    kubectl rollout status deployment/diabetes-patient-api --timeout=180s >/dev/null 2>&1 || true
+    kubectl set env -n "$NS_APP" deployment/diabetes-patient-api USER_RATE_LIMIT_PER_MIN- MEAL_RATE_LIMIT_PER_MIN- >/dev/null 2>&1 || true
+    kubectl rollout status -n "$NS_APP" deployment/diabetes-patient-api --timeout=180s >/dev/null 2>&1 || true
     echo "[✓] Rate limit ripristinati (Policy $API_RL_POLICY rate=${ORIG_RL_RATE:-10r/s} burst=${ORIG_RL_BURST:-50}, limiti per utente sul servizio paziente)."
 }
 
@@ -132,8 +136,8 @@ cleanup() {
         rm -f "$TMP_LUA" >/dev/null 2>&1 || true
     fi
     if [ "$IN_CLUSTER" -eq 1 ]; then
-        kubectl delete pod "$POD_NAME" --ignore-not-found >/dev/null 2>&1 || true
-        kubectl delete configmap "$CM_NAME" --ignore-not-found >/dev/null 2>&1 || true
+        kubectl delete pod "$POD_NAME" -n "$NS_APP" --ignore-not-found >/dev/null 2>&1 || true
+        kubectl delete configmap "$CM_NAME" -n "$NS_APP" --ignore-not-found >/dev/null 2>&1 || true
     fi
 }
 trap cleanup EXIT
@@ -146,7 +150,7 @@ if [ "$TARGET_HOST" = "internal" ]; then
     fi
     IN_CLUSTER=1
     echo "[+] Verifica pre-flight tramite port-forward temporaneo su svc/diabetes-forecasting-service (18000 -> 443 TLS interno)..."
-    kubectl port-forward svc/diabetes-forecasting-service 18000:443 >/dev/null 2>&1 &
+    kubectl port-forward -n "$NS_APP" svc/diabetes-forecasting-service 18000:443 >/dev/null 2>&1 &
     PF_PID=$!
     sleep 2
     PREFLIGHT_URL="https://127.0.0.1:18000/predict"
@@ -253,25 +257,29 @@ HPA_LOG=$(mktemp)
   fi
   if command -v kubectl >/dev/null 2>&1; then
     echo "--- Deployments & Replicas (Pre-Run) ---"
-    kubectl get deployment diabetes-forecasting-api diabetes-patient-api -o wide 2>&1 || true
+    kubectl get deployment -n "$NS_APP" diabetes-forecasting-api diabetes-patient-api -o wide 2>&1 || true
     echo "--- HPA State (Pre-Run) ---"
-    kubectl get hpa 2>&1 || true
+    kubectl get hpa -A 2>&1 || true
     echo "--- Pod Images & Resources ---"
-    kubectl get pods -l 'app in (diabetes-forecasting-api,diabetes-patient-api)' -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.containers[0].image}{"\treq="}{.spec.containers[0].resources.requests}{"\tlim="}{.spec.containers[0].resources.limits}{"\tstatus="}{.status.phase}{"\n"}{end}' 2>&1 || true
+    kubectl get pods -n "$NS_APP" -l 'app in (diabetes-forecasting-api,diabetes-patient-api)' -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.containers[0].image}{"\treq="}{.spec.containers[0].resources.requests}{"\tlim="}{.spec.containers[0].resources.limits}{"\tstatus="}{.status.phase}{"\n"}{end}' 2>&1 || true
   fi
   echo "--- Raw wrk Output ---"
 } > "$REPORT_FILE"
 
 if command -v kubectl >/dev/null 2>&1; then
-    kubectl get hpa -w > "$HPA_LOG" 2>&1 &
+    kubectl get hpa -n "$NS_APP" -w > "$HPA_LOG" 2>&1 &
     HPA_PID=$!
 fi
 
 if [ "$IN_CLUSTER" -eq 1 ]; then
-    kubectl create configmap "$CM_NAME" --from-file=test_predict.lua="$LUA_SCRIPT" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-    kubectl delete pod "$POD_NAME" --ignore-not-found >/dev/null 2>&1 || true
-    OVERRIDES="{\"spec\":{\"containers\":[{\"name\":\"${POD_NAME}\",\"image\":\"williamyeh/wrk\",\"args\":[\"-t${THREADS}\",\"-c${CONNECTIONS}\",\"-d${DURATION}\",\"-s\",\"/scripts/test_predict.lua\",\"--latency\",\"${WRK_URL}\"],\"volumeMounts\":[{\"name\":\"lua\",\"mountPath\":\"/scripts\"}]}],\"volumes\":[{\"name\":\"lua\",\"configMap\":{\"name\":\"${CM_NAME}\"}}]}}"
-    kubectl run "$POD_NAME" --rm -i --restart=Never --image=williamyeh/wrk \
+    kubectl create configmap "$CM_NAME" -n "$NS_APP" --from-file=test_predict.lua="$LUA_SCRIPT" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    kubectl delete pod "$POD_NAME" -n "$NS_APP" --ignore-not-found >/dev/null 2>&1 || true
+    # Pod conforme al livello restricted della zona app (utente non root, nessun privilegio) e
+    # con risorse esplicite: i valori di default del namespace sarebbero troppo bassi per wrk.
+    SEC="\"securityContext\":{\"allowPrivilegeEscalation\":false,\"capabilities\":{\"drop\":[\"ALL\"]}}"
+    RES="\"resources\":{\"requests\":{\"cpu\":\"500m\",\"memory\":\"64Mi\"},\"limits\":{\"cpu\":\"2\",\"memory\":\"256Mi\"}}"
+    OVERRIDES="{\"spec\":{\"automountServiceAccountToken\":false,\"securityContext\":{\"runAsNonRoot\":true,\"runAsUser\":65534,\"seccompProfile\":{\"type\":\"RuntimeDefault\"}},\"containers\":[{\"name\":\"${POD_NAME}\",\"image\":\"williamyeh/wrk\",\"args\":[\"-t${THREADS}\",\"-c${CONNECTIONS}\",\"-d${DURATION}\",\"-s\",\"/scripts/test_predict.lua\",\"--latency\",\"${WRK_URL}\"],${SEC},${RES},\"volumeMounts\":[{\"name\":\"lua\",\"mountPath\":\"/scripts\"}]}],\"volumes\":[{\"name\":\"lua\",\"configMap\":{\"name\":\"${CM_NAME}\"}}]}}"
+    kubectl run "$POD_NAME" -n "$NS_APP" --rm -i --restart=Never --image=williamyeh/wrk \
       --labels="app=diabetes-patient-api" --overrides="$OVERRIDES" | tee "$TMP_OUTPUT" | tee -a "$REPORT_FILE"
 elif command -v wrk >/dev/null 2>&1; then
     wrk -t"$THREADS" -c"$CONNECTIONS" -d"$DURATION" -s "$LUA_SCRIPT" --latency "$WRK_URL" | tee "$TMP_OUTPUT" | tee -a "$REPORT_FILE"
@@ -291,8 +299,8 @@ if command -v kubectl >/dev/null 2>&1; then
       echo "--- HPA Timeline (kubectl get hpa -w) ---"
       cat "$HPA_LOG"
       echo "--- HPA & Pod State (Post-Run) ---"
-      kubectl get hpa 2>&1 || true
-      kubectl top pods 2>&1 || true
+      kubectl get hpa -A 2>&1 || true
+      kubectl top pods -n "$NS_APP" 2>&1 || true
     } >> "$REPORT_FILE"
 fi
 rm -f "$HPA_LOG"

@@ -7,7 +7,7 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: diabetes-api-pdb
-  namespace: default
+  namespace: app
   labels:
     app: diabetes-forecasting-api
 spec:

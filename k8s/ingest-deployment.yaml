@@ -5,7 +5,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: diabetes-ingest-api
-  namespace: default
+  namespace: dmz
   labels:
     app: diabetes-ingest-api
     zone: dmz
@@ -156,7 +156,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: diabetes-ingest-service
-  namespace: default
+  namespace: dmz
   labels:
     app: diabetes-ingest-api
     zone: dmz
@@ -174,7 +174,7 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: diabetes-ingest-pdb
-  namespace: default
+  namespace: dmz
 spec:
   minAvailable: 1
   selector:

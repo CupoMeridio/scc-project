@@ -5,7 +5,7 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: diabetes-ingestion-worker-pdb
-  namespace: default
+  namespace: app
   labels:
     app: diabetes-ingestion-worker
 spec:

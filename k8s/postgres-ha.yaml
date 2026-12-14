@@ -7,7 +7,7 @@ apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
   name: diabetes-pg
-  namespace: default
+  namespace: data
   labels:
     zone: data
 spec:

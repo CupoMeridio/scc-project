@@ -1,11 +1,48 @@
 # FILE: k8s/seed-demo-job.yaml
 # RUOLO: Job one-shot OPT-IN per il caricamento dei dati demo OhioT1DM da volume montato.
 
+# Il dataset è montato in sola lettura su ogni nodo KinD (k8s/kind-config.yaml). Il livello
+# restricted dei Pod Security Standards vieta i volumi hostPath nei pod: l'amministratore
+# crea un PersistentVolume statico su quel percorso e il job lo usa tramite un claim.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: ohiot1dm-dataset
+  labels:
+    dataset: ohiot1dm
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadOnlyMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: data
+    name: ohiot1dm-dataset
+  hostPath:
+    path: /mnt/ohiot1dm
+    type: Directory
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ohiot1dm-dataset
+  namespace: data
+spec:
+  accessModes:
+    - ReadOnlyMany
+  storageClassName: ""
+  volumeName: ohiot1dm-dataset
+  resources:
+    requests:
+      storage: 1Gi
+---
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: diabetes-saas-demo
-  namespace: default
+  namespace: data
   labels:
     app: diabetes-saas-seed
 spec:
@@ -63,10 +100,10 @@ spec:
             - name: DATASET_DIR
               value: "/mnt/ohiot1dm"
             # Le previsioni dei pasti demo vengono dal modello vero (punto 3): stessa URL e
-            # stessa CA interna del servizio clinico. Se il servizio ML non risponde, il seed
+            # stessa CA interna del servizio paziente. Se il servizio ML non risponde, il seed
             # crea account e letture ma nessun pasto.
             - name: ML_SERVICE_URL
-              value: "https://diabetes-forecasting-service"
+              value: "https://diabetes-forecasting-service.app.svc"
             - name: ML_CA_CERT_PATH
               value: "/etc/internal-ca/ca.crt"
           volumeMounts:
@@ -94,9 +131,9 @@ spec:
               memory: "384Mi"
       volumes:
         - name: ohiot1dm-dataset
-          hostPath:
-            path: /mnt/ohiot1dm
-            type: Directory
+          persistentVolumeClaim:
+            claimName: ohiot1dm-dataset
+            readOnly: true
         - name: internal-ca
           configMap:
             name: internal-ca

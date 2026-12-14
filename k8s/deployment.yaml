@@ -13,7 +13,7 @@ metadata:
   # name: Nome univoco del deployment in questo namespace
   name: diabetes-forecasting-api
   # namespace: Raggruppamento logico isolato (namespace 'default')
-  namespace: default
+  namespace: app
   # labels: Coppie chiave-valore usate per filtrare e organizzare le risorse
   labels:
     app: diabetes-forecasting-api
@@ -119,7 +119,7 @@ spec:
             - name: LOG_LEVEL
               value: "INFO"
             - name: MODEL_REPO_URL
-              value: "https://diabetes-model-repo"
+              value: "https://diabetes-model-repo.data.svc"
             - name: MODEL_CACHE_DIR
               value: "/tmp/active_model"
             - name: MODEL_CA_CERT_PATH

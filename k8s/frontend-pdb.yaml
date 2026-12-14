@@ -5,7 +5,7 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: diabetes-frontend-pdb
-  namespace: default
+  namespace: dmz
   labels:
     app: diabetes-frontend
 spec:
