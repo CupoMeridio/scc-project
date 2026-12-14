@@ -149,14 +149,11 @@ Per eseguire la simulazione in-process (senza cluster):
 ```bash
 make simulate-cgm
 ```
-`/api/cgm/ingest` è un endpoint **interno**: non è raggiungibile tramite l'Ingress, quindi l'ingestione deve passare da un port-forward e richiede una chiave per dispositivo inviata nell'header `X-Device-Key`. La chiave è nel Secret `device-keys` creato dal Job di seed (una voce per paziente, N1):
+I dispositivi inviano i campioni attraverso il gateway, come i sensori CGM reali: `https://localhost/api/cgm/ingest` con una chiave per dispositivo nell'header `X-Device-Key` (limite per indirizzo nel gateway, per dispositivo nel servizio). La chiave è nel Secret `device-keys` creato dal Job di seed (una voce per paziente, N1):
 ```bash
-# In un terminale, apri il port-forward verso il servizio Ingest:
-kubectl port-forward svc/diabetes-ingest-service 8080:80
-# In un altro terminale, invia i campioni con la chiave del paziente:
 make simulate-cgm-ingest PATIENT=591
 ```
-Su Windows, `scripts/simulate_cgm_ingest.ps1` esegue lo stesso flusso (legge la chiave dal Secret, apre il port-forward ed esegue il simulatore).
+Su Windows, `scripts/simulate_cgm_ingest.ps1` esegue lo stesso flusso (legge la chiave dal Secret ed esegue il simulatore).
 
 #### Passo 9: Stress Test di Carico e Validazione SLA (Task G)
 Esecuzione del benchmark automatizzato con `wrk` per convalidare i requisiti stringenti di Service Level Agreement stabiliti dalla traccia (Throughput $\ge 83.33\text{ RPS}$, Latenza $p99 \le 1000\text{ ms}$, Tasso di Errore $< 0.5\%$, corrispondente a una disponibilità del $99.5\%$):

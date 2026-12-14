@@ -49,12 +49,10 @@ def ingest_cgm_sample(
     payload: CgmIngestRequest,
     response: Response,
     x_device_key: Optional[str] = Header(default=None),
-    x_forwarded_proto: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ) -> CgmIngestResponse:
-    # L'endpoint è interno: rifiuta richieste provenienti dall'Ingress
-    if x_forwarded_proto:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Endpoint non accessibile dall'esterno.")
+    # I dispositivi arrivano dal gateway (TLS, limite per indirizzo); qui la chiave del
+    # dispositivo e il limite per dispositivo.
 
     if not x_device_key:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Chiave dispositivo mancante.")

@@ -233,8 +233,8 @@ simulate-cgm:
 	$(PYTHON) scripts/simulate_cgm_patient.py --local --patient $(PATIENT) --steps 15 --delay 0.3
 
 # 9b. INGESTIONE CGM VERSO IL CLUSTER (endpoint interno: serve il port-forward):
-# Legge la chiave del dispositivo dal Secret `device-keys` creato dal Job di seed (N1),
-# apre il port-forward verso il servizio SaaS e invia i campioni a /api/cgm/ingest.
+# Legge la chiave del dispositivo dal Secret `device-keys` creato dal Job di seed (N1)
+# e invia i campioni attraverso il gateway, come un dispositivo reale (/api/cgm/ingest).
 simulate-cgm-ingest:
 	@KEY=$$(kubectl get secret device-keys -o jsonpath='{.data.patient_$(PATIENT)}' 2>/dev/null | base64 -d); \
 	if [ -z "$$KEY" ]; then \
@@ -242,12 +242,7 @@ simulate-cgm-ingest:
 	  echo "    Esegui prima 'make seed-demo' e verifica con: kubectl get secret device-keys"; \
 	  exit 1; \
 	fi; \
-	echo "[+] Port-forward verso svc/diabetes-ingest-service 8080:443 (TLS interno)..."; \
-	kubectl port-forward svc/diabetes-ingest-service 8080:443 >/dev/null 2>&1 & \
-	PF_PID=$$!; \
-	trap "kill $$PF_PID 2>/dev/null" EXIT; \
-	sleep 2; \
-	$(PYTHON) scripts/simulate_cgm_patient.py --ingest --endpoint https://127.0.0.1:8080/predict --insecure \
+	$(PYTHON) scripts/simulate_cgm_patient.py --ingest --endpoint https://localhost --insecure \
 	  --patient $(PATIENT) --steps 10 --delay 0.3 --device-key "$$KEY"
 
 # 10. STRESS TEST CON WRK:

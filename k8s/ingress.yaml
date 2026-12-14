@@ -176,7 +176,8 @@ spec:
 ---
 # VIRTUALSERVER: gateway unico per host localhost con TLS e routing per zona.
 # Sostituisce i 6 Ingress community con 8 route e 5 upstream.
-# /predict, /metrics e /api/cgm/ingest non sono esposti (nessuna route li definisce).
+# /predict e /metrics non sono esposti (nessuna route li definisce); /api/cgm/ingest
+# riceve i campioni dei dispositivi CGM (chiave del dispositivo verificata dal servizio).
 apiVersion: k8s.nginx.org/v1
 kind: VirtualServer
 metadata:
@@ -251,6 +252,16 @@ spec:
       connect-timeout: 5s
       read-timeout: 10s
       send-timeout: 10s
+    # Ingestion endpoint (DMZ): campioni dei dispositivi, body piccolo.
+    - name: ingest
+      service: diabetes-ingest-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
     # Frontend: / (HTTP:80, body 1m, timeout default).
     - name: frontend
       service: diabetes-frontend-service
@@ -266,6 +277,13 @@ spec:
         - name: login-conn-limit
       action:
         pass: iam-login
+    # Campioni CGM dei dispositivi: limite per indirizzo qui, per dispositivo nel servizio.
+    - path: =/api/cgm/ingest
+      policies:
+        - name: api-rate-limit
+        - name: api-conn-limit
+      action:
+        pass: ingest
     # Health/Ready: exact match, rate limit API standard.
     - path: =/api/health
       policies:

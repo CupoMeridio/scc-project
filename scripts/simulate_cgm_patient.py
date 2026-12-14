@@ -402,11 +402,10 @@ def _print_ingest_error(status_code: int, detail: str, ingest_url: str) -> None:
     if status_code == 401:
         print("    Chiave dispositivo assente, errata o revocata (header X-Device-Key).", file=sys.stderr)
         print("    Rigenera la chiave con: python -m saas_app.device_cli create --patient <CODICE>", file=sys.stderr)
-    elif status_code == 403 and "non accessibile dall'esterno" in detail:
-        print("    /api/cgm/ingest è solo interno: non è raggiungibile tramite l'Ingress.", file=sys.stderr)
-        print("    Usa il port-forward verso il servizio e l'URL locale:", file=sys.stderr)
-        print("      kubectl port-forward svc/diabetes-ingest-service 8080:443", file=sys.stderr)
-        print("      ... --endpoint https://127.0.0.1:8080/predict --insecure", file=sys.stderr)
+    elif status_code == 403:
+        print("    Dispositivo non associato a un paziente attivo con consenso.", file=sys.stderr)
+    elif status_code == 429:
+        print("    Limite di invio superato (per indirizzo nel gateway o per dispositivo): aumenta --delay.", file=sys.stderr)
 
 
 def _ingest_records(
@@ -464,9 +463,7 @@ def _ingest_records(
             return 1
         except urllib.error.URLError as err:
             print(f"[!] ERRORE di rete verso {ingest_url}: {err.reason}", file=sys.stderr)
-            print("    Il servizio non è raggiungibile: avvia il port-forward e riprova.", file=sys.stderr)
-            print("      kubectl port-forward svc/diabetes-ingest-service 8080:443", file=sys.stderr)
-            print("      ... --endpoint https://127.0.0.1:8080/predict --insecure", file=sys.stderr)
+            print("    Il gateway non è raggiungibile: verifica il cluster e usa --endpoint https://localhost.", file=sys.stderr)
             return 1
         if delay > 0:
             time.sleep(delay)

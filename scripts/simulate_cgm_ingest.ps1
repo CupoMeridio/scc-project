@@ -2,9 +2,8 @@
 # FILE: scripts/simulate_cgm_ingest.ps1
 # RUOLO: Controparte Windows del target 'make simulate-cgm-ingest'.
 #        Legge la chiave del dispositivo dal Secret Kubernetes 'device-keys'
-#        (creato dal Job di seed, N1), apre il port-forward verso il servizio
-#        SaaS e invia i campioni a /api/cgm/ingest.
-#        L'endpoint e' solo interno: non e' raggiungibile tramite l'Ingress.
+#        (creato dal Job di seed, N1) e invia i campioni attraverso il gateway,
+#        come un dispositivo reale (https://localhost/api/cgm/ingest).
 # ==============================================================================
 
 param(
@@ -35,23 +34,8 @@ if ([string]::IsNullOrWhiteSpace($keyB64)) {
 }
 $deviceKey = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($keyB64))
 
-# 2. Port-forward verso il servizio Ingest DMZ (endpoint interno TLS: 8080 -> 443).
-Write-Host "[+] Apertura port-forward verso svc/diabetes-ingest-service 8080:443..." -ForegroundColor Yellow
-$portForward = Start-Process -FilePath "kubectl" `
-    -ArgumentList "port-forward", "svc/diabetes-ingest-service", "8080:443" `
-    -PassThru -NoNewWindow
-Start-Sleep -Seconds 2
-
-try {
-    # 3. Invio dei campioni: l'endpoint /predict viene rimappato su /api/cgm/ingest.
-    & $Python (Join-Path $ProjectRoot "scripts/simulate_cgm_patient.py") `
-        --ingest --endpoint "https://127.0.0.1:8080/predict" --insecure `
-        --patient $Patient --steps $Steps --delay $Delay --device-key $deviceKey
-    $exitCode = $LASTEXITCODE
-} finally {
-    if ($portForward -and -not $portForward.HasExited) {
-        Stop-Process -Id $portForward.Id -Force
-    }
-}
-
-exit $exitCode
+# 2. Invio dei campioni attraverso il gateway (certificato autofirmato della demo: --insecure).
+& $Python (Join-Path $ProjectRoot "scripts/simulate_cgm_patient.py") `
+    --ingest --endpoint "https://localhost" --insecure `
+    --patient $Patient --steps $Steps --delay $Delay --device-key $deviceKey
+exit $LASTEXITCODE

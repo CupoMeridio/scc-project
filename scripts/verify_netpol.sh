@@ -164,7 +164,7 @@ run_zone_probe "np-test-trainer" "app=diabetes-model-trainer" \
   "ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=3 deny_fail=0"
 
 # Step 5: Gateway F5 NGINX Ingress (namespace + label del controller) -> raggiunge i servizi
-# esposti, non raggiunge l'Ingest interno (DMZ non esposta), Redis e PostgreSQL.
+# esposti, compreso l'endpoint di ingestione dei dispositivi, non Redis e PostgreSQL.
 say ""
 say "[+] Step 5: controller F5 NGINX Ingress (namespace nginx-ingress)..."
 if kubectl get namespace nginx-ingress >/dev/null 2>&1; then
@@ -172,9 +172,9 @@ if kubectl get namespace nginx-ingress >/dev/null 2>&1; then
   # La sonda gira nel namespace nginx-ingress: i Service vanno qualificati con .default,
   # altrimenti non si risolvono e i DENY risulterebbero "bloccati" senza merito.
   run_zone_probe "np-test-gateway" "app.kubernetes.io/name=nginx-ingress" \
-    "diabetes-frontend-service.default:80 diabetes-iam-service.default:443 diabetes-clinical-service.default:443 diabetes-manager-service.default:443" \
-    "diabetes-ingest-service.default:443 redis-service.default:6379 diabetes-pg-rw.default:5432" \
-    "ZONE SUMMARY allow_ok=4 allow_fail=0 deny_ok=3 deny_fail=0" \
+    "diabetes-frontend-service.default:80 diabetes-iam-service.default:443 diabetes-clinical-service.default:443 diabetes-manager-service.default:443 diabetes-ingest-service.default:443" \
+    "redis-service.default:6379 diabetes-pg-rw.default:5432" \
+    "ZONE SUMMARY allow_ok=5 allow_fail=0 deny_ok=2 deny_fail=0" \
     "nginx-ingress"
 else
   say "    [SKIP] namespace nginx-ingress assente: controller F5 non installato (gateway in fase di migrazione)."

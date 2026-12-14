@@ -98,16 +98,16 @@ def test_ingest_401_returns_nonzero(fake_server, capsys):
     assert "device_cli" in err
 
 
-def test_ingest_403_prints_port_forward_hint(fake_server, capsys):
+def test_ingest_429_prints_rate_limit_hint(fake_server, capsys):
     server, handler = fake_server
-    handler.status_code = 403
-    handler.response_body = b'{"detail": "Endpoint non accessibile dall\'esterno."}'
+    handler.status_code = 429
+    handler.response_body = b'{"detail": "Rate limit per dispositivo superato."}'
     url = f"http://127.0.0.1:{server.server_port}/api/cgm/ingest"
     rc = sim._ingest_records(url, "591", RECORDS, "any-key", delay=0.0, insecure=False)
     assert rc != 0
     err = capsys.readouterr().err
-    assert "403" in err
-    assert "port-forward" in err
+    assert "429" in err
+    assert "--delay" in err
 
 
 def test_simulator_replays_only_first_half_of_testing_csv(tmp_path):

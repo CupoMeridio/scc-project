@@ -149,14 +149,11 @@ To run the in-process replay (no cluster needed):
 ```bash
 make simulate-cgm
 ```
-`/api/cgm/ingest` is an internal endpoint: it is **not** reachable through the Ingress, so ingestion must go through a port-forward and requires a per-device key sent as the `X-Device-Key` header. The key is stored in the `device-keys` Secret created by the seed Job (one entry per patient, N1):
+Devices send their samples through the gateway, like real CGM devices: `https://localhost/api/cgm/ingest` with a per-device key in the `X-Device-Key` header (per-address limit at the gateway, per-device limit in the service). The key is stored in the `device-keys` Secret created by the seed Job (one entry per patient, N1):
 ```bash
-# In one terminal, forward the Ingest service:
-kubectl port-forward svc/diabetes-ingest-service 8080:80
-# In another terminal, ingest using the patient's device key:
 make simulate-cgm-ingest PATIENT=591
 ```
-On Windows, `scripts/simulate_cgm_ingest.ps1` performs the same flow (reads the key from the Secret, opens the port-forward, runs the simulator).
+On Windows, `scripts/simulate_cgm_ingest.ps1` performs the same flow (reads the key from the Secret and runs the simulator).
 
 #### Step 9: Load Stress Testing & SLA Verification (Task G)
 Executes the automated `wrk` benchmark pipeline to validate all SLA criteria established by the project specification (Throughput $\ge 83.33\text{ RPS}$, Latency $p99 \le 1000\text{ ms}$, Error Rate $< 0.5\%$, corresponding to $99.5\%$ availability):

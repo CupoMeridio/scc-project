@@ -208,7 +208,7 @@ spec:
         - protocol: TCP
           port: 6379
 ---
-# DMZ Ingest interno: NON raggiungibile dal gateway (nginx-ingress); accoda solo su Redis + verifica device su PG.
+# DMZ Ingest: raggiungibile solo dal gateway (campioni dei dispositivi); accoda su Redis + verifica device su PG.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -221,6 +221,15 @@ spec:
   policyTypes:
     - Ingress
     - Egress
+  # I dispositivi CGM arrivano solo dal gateway.
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nginx-ingress
+      ports:
+        - protocol: TCP
+          port: 8001
   egress:
     - to:
         - podSelector:
@@ -627,6 +636,17 @@ spec:
           podSelector:
             matchLabels:
               app: diabetes-clinical-api
+      ports:
+        - protocol: TCP
+          port: 8001
+    # Ingestion endpoint (HTTPS:443) — campioni dei dispositivi CGM.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: default
+          podSelector:
+            matchLabels:
+              app: diabetes-ingest-api
       ports:
         - protocol: TCP
           port: 8001
