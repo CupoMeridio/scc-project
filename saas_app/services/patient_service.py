@@ -214,10 +214,9 @@ def _previous_meals(db: Session, patient_id: int) -> list[Tuple[float, float]]:
 
 def _prepare_meal_inputs(
     db: Session,
-    current_user: Principal,
+    patient: repo.PatientProfile,
     payload: MealDeclareRequest,
-) -> Tuple[repo.PatientProfile, list[float], list[float]]:
-    patient = _require_patient_profile(db, current_user)
+) -> Tuple[list[float], list[float]]:
     cgm = _build_cgm_window(db, patient.id)
     if cgm is None:
         raise _NoRecentDataError()
@@ -229,17 +228,15 @@ def _prepare_meal_inputs(
     )
     if carb_load_exceeds_model_range(exog):
         raise _CarbLoadOutOfRangeError()
-    return patient, glucose_history, exog
+    return glucose_history, exog
 
 
 class _NoRecentDataError(Exception):
     """Segnala che i dati CGM sono mancanti, troppo vecchi o non consecutivi."""
-    pass
 
 
 class _CarbLoadOutOfRangeError(Exception):
     """Segnala che il profilo CHO supera l'intervallo accettato dal modello."""
-    pass
 
 
 def _save_meal_and_audit(
@@ -275,6 +272,29 @@ def _save_meal_and_audit(
     return meal_record
 
 
+def _mg_dl(mmol: Optional[float]) -> Optional[float]:
+    return round(mmol_to_mgdl(mmol), 1) if mmol is not None else None
+
+
+def _meal_response(meal: MealPrediction, patient: repo.PatientProfile) -> MealDeclareResponse:
+    """Risposta costruita dal pasto salvato: con o senza previsione i campi sono gli stessi."""
+    return MealDeclareResponse(
+        meal_id=meal.id,
+        declared_at=meal.declared_at,
+        carbs_g=meal.carbs_g,
+        diet_carb_limit_g=patient.diet_carb_limit_g,
+        current_glucose_mmol_l=meal.current_glucose_mmol,
+        current_glucose_mg_dl=_mg_dl(meal.current_glucose_mmol),
+        forecasted_glucose_mmol_l=meal.forecasted_glucose_mmol,
+        forecasted_glucose_mg_dl=_mg_dl(meal.forecasted_glucose_mmol),
+        risk_class=meal.risk_class,
+        outcome_code=meal.outcome_code,
+        outcome_message=meal.outcome_message,
+        doctor_flag=meal.doctor_flag,
+        model_version=meal.model_version,
+    )
+
+
 def declare_meal(
     db: Session,
     current_user: Principal,
@@ -285,7 +305,7 @@ def declare_meal(
     patient = _require_patient_profile(db, current_user)
 
     try:
-        patient, glucose_history, exog = _prepare_meal_inputs(db, current_user, payload)
+        glucose_history, exog = _prepare_meal_inputs(db, patient, payload)
     except _CarbLoadOutOfRangeError:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -311,21 +331,7 @@ def declare_meal(
             model_version="none",
             request_id=request_id,
         )
-        return MealDeclareResponse(
-            meal_id=meal_record.id,
-            declared_at=meal_record.declared_at,
-            carbs_g=meal_record.carbs_g,
-            diet_carb_limit_g=patient.diet_carb_limit_g,
-            current_glucose_mmol_l=None,
-            current_glucose_mg_dl=None,
-            forecasted_glucose_mmol_l=None,
-            forecasted_glucose_mg_dl=None,
-            risk_class=None,
-            outcome_code=outcome_code,
-            outcome_message=outcome_msg,
-            doctor_flag=meal_record.doctor_flag,
-            model_version="none",
-        )
+        return _meal_response(meal_record, patient)
 
     try:
         ml_resp = call_ml_predict(patient.patient_code, glucose_history, exog)
@@ -361,18 +367,4 @@ def declare_meal(
         request_id,
     )
 
-    return MealDeclareResponse(
-        meal_id=meal_record.id,
-        declared_at=meal_record.declared_at,
-        carbs_g=meal_record.carbs_g,
-        diet_carb_limit_g=patient.diet_carb_limit_g,
-        current_glucose_mmol_l=current_mmol,
-        current_glucose_mg_dl=round(mmol_to_mgdl(current_mmol), 1),
-        forecasted_glucose_mmol_l=forecast_mmol,
-        forecasted_glucose_mg_dl=round(mmol_to_mgdl(forecast_mmol), 1),
-        risk_class=risk_class,
-        outcome_code=outcome_code,
-        outcome_message=outcome_msg,
-        doctor_flag=doctor_flag,
-        model_version=ml_resp.model_version,
-    )
+    return _meal_response(meal_record, patient)
