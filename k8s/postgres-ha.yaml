@@ -79,6 +79,11 @@ spec:
         ensure: present
         passwordSecret:
           name: pg-role-trainer
+      - name: saas_aggregator
+        login: true
+        ensure: present
+        passwordSecret:
+          name: pg-role-aggregator
   storage:
     size: 1Gi
   affinity:

@@ -32,6 +32,7 @@ spec:
           - diabetes-saas-seed
           - diabetes-pg-backup
           - diabetes-model-trainer
+          - diabetes-aggregation
           - diabetes-forecasting-api
   policyTypes:
     - Egress
@@ -415,6 +416,28 @@ spec:
         - protocol: TCP
           port: 8002
 ---
+# Job di aggregazione: ingresso negato, uscita solo verso PostgreSQL (REFRESH delle viste).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: aggregation-job-policy
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      app: diabetes-aggregation
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: diabetes-pg
+      ports:
+        - protocol: TCP
+          port: 5432
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -453,6 +476,9 @@ spec:
         - podSelector:
             matchLabels:
               app: diabetes-model-trainer
+        - podSelector:
+            matchLabels:
+              app: diabetes-aggregation
         - podSelector:
             matchLabels:
               cnpg.io/cluster: diabetes-pg

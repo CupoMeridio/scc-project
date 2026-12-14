@@ -37,6 +37,8 @@ def _stats_from_views(db: Session) -> dict:
     ).mappings().one()
 
     total_patients = int(ov["total_patients"] or 0)
+    # Con meno di 5 pazienti le viste non danno i valori: si mostra 0 e lo si segnala.
+    suppressed = ov["total_meals_predictions"] is None
     meals_30 = int(ov["meals_last_30_days"] or 0)
     avg_mae = ov["avg_prediction_mae_mmol"]
     avg_meals_per_day = (meals_30 / (total_patients * 30.0)) if total_patients > 0 else 0.0
@@ -81,6 +83,7 @@ def _stats_from_views(db: Session) -> dict:
         "weekly_interventions": weekly,
         "aggregated_risk_distribution": risk_dist,
         "aggregates_generated_at": _as_datetime(ov["generated_at"]),
+        "small_group_suppressed": suppressed,
     }
 
 

@@ -392,7 +392,7 @@ def _seed_database_locked(
 
     db.commit()
     # La vista aggregata del manager è materializzata: va rigenerata dopo il caricamento,
-    # altrimenti resta vuota fino al primo refresh periodico del worker (punto 12).
+    # altrimenti resta vuota fino al primo giro del job di aggregazione (ogni 15 minuti).
     repo.refresh_manager_views(db)
     db.commit()
     logger.info(f"[✓] Seed iniziale completato: {len(created_patients)} pazienti OhioT1DM caricati.")

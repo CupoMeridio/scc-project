@@ -38,6 +38,7 @@ ROLES = (
     "saas_ingest",
     "saas_worker",
     "saas_trainer",
+    "saas_aggregator",
 )
 
 
@@ -152,11 +153,12 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
     finally:
         mgr_engine.dispose()
 
-    # 1b. Punto 12: vista aggregata MATERIALIZZATA, rigenerata solo dal worker tramite la
-    #     funzione SECURITY DEFINER. Una modifica ai dati operativi non compare al manager
-    #     finché la vista non viene rigenerata.
+    # 1b. Vista aggregata MATERIALIZZATA, rigenerata solo dal job di aggregazione (privilegio
+    #     MAINTAIN). Una modifica ai dati operativi non compare al manager finché la vista
+    #     non viene rigenerata.
     mig_engine0 = _role_engine(migrator_url)
     wrk_engine0 = _role_engine(_with_role(PG_ADMIN_URL, "saas_worker", role_pws["saas_worker"], dbname))
+    agg_engine0 = _role_engine(_with_role(PG_ADMIN_URL, "saas_aggregator", role_pws["saas_aggregator"], dbname))
     mgr_engine0 = _role_engine(mgr_url)
     clin_engine0 = _role_engine(_with_role(PG_ADMIN_URL, "saas_clinical", role_pws["saas_clinical"], dbname))
     try:
@@ -186,19 +188,22 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
             ), {"p": pid, "d": did})
         assert manager_counts()[0] == before_count  # vista non ancora rigenerata
 
-        with wrk_engine0.begin() as conn:
-            assert conn.execute(text("SELECT refresh_manager_views()")).scalar_one() is True
+        with agg_engine0.begin() as conn:
+            for view in ("v_manager_overview", "v_manager_risk_distribution", "v_manager_weekly_interventions"):
+                conn.execute(text(f"REFRESH MATERIALIZED VIEW CONCURRENTLY {view}"))
         after_count, after_at = manager_counts()
         assert after_count == before_count + 1
         assert after_at > before_at
 
-        # Solo il worker può rigenerarla; il worker non può leggerla; il manager non può rigenerarla.
-        _assert_denied(mgr_engine0, "SELECT refresh_manager_views()")
-        _assert_denied(clin_engine0, "SELECT refresh_manager_views()")
-        _assert_denied(wrk_engine0, "SELECT * FROM v_manager_overview")
+        # Solo il job di aggregazione la rigenera, senza poterla leggere né leggere le tabelle.
+        _assert_denied(agg_engine0, "SELECT * FROM v_manager_overview")
+        _assert_denied(agg_engine0, "SELECT count(*) FROM meals_predictions")
         _assert_denied(mgr_engine0, "REFRESH MATERIALIZED VIEW v_manager_overview")
+        _assert_denied(wrk_engine0, "REFRESH MATERIALIZED VIEW v_manager_overview")
+        _assert_denied(clin_engine0, "REFRESH MATERIALIZED VIEW v_manager_overview")
+        _assert_denied(wrk_engine0, "SELECT * FROM v_manager_overview")
     finally:
-        for eng in (mig_engine0, wrk_engine0, mgr_engine0, clin_engine0):
+        for eng in (mig_engine0, wrk_engine0, agg_engine0, mgr_engine0, clin_engine0):
             eng.dispose()
 
     # 2. saas_clinical: accede al dominio clinico, ZERO accesso a users / revoked_tokens / devices.

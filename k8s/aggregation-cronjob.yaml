@@ -1,0 +1,77 @@
+# FILE: k8s/aggregation-cronjob.yaml
+# RUOLO: Job di aggregazione ogni 15 minuti: rigenera le viste aggregate lette dal manager.
+#        Ruolo DB saas_aggregator con il solo privilegio MAINTAIN sulle viste (nessuna lettura).
+
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: diabetes-aggregation
+  namespace: default
+  labels:
+    app: diabetes-aggregation
+spec:
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app: diabetes-aggregation
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: aggregate
+              image: diabetes-saas-api:1.0.0
+              imagePullPolicy: IfNotPresent
+              command: ["python3", "-m", "saas_app.aggregate"]
+              env:
+                - name: SAAS_ENV
+                  value: "production"
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: aggregator-secrets
+                      key: DATABASE_URL
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp-volume
+                  mountPath: /tmp
+                - name: pg-ca
+                  mountPath: /etc/pg-ca
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: "50m"
+                  memory: "96Mi"
+                limits:
+                  cpu: "300m"
+                  memory: "192Mi"
+          volumes:
+            - name: tmp-volume
+              emptyDir: {}
+            - name: pg-ca
+              secret:
+                secretName: diabetes-pg-ca
+                items:
+                  - key: ca.crt
+                    path: ca.crt

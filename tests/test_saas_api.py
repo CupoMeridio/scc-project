@@ -608,12 +608,9 @@ def test_no_recent_data_uses_null_and_is_excluded_from_stats(saas_env):
         db.commit()
 
     after2 = manager.get("/api/manager/dashboard").json()
-    # Solo il pasto reale entra: il conteggio cresce di 1 e la classe 4 di 1.
+    # Solo il pasto reale entra nel conteggio (la distribuzione per classe ha la sua soglia,
+    # verificata in test_aggregated_views_hide_groups_below_five_patients).
     assert after2["total_meals_predictions"] == before["total_meals_predictions"] + 1
-    assert (
-        after2["aggregated_risk_distribution"]["4"]
-        == before["aggregated_risk_distribution"]["4"] + 1
-    )
 
     # Bias del medico per il paziente 888: solo il pasto reale (8.0 - 6.0 = 2.0 mmol/L).
     patients = doctor.get("/api/doctor/patients").json()
@@ -1747,3 +1744,44 @@ def test_totp_required_for_staff_optional_for_patients(saas_env, monkeypatch):
         "/api/auth/totp/disable", json={"password": "PazienteNuova-2026!", "code": code_at(p_secret, 1)}
     ).status_code == 200
     assert patient.get("/api/auth/me").json()["totp_enabled"] is False
+
+
+def test_aggregated_views_hide_groups_below_five_patients(saas_env):
+    """Vista aggregata: una classe compare solo con almeno 5 pazienti; gli account di test non contano."""
+    app, SessionLocal, _, _ = saas_env
+    reset_rate_limiters()
+    manager = _login_client(app, "manager", "TestManager-2026!")
+    with SessionLocal() as db:
+        patients = db.query(Patient).order_by(Patient.id).all()
+        assert len(patients) >= 5
+        now = datetime.now(timezone.utc)
+
+        def meal(patient_id: int) -> MealPrediction:
+            return MealPrediction(
+                patient_id=patient_id, declared_at=now, carbs_g=30.0, current_glucose_mmol=12.0,
+                forecasted_glucose_mmol=16.0, risk_class=7, outcome_code="PROCEED_REGULAR",
+                outcome_message="t", doctor_flag=False, model_version="1.0.0",
+            )
+
+        # Classe 7 per 4 pazienti distinti (con più pasti ciascuno): sotto soglia.
+        for p in patients[:4]:
+            db.add(meal(p.id))
+            db.add(meal(p.id))
+        db.commit()
+    assert manager.get("/api/manager/dashboard").json()["aggregated_risk_distribution"]["7"] == 0
+
+    with SessionLocal() as db:
+        fifth = db.query(Patient).order_by(Patient.id).all()[4]
+        fifth_user_id = fifth.user_id
+        db.add(meal(fifth.id))
+        db.commit()
+    assert manager.get("/api/manager/dashboard").json()["aggregated_risk_distribution"]["7"] == 9
+
+    # Se il quinto è un account di test, il gruppo torna sotto soglia.
+    with SessionLocal() as db:
+        user = db.get(User, fifth_user_id)
+        user.is_test_account = True
+        db.commit()
+    dashboard = manager.get("/api/manager/dashboard").json()
+    assert dashboard["aggregated_risk_distribution"]["7"] == 0
+    assert dashboard["small_group_suppressed"] is (dashboard["total_patients"] < 5)

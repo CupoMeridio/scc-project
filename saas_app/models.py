@@ -52,6 +52,8 @@ class User(Base):
     totp_secret_enc: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     totp_last_step: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    # Account dello stress test e del paziente dell'SLA monitor: esclusi dalle statistiche.
+    is_test_account: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     patient_profile: Mapped[Optional["Patient"]] = relationship(
         "Patient",

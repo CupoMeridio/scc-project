@@ -25,6 +25,7 @@ PG_MGR=$(kubectl get secret -n "$NAMESPACE" pg-role-manager -o jsonpath='{.data.
 PG_ING=$(kubectl get secret -n "$NAMESPACE" pg-role-ingest -o jsonpath='{.data.password}' | base64 -d)
 PG_WRK=$(kubectl get secret -n "$NAMESPACE" pg-role-worker -o jsonpath='{.data.password}' | base64 -d)
 PG_TRN=$(kubectl get secret -n "$NAMESPACE" pg-role-trainer -o jsonpath='{.data.password}' | base64 -d)
+PG_AGG=$(kubectl get secret -n "$NAMESPACE" pg-role-aggregator -o jsonpath='{.data.password}' | base64 -d)
 PG_MIG=$(kubectl get secret -n "$NAMESPACE" migrator-secrets -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
 
 expect_ok() {
@@ -56,7 +57,7 @@ expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM users;"
 expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM patients;"
 expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM cgm_readings;"
 expect_deny saas_manager "$PG_MGR" "SELECT actor_username, detail_json FROM audit_logs;"
-expect_deny saas_manager "$PG_MGR" "SELECT refresh_manager_views();"
+expect_deny saas_manager "$PG_MGR" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_overview;"
 expect_ok saas_manager "$PG_MGR" "SELECT generated_at FROM v_manager_overview;"
 expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM v_training_cgm_series;"
 
@@ -93,7 +94,15 @@ expect_deny saas_worker "$PG_WRK" "SELECT count(*) FROM users;"
 expect_deny saas_worker "$PG_WRK" "SELECT count(*) FROM devices;"
 expect_ok saas_worker "$PG_WRK" "SELECT count(expires_at) FROM refresh_tokens;"
 expect_deny saas_worker "$PG_WRK" "SELECT token_hash FROM refresh_tokens LIMIT 1;"
-expect_ok saas_worker "$PG_WRK" "SELECT refresh_manager_views();"
+expect_deny saas_worker "$PG_WRK" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_overview;"
+
+# Job di aggregazione: solo REFRESH (MAINTAIN), nessuna lettura delle viste o delle tabelle.
+expect_ok saas_aggregator "$PG_AGG" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_overview;"
+expect_ok saas_aggregator "$PG_AGG" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_risk_distribution;"
+expect_ok saas_aggregator "$PG_AGG" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_weekly_interventions;"
+expect_deny saas_aggregator "$PG_AGG" "SELECT * FROM v_manager_overview;"
+expect_deny saas_aggregator "$PG_AGG" "SELECT count(*) FROM patients;"
+expect_deny saas_aggregator "$PG_AGG" "SELECT count(*) FROM meals_predictions;"
 expect_deny saas_worker "$PG_WRK" "SELECT * FROM v_manager_overview;"
 
 expect_ok saas_trainer "$PG_TRN" "SELECT count(*) FROM v_training_cgm_series;"

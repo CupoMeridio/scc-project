@@ -303,6 +303,8 @@ class ManagerDashboardResponse(BaseModel):
     aggregated_risk_distribution: Dict[str, int]
     # Istante in cui la vista aggregata è stata generata (punto 12): i dati non sono in tempo reale.
     aggregates_generated_at: Optional[datetime] = None
+    # Vero se il centro ha meno di 5 pazienti: le statistiche non vengono mostrate.
+    small_group_suppressed: bool = False
     service_available: bool
     ml_pods_online: int
     avg_ml_latency_ms: float

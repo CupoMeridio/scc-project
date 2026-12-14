@@ -193,6 +193,7 @@ MANAGER_PW=$(secret_field pg-role-manager password);       MANAGER_PW=${MANAGER_
 INGEST_PW=$(secret_field pg-role-ingest password);         INGEST_PW=${INGEST_PW:-$(openssl rand -hex 16)}
 WORKER_PW=$(secret_field pg-role-worker password);         WORKER_PW=${WORKER_PW:-$(openssl rand -hex 16)}
 TRAINER_PW=$(secret_field pg-role-trainer password);       TRAINER_PW=${TRAINER_PW:-$(openssl rand -hex 16)}
+AGG_PW=$(secret_field pg-role-aggregator password);         AGG_PW=${AGG_PW:-$(openssl rand -hex 16)}
 TRAIN_SALT=$(secret_field migrator-secrets TRAINING_PSEUDO_SALT); TRAIN_SALT=${TRAIN_SALT:-$(openssl rand -hex 16)}
 
 REDIS_PASS=$(secret_field redis-secrets REDIS_PASSWORD);                 REDIS_PASS=${REDIS_PASS:-$(openssl rand -hex 16)}
@@ -271,6 +272,7 @@ create_pg_role_secret pg-role-manager saas_manager "$MANAGER_PW"
 create_pg_role_secret pg-role-ingest saas_ingest "$INGEST_PW"
 create_pg_role_secret pg-role-worker saas_worker "$WORKER_PW"
 create_pg_role_secret pg-role-trainer saas_trainer "$TRAINER_PW"
+create_pg_role_secret pg-role-aggregator saas_aggregator "$AGG_PW"
 
 kubectl create configmap pg-backup-public \
   --from-literal=BACKUP_PUBLIC_KEY_B64="$BK_PUB_B64" \
@@ -327,6 +329,9 @@ ensure_secret worker-secrets generic \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_worker:${WORKER_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
   --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0"
 
+ensure_secret aggregator-secrets generic \
+  --from-literal=DATABASE_URL="postgresql+psycopg://saas_aggregator:${AGG_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}"
+
 ensure_secret training-secrets generic \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_trainer:${TRAINER_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
   --from-literal=MODEL_REPO_UPLOAD_TOKEN="$MODEL_REPO_TOKEN" \
@@ -345,10 +350,10 @@ kubectl apply -f k8s/postgres-ha.yaml
 apply_tagged k8s/pg-backup-cronjob.yaml
 echo "[+] Attesa che il cluster PostgreSQL HA 'diabetes-pg' (2 istanze + managed.roles) sia pronto..."
 kubectl wait --for=condition=Ready cluster/diabetes-pg --timeout=600s
-EXPECTED_ROLE_RV=$(kubectl get secret pg-role-trainer -o jsonpath='{.metadata.resourceVersion}')
+EXPECTED_ROLE_RV=$(kubectl get secret pg-role-aggregator -o jsonpath='{.metadata.resourceVersion}')
 kubectl annotate cluster diabetes-pg "scc.cluster/roles-sync=$(date -u +%Y%m%d%H%M%S)" --overwrite >/dev/null
 for _i in $(seq 1 30); do
-  CURRENT_ROLE_RV=$(kubectl get cluster diabetes-pg -o jsonpath='{.status.managedRolesStatus.passwordStatus.saas_trainer.resourceVersion}' 2>/dev/null || true)
+  CURRENT_ROLE_RV=$(kubectl get cluster diabetes-pg -o jsonpath='{.status.managedRolesStatus.passwordStatus.saas_aggregator.resourceVersion}' 2>/dev/null || true)
   if [ "$CURRENT_ROLE_RV" = "$EXPECTED_ROLE_RV" ]; then
     break
   fi
@@ -358,7 +363,7 @@ if [ "${CURRENT_ROLE_RV:-}" != "$EXPECTED_ROLE_RV" ]; then
   echo "[-] Timeout sincronizzazione managed.roles CNPG (atteso rv=${EXPECTED_ROLE_RV}, trovato=${CURRENT_ROLE_RV:-vuoto})." >&2
   exit 1
 fi
-echo "[✓] Tutti i 6 ruoli PostgreSQL riconciliati da CloudNativePG (rv=${EXPECTED_ROLE_RV})."
+echo "[✓] Tutti i 7 ruoli PostgreSQL riconciliati da CloudNativePG (rv=${EXPECTED_ROLE_RV})."
 
 echo "[+] Step 6: Avvio Redis TLS, Model Repository TLS, firma baseline Ed25519 e migrazioni Alembic..."
 # Redis non ha volume: un riavvio svuota coda e identity store, quindi lo si riavvia
@@ -405,6 +410,7 @@ kubectl apply -f k8s/frontend-pdb.yaml
 
 kubectl apply -f k8s/hpa.yaml
 apply_tagged k8s/training-cronjob.yaml
+apply_tagged k8s/aggregation-cronjob.yaml
 # Permesso di rollout del trainer delle versioni precedenti: il job ora pubblica soltanto.
 kubectl delete role,rolebinding diabetes-trainer-ml-rollout --ignore-not-found >/dev/null
 kubectl apply -f k8s/ingress.yaml
