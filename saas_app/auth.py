@@ -3,6 +3,7 @@ FILE: saas_app/auth.py
 RUOLO: IAM (cookie HttpOnly + JWT EdDSA Ed25519 con JTI/revoca Redis in sola lettura, rate limiter, RBAC, audit).
 """
 
+import contextlib
 import hashlib
 import logging
 import secrets
@@ -65,7 +66,10 @@ def _get_jwt_public_key():
 # Hash fittizio per mitigare timing attack su username inesistenti
 _DUMMY_BCRYPT_HASH = bcrypt.hashpw(b"dummy-timing-attack-mitigation", bcrypt.gensalt()).decode("utf-8")
 
-_revocation_redis: Optional[redis.Redis] = None
+# Un client per URL: in IAM la scrittura usa REDIS_URL, in clinical/manager la lettura usa
+# REDIS_REVOCATION_URL (ACL di sola lettura). Un unico client condiviso userebbe per
+# entrambe le operazioni le credenziali della prima chiamata.
+_revocation_clients: Dict[str, redis.Redis] = {}
 _revocation_lock = threading.Lock()
 
 
@@ -90,22 +94,19 @@ def _get_revocation_redis(readonly: bool = True) -> Optional[redis.Redis]:
     )
     if not url:
         return None
-    global _revocation_redis
     with _revocation_lock:
-        if _revocation_redis is None:
-            _revocation_redis = redis.from_url(url, **_redis_kwargs())
-        return _revocation_redis
+        client = _revocation_clients.get(url)
+        if client is None:
+            client = _revocation_clients[url] = redis.from_url(url, **_redis_kwargs())
+        return client
 
 
 def reset_revocation_redis() -> None:
-    global _revocation_redis
     with _revocation_lock:
-        if _revocation_redis is not None:
-            try:
-                _revocation_redis.close()
-            except Exception:
-                pass
-            _revocation_redis = None
+        for client in _revocation_clients.values():
+            with contextlib.suppress(Exception):
+                client.close()
+        _revocation_clients.clear()
 
 
 def publish_revoked_jti(jti: str, expires_at: datetime) -> None:

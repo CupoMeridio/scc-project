@@ -10,6 +10,7 @@
 import argparse
 import csv
 import json
+import os
 import ssl
 import sys
 import time
@@ -26,62 +27,35 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from common import MMOL_TO_MGDL  # noqa: E402
+from saas_app.clinical import map_prediction_to_outcome  # noqa: E402
 from common.dataset_split import replay_rows  # noqa: E402
 
 
 
 def map_clinical_to_patient_outcome(
-    risk_class: int,
     forecasted_mmol: float,
     current_cho: float,
-    diet_limit: float
+    diet_limit: float,
 ) -> Tuple[str, str, bool]:
     """
-    Mappa le 7 classi cliniche del modello sui 4 macro-esiti definiti
-    nella documentazione dell'architettura funzionale del SaaS (part2.tex:RF06).
+    Esito mostrato al paziente (RF06) con la stessa regola dell'app (saas_app.clinical),
+    con i target standard 3.9-10.0 mmol/L.
 
-    Parametri:
-    - risk_class: Classe di rischio stimata dalla rete (1..7)
-    - forecasted_mmol: Glucosio predetto a +30 minuti (mmol/L)
-    - current_cho: Tasso di assorbimento intestinale carboidrati (modello Hovorka, unità arbitrarie OhioT1DM)
-    - diet_limit: Soglia limite prescritta dal diabetologo (in scala Hovorka o grammi normalizzati)
+    L'unica differenza è la dieta: il simulatore non conosce i grammi del pasto ma solo il
+    tasso di assorbimento Hovorka del CSV, quindi il confronto con la soglia dimostrativa
+    `diet_limit` (stessa unità) si applica qui, solo quando la glicemia prevista è regolare.
 
-    Ritorna:
-    - outcome_code: Codice identificativo dell'esito
-    - outcome_message: Messaggio mostrato al paziente sullo schermo
-    - doctor_flag: True se l'evento deve essere registrato per il diabetologo
+    Ritorna: (outcome_code, outcome_message, doctor_flag)
     """
-    if risk_class in (1, 2):
+    _, code, message, flag = map_prediction_to_outcome(forecasted_mmol, carbs_g=0.0, diet_limit_g=float("inf"))
+    if code == "PROCEED_REGULAR" and current_cho > diet_limit:
         return (
-            "RISK_OF_HYPOGLYCEMIA",
-            "Avviso Clinico: Glucosio previsto basso (< 3.9 mmol/L). Verificare e seguire il piano concordato con il medico.",
-            True
+            "PROCEED_WITH_WARNING",
+            f"Procedi con avviso: glucosio nel target, ma assorbimento carboidrati ({current_cho:.2f} u.a.) "
+            f"superiore alla soglia dimostrativa ({diet_limit:.2f} u.a.).",
+            False,
         )
-    elif risk_class in (6, 7):
-        return (
-            "RISK_OF_HYPERGLYCEMIA",
-            "Avviso Clinico: Glucosio previsto elevato (>= 10.0 mmol/L). Verificare e consultare il piano terapeutico.",
-            True
-        )
-    elif risk_class in (3, 5):
-        msg = (
-            "Procedi con cautela: glucosio previsto ai limiti del range ottimale (3.9 - 5.0 mmol/L)."
-            if risk_class == 3
-            else "Procedi con cautela: glucosio previsto sopra target (7.8 - 10.0 mmol/L)."
-        )
-        return ("PROCEED_WITH_WARNING", msg, False)
-    else:  # Classe 4 (Target ottimale: 5.0 - 7.8 mmol/L)
-        if current_cho > diet_limit:
-            return (
-                "PROCEED_WITH_WARNING",
-                f"Procedi con avviso: glucosio nel target, ma carboidrati ({current_cho:.2f}) superiori alla soglia dieta ({diet_limit:.2f}).",
-                False
-            )
-        return (
-            "PROCEED_REGULAR",
-            "Procedi normalmente: glucosio nel target ottimale e carboidrati conformi alla dieta.",
-            False
-        )
+    return code, message, flag
 
 
 def load_patient_records(
@@ -250,6 +224,9 @@ def simulate_cgm_stream(
     if local:
         try:
             from fastapi.testclient import TestClient
+            # Modalità locale di sviluppo: la baseline nel repository non è firmata (la firma
+            # il deploy), quindi il servizio ML in-process gira come ambiente "dev".
+            os.environ.setdefault("ML_ENV", "dev")
             from app.main import app
             local_ctx = TestClient(app)
             local_client = local_ctx.__enter__()
@@ -296,12 +273,12 @@ def simulate_cgm_stream(
 
                 pred_mmol = resp_data.get("forecasted_glucose_mmol_l", 0.0)
                 pred_mgdl = resp_data.get("forecasted_glucose_mg_dl", 0.0)
-                risk_cls = resp_data.get("risk_class", 4)
+                risk_cls = resp_data.get("risk_class", "?")
                 risk_lbl = resp_data.get("risk_label", "Unknown")
 
                 # Mappatura sui 4 esiti della relazione funzionale
                 outcome_code, outcome_msg, doctor_flag = map_clinical_to_patient_outcome(
-                    risk_cls, pred_mmol, cho, diet_limit
+                    pred_mmol, cho, diet_limit
                 )
                 outcome_counts[outcome_code] = outcome_counts.get(outcome_code, 0) + 1
 

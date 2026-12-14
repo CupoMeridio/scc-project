@@ -885,3 +885,20 @@ def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytes
     (model_dir / "model_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
     with pytest.raises(ModelIntegrityError, match="non configurata"):
         model_repo._verify_dir_integrity(model_dir, require_signature=True)
+
+
+def test_revocation_redis_client_per_url(monkeypatch: pytest.MonkeyPatch):
+    """La lettura (ACL revocation_ro) e la scrittura della revoca non condividono il client."""
+    saas_auth.reset_revocation_redis()
+    monkeypatch.setattr(saas_settings, "REDIS_URL", "redis://writer:pw@redis-a:6379/0")
+    monkeypatch.setattr(saas_settings, "REDIS_REVOCATION_URL", "redis://revocation_ro:pw@redis-a:6379/0")
+    monkeypatch.setattr(saas_settings, "REDIS_CA_CERT_PATH", "")
+    try:
+        reader = saas_auth._get_revocation_redis(readonly=True)
+        writer = saas_auth._get_revocation_redis(readonly=False)
+        assert reader is not writer
+        assert reader.connection_pool.connection_kwargs["username"] == "revocation_ro"
+        assert writer.connection_pool.connection_kwargs["username"] == "writer"
+        assert saas_auth._get_revocation_redis(readonly=True) is reader
+    finally:
+        saas_auth.reset_revocation_redis()
