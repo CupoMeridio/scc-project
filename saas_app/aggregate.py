@@ -10,17 +10,14 @@ import logging
 import sys
 
 from saas_app import repositories as repo
-from saas_app.config import saas_settings
+from saas_app.config import configure_logging, saas_settings
 from saas_app.db import SessionLocal
 
-logging.basicConfig(
-    level=getattr(logging, saas_settings.LOG_LEVEL, logging.INFO),
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
 logger = logging.getLogger("aggregation-job")
 
 
 def main() -> int:
+    configure_logging()
     saas_settings.validate_security_secrets(require_jwt=False)
     try:
         with SessionLocal() as db:

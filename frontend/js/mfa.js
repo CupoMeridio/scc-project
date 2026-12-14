@@ -4,19 +4,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     window.location.href = "/index.html";
     return;
   }
-  if (user.must_change_password) {
-    window.location.href = CHANGE_PASSWORD_PAGE;
-    return;
-  }
+  if (redirectToPendingStep(user)) return;
 
   const home = ROLE_HOME[user.role] || "/index.html";
   const intro = document.getElementById("mfaIntro");
   const errBox = document.getElementById("mfaError");
   const homeLink = document.getElementById("homeLink");
-  const showError = (err) => {
-    errBox.textContent = err.message;
-    errBox.classList.remove("hidden");
-  };
   homeLink.href = home;
 
   if (user.totp_enabled) {
@@ -39,7 +32,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           });
           window.location.reload();
         } catch (err) {
-          showError(err);
+          showError(errBox, err.message);
         }
       });
     } else {
@@ -66,7 +59,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       document.getElementById("qrBox").classList.remove("hidden");
       document.getElementById("activateCode").focus();
     } catch (err) {
-      showError(err);
+      showError(errBox, err.message);
     }
   });
 
@@ -80,7 +73,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
       window.location.href = home;
     } catch (err) {
-      showError(err);
+      showError(errBox, err.message);
     }
   });
 });

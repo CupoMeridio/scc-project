@@ -1,7 +1,7 @@
 document.addEventListener("DOMContentLoaded", async () => {
   const existingUser = await fetchCurrentUser();
   if (existingUser && ROLE_HOME[existingUser.role]) {
-    if (redirectIfPasswordChangeRequired(existingUser)) return;
+    if (redirectToPendingStep(existingUser)) return;
     window.location.href = ROLE_HOME[existingUser.role];
     return;
   }
@@ -14,12 +14,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   const totpInput = document.getElementById("totpCode");
 
   const enter = (user) => {
-    if (redirectIfPasswordChangeRequired(user)) return;
+    if (redirectToPendingStep(user)) return;
     window.location.href = ROLE_HOME[user.role] || "/index.html";
-  };
-  const showError = (err) => {
-    errBox.textContent = err.message;
-    errBox.classList.remove("hidden");
   };
 
   form.addEventListener("submit", async (e) => {
@@ -42,7 +38,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
       enter(data.user);
     } catch (err) {
-      showError(err);
+      showError(errBox, err.message);
     }
   });
 
@@ -57,7 +53,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       enter(data.user);
     } catch (err) {
       totpInput.value = "";
-      showError(err);
+      showError(errBox, err.message);
     }
   });
 });

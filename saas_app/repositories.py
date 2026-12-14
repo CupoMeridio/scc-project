@@ -351,17 +351,16 @@ def backfill_meal_ground_truth(
 MANAGER_VIEWS = ("v_manager_overview", "v_manager_risk_distribution", "v_manager_weekly_interventions")
 
 
-def refresh_manager_views(db: Session) -> bool:
+def refresh_manager_views(db: Session) -> None:
     """
     Rigenera le viste aggregate del manager. Su PostgreSQL le esegue il proprietario (seed)
     o il job di aggregazione, che ha solo il privilegio MAINTAIN; CONCURRENTLY non blocca le
     letture del manager. Su SQLite (test) le viste sono normali e sempre aggiornate.
     """
     if db.get_bind().dialect.name != "postgresql":
-        return True
+        return
     for view in MANAGER_VIEWS:
         db.execute(text(f"REFRESH MATERIALIZED VIEW CONCURRENTLY {view}"))
-    return True
 
 
 def revoke_jti(db: Session, jti: str, expires_at: datetime) -> None:

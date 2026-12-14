@@ -11,7 +11,7 @@ from fastapi import Request
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from saas_app.auth import Principal, add_audit_event
+from saas_app.auth import Principal, add_audit_event, request_id_of
 from saas_app.ml_client import collect_ml_pod_metrics
 from saas_app.models import SlaMeasure
 from saas_app.schemas import ManagerDashboardResponse, PodMetricSummary, SlaMonitorSummary, WeeklyInterventionsPoint
@@ -141,7 +141,7 @@ def get_dashboard(
     current_user: Principal,
     request: Request,
 ) -> ManagerDashboardResponse:
-    request_id = getattr(request.state, "request_id", "unknown")
+    request_id = request_id_of(request)
     metrics_future = _METRICS_EXECUTOR.submit(collect_ml_pod_metrics)
     stats = _compute_aggregated_db_stats(db, current_user, request_id)
     raw_pods = metrics_future.result()

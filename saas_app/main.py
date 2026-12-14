@@ -11,17 +11,14 @@ from sqlalchemy import text
 
 from common.http_security import apply_security_headers, request_id_from_header
 from saas_app.auth import _get_revocation_redis, reload_revocations_into_identity_store, reset_revocation_redis
-from saas_app.config import saas_settings
+from saas_app.config import configure_logging, saas_settings
 from saas_app.db import SessionLocal
 from saas_app.iam_client import close_iam_client
 from saas_app.ml_client import close_http_client
 from saas_app.queue_client import close_sync_redis
 from saas_app.routers import auth, doctor, ingestion, manager, patient
 
-logging.basicConfig(
-    level=getattr(logging, saas_settings.LOG_LEVEL, logging.INFO),
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
+configure_logging()
 logger = logging.getLogger("saas-api")
 
 

@@ -30,6 +30,7 @@ from saas_app.auth import (
     hash_password,
     is_known_browser,
     IssuedSession,
+    KNOWN_BROWSER_DAYS,
     login_rate_limiter,
     MFA_PENDING_MINUTES,
     mfa_setup_required,
@@ -38,6 +39,7 @@ from saas_app.auth import (
     publish_revocations,
     publish_revoked_pwdv,
     read_mfa_pending_token,
+    request_id_of,
     rotate_refresh_token,
     start_session,
     verify_local_user_from_token,
@@ -107,9 +109,26 @@ def _set_session_cookies(response: Response, issued: IssuedSession) -> None:
     _set_cookie(response, saas_settings.REFRESH_COOKIE_NAME, issued.refresh_token, remaining)
 
 
+def _delete_cookie(response: Response, name: str) -> None:
+    response.delete_cookie(key=name, path="/", httponly=True, secure=saas_settings.COOKIE_SECURE, samesite="strict")
+
+
 def _clear_session_cookies(response: Response) -> None:
     for name in (saas_settings.COOKIE_NAME, saas_settings.REFRESH_COOKIE_NAME):
-        response.delete_cookie(key=name, path="/", httponly=True, secure=saas_settings.COOKIE_SECURE, samesite="strict")
+        _delete_cookie(response, name)
+
+
+def _restart_sessions(db: Session, user: User, request: Request, response: Response, action: str) -> None:
+    """
+    Dopo un cambio delle credenziali le sessioni nate prima si chiudono tutte (anche su altri
+    dispositivi) e ne parte una nuova qui; le revoche si pubblicano dopo il commit.
+    """
+    revoked = close_all_sessions(db, user.id)
+    issued = start_session(db, user)
+    add_audit_event(db, user, action, request_id_of(request))
+    db.commit()
+    publish_revocations(revoked)
+    _set_session_cookies(response, issued)
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -173,11 +192,12 @@ def login(
 def _complete_login(db: Session, user: User, request: Request, response: Response) -> TokenResponse:
     failed_login_tracker.record_success(user.username)
     issued = start_session(db, user)
-    add_audit_event(db, user, "LOGIN", getattr(request.state, "request_id", "unknown"))
+    add_audit_event(db, user, "LOGIN", request_id_of(request))
     db.commit()
 
     _set_session_cookies(response, issued)
-    _set_cookie(response, saas_settings.KNOWN_BROWSER_COOKIE_NAME, create_known_browser_token(user), 30 * 24 * 3600)
+    _set_cookie(response, saas_settings.KNOWN_BROWSER_COOKIE_NAME, create_known_browser_token(user),
+                KNOWN_BROWSER_DAYS * 24 * 3600)
     return TokenResponse(
         expires_in_minutes=saas_settings.JWT_EXPIRE_MINUTES,
         user=_build_user_info(db, user),
@@ -195,17 +215,16 @@ def login_totp(
     login_rate_limiter.check_and_record(f"ip:{_client_ip(request)}")
     user_id, pwdv = read_mfa_pending_token(request.cookies.get(saas_settings.MFA_COOKIE_NAME))
     user = db.get(User, user_id)
-    if user is None or not user.is_active or user.status != "active" or password_version(user.password_hash) != pwdv:
+    if user is None or not user.can_sign_in or password_version(user.password_hash) != pwdv:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Accesso scaduto: inserisci di nuovo la password.")
     known_browser = is_known_browser(request.cookies.get(saas_settings.KNOWN_BROWSER_COOKIE_NAME), user.username)
     failed_login_tracker.check(user.username, known_browser)
     if not verify_totp_code(user, payload.code):
         failed_login_tracker.record_failure(user.username)
-        add_audit_event(db, user, "TOTP_FAILED", getattr(request.state, "request_id", "unknown"))
+        add_audit_event(db, user, "TOTP_FAILED", request_id_of(request))
         db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Codice non valido.")
-    response.delete_cookie(key=saas_settings.MFA_COOKIE_NAME, path="/", httponly=True,
-                           secure=saas_settings.COOKIE_SECURE, samesite="strict")
+    _delete_cookie(response, saas_settings.MFA_COOKIE_NAME)
     return _complete_login(db, user, request, response)
 
 
@@ -217,7 +236,7 @@ def totp_setup(
 ) -> TotpSetupResponse:
     """Nuovo segreto TOTP, mostrato una sola volta come QR; diventa attivo con /totp/activate."""
     uri, qr = begin_totp_enrollment(current_user)
-    add_audit_event(db, current_user, "TOTP_SETUP_STARTED", getattr(request.state, "request_id", "unknown"))
+    add_audit_event(db, current_user, "TOTP_SETUP_STARTED", request_id_of(request))
     db.commit()
     return TotpSetupResponse(otpauth_uri=uri, qr_svg_data_uri=qr)
 
@@ -236,13 +255,8 @@ def totp_activate(
     if not verify_totp_code(current_user, payload.code):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Codice non valido: riprova.")
     current_user.totp_enabled = True
-    # Le altre sessioni sono nate senza secondo fattore: si chiudono tutte, ne parte una nuova qui.
-    revoked = close_all_sessions(db, current_user.id)
-    issued = start_session(db, current_user)
-    add_audit_event(db, current_user, "TOTP_ENABLED", getattr(request.state, "request_id", "unknown"))
-    db.commit()
-    publish_revocations(revoked)
-    _set_session_cookies(response, issued)
+    # Le altre sessioni sono nate senza secondo fattore.
+    _restart_sessions(db, current_user, request, response, "TOTP_ENABLED")
     return {"status": "totp_enabled"}
 
 
@@ -263,7 +277,7 @@ def totp_disable(
     current_user.totp_enabled = False
     current_user.totp_secret_enc = None
     current_user.totp_last_step = None
-    add_audit_event(db, current_user, "TOTP_DISABLED", getattr(request.state, "request_id", "unknown"))
+    add_audit_event(db, current_user, "TOTP_DISABLED", request_id_of(request))
     db.commit()
     return {"status": "totp_disabled"}
 
@@ -283,27 +297,20 @@ def change_password(
         )
     if payload.new_password == payload.old_password:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="La nuova password deve essere diversa da quella attuale.",
         )
     if payload.new_password.lower() in _WEAK_PASSWORDS:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Password troppo comune: scegline una più robusta.",
         )
 
     old_pwdv = password_version(current_user.password_hash)
     current_user.password_hash = hash_password(payload.new_password)
     current_user.must_change_password = False
-    # Tutte le sessioni dell'account (anche su altri dispositivi) si chiudono; ne parte una nuova qui.
-    revoked = close_all_sessions(db, current_user.id)
-    issued = start_session(db, current_user)
-    add_audit_event(db, current_user, "PASSWORD_CHANGED", getattr(request.state, "request_id", "unknown"))
-    db.commit()
+    _restart_sessions(db, current_user, request, response, "PASSWORD_CHANGED")
     publish_revoked_pwdv(current_user.id, old_pwdv)
-    publish_revocations(revoked)
-
-    _set_session_cookies(response, issued)
     return {"status": "password_changed"}
 
 
@@ -325,7 +332,7 @@ def logout(
             exp_ts = datetime.fromtimestamp(int(payload["exp"]), tz=timezone.utc)
             repo.revoke_jti(db, jti, exp_ts)
             revoked.append((jti, exp_ts))
-    add_audit_event(db, current_user, "LOGOUT", getattr(request.state, "request_id", "unknown"))
+    add_audit_event(db, current_user, "LOGOUT", request_id_of(request))
     db.commit()
     publish_revocations(revoked)
 
@@ -340,7 +347,7 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
     sostituito a ogni uso; uno già usato ripresentato chiude l'intera sessione.
     """
     user, issued = rotate_refresh_token(db, request.cookies.get(saas_settings.REFRESH_COOKIE_NAME))
-    add_audit_event(db, user, "SESSION_REFRESHED", getattr(request.state, "request_id", "unknown"))
+    add_audit_event(db, user, "SESSION_REFRESHED", request_id_of(request))
     db.commit()
     _set_session_cookies(response, issued)
     return {"status": "refreshed", "expires_in_minutes": saas_settings.JWT_EXPIRE_MINUTES}

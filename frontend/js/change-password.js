@@ -21,8 +21,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     errBox.classList.add("hidden");
 
     if (newInput.value !== confirmInput.value) {
-      errBox.textContent = "La conferma non coincide con la nuova password.";
-      errBox.classList.remove("hidden");
+      showError(errBox, "La conferma non coincide con la nuova password.");
       return;
     }
 
@@ -36,8 +35,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
       window.location.href = ROLE_HOME[user.role] || "/index.html";
     } catch (err) {
-      errBox.textContent = err.message;
-      errBox.classList.remove("hidden");
+      showError(errBox, err.message);
     }
   });
 });

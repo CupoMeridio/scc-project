@@ -7,12 +7,22 @@ const ROLE_HOME = {
 
 const CHANGE_PASSWORD_PAGE = "/change-password.html";
 const MFA_PAGE = "/mfa.html";
+const PENDING_STEPS = {
+  PASSWORD_CHANGE_REQUIRED: { page: CHANGE_PASSWORD_PAGE, message: "È necessario cambiare la password prima di continuare." },
+  MFA_SETUP_REQUIRED: { page: MFA_PAGE, message: "Attiva il secondo fattore prima di continuare." },
+};
+
+/** Mostra un messaggio d'errore nel riquadro indicato. */
+function showError(box, message) {
+  box.textContent = message;
+  box.classList.remove("hidden");
+}
 
 /**
  * Passi in sospeso dell'account, in ordine: cambio della password temporanea, poi
  * attivazione del secondo fattore (obbligatorio per medici e responsabile del centro).
  */
-function redirectIfPasswordChangeRequired(user) {
+function redirectToPendingStep(user) {
   if (!user) return false;
   const here = window.location.pathname;
   if (user.must_change_password && here !== CHANGE_PASSWORD_PAGE) {
@@ -86,7 +96,7 @@ async function requireAuth(expectedRole) {
     window.location.href = ROLE_HOME[user.role] || "/index.html";
     return null;
   }
-  if (redirectIfPasswordChangeRequired(user)) return null;
+  if (redirectToPendingStep(user)) return null;
   const userEl = document.getElementById("navUserName");
   if (userEl) userEl.textContent = user.full_name || user.username;
   const logoutBtn = document.getElementById("logoutBtn");
@@ -105,14 +115,11 @@ async function apiFetch(path, options = {}) {
     throw new Error("Sessione non autenticata o scaduta");
   }
   const data = await res.json().catch(() => ({}));
-  // Il server impone il cambio password (N3): reindirizza sulla pagina dedicata.
-  if (res.status === 403 && data.detail && data.detail.code === "PASSWORD_CHANGE_REQUIRED") {
-    window.location.href = CHANGE_PASSWORD_PAGE;
-    throw new Error("È necessario cambiare la password prima di continuare.");
-  }
-  if (res.status === 403 && data.detail && data.detail.code === "MFA_SETUP_REQUIRED") {
-    window.location.href = MFA_PAGE;
-    throw new Error("Attiva il secondo fattore prima di continuare.");
+  // Il server impone un passo in sospeso (cambio password, secondo fattore): pagina dedicata.
+  const pending = res.status === 403 && data.detail && PENDING_STEPS[data.detail.code];
+  if (pending) {
+    window.location.href = pending.page;
+    throw new Error(pending.message);
   }
   if (!res.ok) {
     const detail = data.detail;

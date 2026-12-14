@@ -108,6 +108,8 @@ expect_deny saas_retention "$PG_RET" "SELECT password_hash FROM users LIMIT 1;"
 expect_deny saas_retention "$PG_RET" "UPDATE patients SET consent_withdrawn_at = NULL WHERE false;"
 expect_deny saas_retention "$PG_RET" "DELETE FROM audit_logs WHERE false;"
 expect_ok saas_retention "$PG_RET" "DELETE FROM sla_measures WHERE measured_at < now() - interval '100 years';"
+expect_ok saas_retention "$PG_RET" "SELECT count(*) FROM users WHERE is_test_account;"
+expect_deny saas_retention "$PG_RET" "SELECT username FROM users LIMIT 1;"
 
 # SLA monitor: scrive solo le proprie misure, non legge nulla (nemmeno le misure).
 expect_ok saas_sla "$PG_SLA" "INSERT INTO sla_measures (measured_at, kind, ok) SELECT now(), 'forecast', true WHERE false;"

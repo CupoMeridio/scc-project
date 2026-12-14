@@ -3,6 +3,7 @@ FILE: saas_app/config.py
 RUOLO: Configurazione 12-Factor con isolamento per zona (SERVICE_MODE), JWT EdDSA e segreti dedicati.
 """
 
+import logging
 import os
 import re
 
@@ -157,3 +158,11 @@ class SaasSettings:
 
 
 saas_settings = SaasSettings()
+
+
+def configure_logging() -> None:
+    """Formato di log comune ai servizi e ai job SaaS (nome del componente in ogni riga)."""
+    logging.basicConfig(
+        level=getattr(logging, saas_settings.LOG_LEVEL, logging.INFO),
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )

@@ -21,21 +21,17 @@ import signal
 import ssl
 import time
 from collections import deque
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Callable, Deque, Dict, List, Optional
 
 import httpx
 from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
-from saas_app.config import saas_settings
+from saas_app.config import configure_logging, saas_settings
 from saas_app.db import SessionLocal
-from saas_app.models import SlaMeasure
+from saas_app.models import SlaMeasure, utc_now
 
-logging.basicConfig(
-    level=getattr(logging, saas_settings.LOG_LEVEL, logging.INFO),
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
 logger = logging.getLogger("sla-monitor")
 
 FORECAST_INTERVAL_S = int(os.getenv("SLA_FORECAST_INTERVAL_SECONDS", "30"))
@@ -52,10 +48,6 @@ CONSECUTIVE_FAILURES_ALERT = 2
 MAX_PENDING_MEASURES = 150
 STEP_MINUTES = 5
 HISTORY_SAMPLES = 13
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def synthetic_glucose(at: datetime) -> float:
@@ -137,7 +129,7 @@ class SlaMonitor:
         except Exception as exc:
             ok, detail = False, f"{type(exc).__name__}: {exc}"[:200]
         latency_ms = (time.perf_counter() - started) * 1000.0
-        measure = SlaMeasure(measured_at=_now(), kind="forecast", ok=ok, status_code=status_code,
+        measure = SlaMeasure(measured_at=utc_now(), kind="forecast", ok=ok, status_code=status_code,
                              latency_ms=round(latency_ms, 1), detail=detail[:200])
         self.record(measure)
         self._failures["forecast"] = 0 if ok else self._failures["forecast"] + 1
@@ -158,7 +150,7 @@ class SlaMonitor:
         codes: List[int] = []
         detail = ""
         try:
-            for slot in sample_slots(_now()):
+            for slot in sample_slots(utc_now()):
                 resp = self._post("/api/cgm/ingest", headers={"X-Device-Key": self.device_key}, json={
                     "patient_code": self.patient_code,
                     "glucose_mmol": synthetic_glucose(slot),
@@ -174,7 +166,7 @@ class SlaMonitor:
             ok = bool(codes) and all(c in (200, 201, 202) for c in codes)
         except Exception as exc:
             ok, detail = False, f"{type(exc).__name__}: {exc}"[:200]
-        measure = SlaMeasure(measured_at=_now(), kind="ingest", ok=ok, status_code=codes[-1] if codes else None,
+        measure = SlaMeasure(measured_at=utc_now(), kind="ingest", ok=ok, status_code=codes[-1] if codes else None,
                              latency_ms=round((time.perf_counter() - started) * 1000.0, 1),
                              detail=(detail or f"{len(codes)} campioni")[:200])
         self.record(measure)
@@ -194,7 +186,7 @@ class SlaMonitor:
             return None
         report = resp.json()
         status = str(report.get("status", "unknown"))
-        measure = SlaMeasure(measured_at=_now(), kind="model", ok=status != "alert", status_code=resp.status_code,
+        measure = SlaMeasure(measured_at=utc_now(), kind="model", ok=status != "alert", status_code=resp.status_code,
                              detail=status)
         self.record(measure)
         run_at = str(report.get("run_at"))
@@ -236,7 +228,7 @@ def make_notifier(webhook_url: str) -> Callable[[str, str], None]:
             return
         try:
             httpx.post(webhook_url, json={"source": "sla-monitor", "alert": key, "message": message,
-                                          "at": _now().isoformat()}, timeout=5.0)
+                                          "at": utc_now().isoformat()}, timeout=5.0)
         except Exception as exc:
             logger.error("Notifica agli amministratori non inviata: %s", exc)
     return notify
@@ -251,6 +243,7 @@ def _stop(_signum, _frame) -> None:
 
 
 def main() -> int:
+    configure_logging()
     saas_settings.validate_security_secrets(require_jwt=False)
     password = os.getenv("SLA_PATIENT_PASSWORD", "")
     device_key = os.getenv("SLA_DEVICE_KEY", "")
@@ -293,7 +286,7 @@ def main() -> int:
             monitor.check_model_report()
         try:
             with open("/tmp/sla-monitor-alive", "w", encoding="utf-8") as fh:  # nosec B108 - probe
-                fh.write(_now().isoformat())
+                fh.write(utc_now().isoformat())
         except OSError:
             pass
         time.sleep(1.0)

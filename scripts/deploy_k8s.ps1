@@ -339,44 +339,49 @@ kubectl create configmap iam-jwt-public "--from-literal=JWT_PUBLIC_KEY_PEM=$jwtP
 kubectl create configmap model-signing-public "--from-literal=MODEL_SIGNING_PUBLIC_KEY_PEM=$modPub" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
 
 $pgSsl = "sslmode=verify-full&sslrootcert=/etc/pg-ca/ca.crt"
+# URL SQLAlchemy di un ruolo PostgreSQL: TLS verificato con la CA del cluster CNPG.
+function Get-PgUrl {
+    param([string]$Role, [string]$Password)
+    return "postgresql+psycopg://${Role}:${Password}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}"
+}
 Ensure-Secret "redis-secrets" "generic" @("--from-literal=REDIS_PASSWORD=$redisPass", "--from-literal=REDIS_REVOCATION_PASSWORD=$redisRevPass", "--from-literal=REDIS_RATELIMIT_PASSWORD=$redisRlPass")
 Ensure-Secret "migrator-secrets" "generic" @(
     "--from-literal=POSTGRES_PASSWORD=$pgPass",
-    "--from-literal=MIGRATOR_DATABASE_URL=postgresql+psycopg://saas_migrator:${pgPass}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=MIGRATOR_DATABASE_URL=$(Get-PgUrl saas_migrator $pgPass)",
     "--from-literal=TRAINING_PSEUDO_SALT=$trainSalt")
 Ensure-Secret "iam-secrets" "generic" @(
-    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_iam:${iamPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_iam $iamPw)",
     "--from-literal=JWT_PRIVATE_KEY_PEM=$jwtPriv",
     "--from-literal=IAM_PROVISION_TOKEN=$provisionToken",
     "--from-literal=REDIS_URL=rediss://:${redisPass}@redis-service:6379/0")
 # Chiave AES-256 dei segreti TOTP: Secret a parte, montato solo nell'IAM.
 Ensure-Secret "iam-totp-key" "generic" @("--from-literal=TOTP_ENCRYPTION_KEY=$(New-RandomHex -Bytes 32)")
 Ensure-Secret "clinical-secrets" "generic" @(
-    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_clinical:${clinicalPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_clinical $clinicalPw)",
     "--from-literal=IAM_PROVISION_TOKEN=$provisionToken",
     "--from-literal=REDIS_REVOCATION_URL=rediss://revocation_ro:${redisRevPass}@redis-service:6379/0",
     "--from-literal=REDIS_RATELIMIT_URL=rediss://ratelimit_rw:${redisRlPass}@redis-service:6379/0")
 Ensure-Secret "manager-secrets" "generic" @(
-    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_manager:${managerPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_manager $managerPw)",
     "--from-literal=REDIS_REVOCATION_URL=rediss://revocation_ro:${redisRevPass}@redis-service:6379/0",
     "--from-literal=REDIS_RATELIMIT_URL=rediss://ratelimit_rw:${redisRlPass}@redis-service:6379/0")
 Ensure-Secret "ingest-secrets" "generic" @(
-    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_ingest:${ingestPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_ingest $ingestPw)",
     "--from-literal=REDIS_URL=rediss://:${redisPass}@redis-service:6379/0")
 Ensure-Secret "worker-secrets" "generic" @(
-    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_worker:${workerPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_worker $workerPw)",
     "--from-literal=REDIS_URL=rediss://:${redisPass}@redis-service:6379/0")
 Ensure-Secret "aggregator-secrets" "generic" @(
-    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_aggregator:${aggregatorPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}")
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_aggregator $aggregatorPw)")
 Ensure-Secret "retention-secrets" "generic" @(
-    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_retention:${retentionPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}")
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_retention $retentionPw)")
 # ALERT_WEBHOOK_URL (canale di notifica degli amministratori) si aggiunge a mano se serve.
 Ensure-Secret "sla-monitor-secrets" "generic" @(
-    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_sla:${slaPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_sla $slaPw)",
     "--from-literal=SLA_PATIENT_PASSWORD=$slaPatientPw",
     "--from-literal=SLA_DEVICE_KEY=$slaDeviceKey")
 Ensure-Secret "training-secrets" "generic" @(
-    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_trainer:${trainerPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_trainer $trainerPw)",
     "--from-literal=MODEL_REPO_UPLOAD_TOKEN=$modelRepoToken",
     "--from-literal=MODEL_SIGNING_PRIVATE_KEY_PEM=$modPriv")
 Write-Host "[ok] Segreti presenti (esistenti conservati, mancanti generati)." -ForegroundColor Green

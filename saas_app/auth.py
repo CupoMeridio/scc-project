@@ -414,30 +414,37 @@ def hash_password(raw_password: str) -> str:
     return _ARGON2.hash(raw_password)
 
 
-_KNOWN_BROWSER_DAYS = 30
+KNOWN_BROWSER_DAYS = 30
+
+
+def _sign_token(claims: dict, lifetime: timedelta) -> Tuple[str, datetime]:
+    """Firma EdDSA con iat/exp; ritorna il token e la sua scadenza."""
+    now = datetime.now(timezone.utc)
+    expires_at = now + lifetime
+    payload = {**claims, "iat": int(now.timestamp()), "exp": int(expires_at.timestamp())}
+    return jwt.encode(payload, _get_jwt_private_key(), algorithm=_JWT_ALGORITHM), expires_at
+
+
+def _decode_typed_token(raw: Optional[str], typ: str) -> Optional[dict]:
+    """Payload di un cookie firmato del tipo atteso; None se assente, scaduto, alterato o di altro tipo."""
+    if not raw:
+        return None
+    try:
+        payload = jwt.decode(raw, _get_jwt_public_key(), algorithms=[_JWT_ALGORITHM])
+    except jwt.PyJWTError:
+        return None
+    return payload if payload.get("typ") == typ else None
 
 
 def create_known_browser_token(user: User) -> str:
     """Cookie firmato rilasciato a ogni login riuscito: identifica un browser già usato dall'account."""
-    now = datetime.now(timezone.utc)
-    payload = {
-        "sub": str(user.id),
-        "usr": user.username,
-        "typ": "known_browser",
-        "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(days=_KNOWN_BROWSER_DAYS)).timestamp()),
-    }
-    return jwt.encode(payload, _get_jwt_private_key(), algorithm="EdDSA")
+    claims = {"sub": str(user.id), "usr": user.username, "typ": "known_browser"}
+    return _sign_token(claims, timedelta(days=KNOWN_BROWSER_DAYS))[0]
 
 
 def is_known_browser(raw_token: Optional[str], username: str) -> bool:
-    if not raw_token:
-        return False
-    try:
-        payload = jwt.decode(raw_token, _get_jwt_public_key(), algorithms=["EdDSA"])
-    except jwt.PyJWTError:
-        return False
-    return payload.get("typ") == "known_browser" and payload.get("usr") == username
+    payload = _decode_typed_token(raw_token, "known_browser")
+    return payload is not None and payload.get("usr") == username
 
 
 def generate_device_key() -> str:
@@ -560,29 +567,19 @@ def verify_totp_code(user: User, code: str) -> bool:
 
 def create_mfa_pending_token(user: User) -> str:
     """Cookie breve tra password e codice: dice solo chi ha superato il primo fattore."""
-    now = datetime.now(timezone.utc)
-    payload = {
-        "typ": "mfa_pending",
-        "sub": str(user.id),
-        "pwdv": password_version(user.password_hash),
-        "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(minutes=MFA_PENDING_MINUTES)).timestamp()),
-    }
-    return jwt.encode(payload, _get_jwt_private_key(), algorithm=_JWT_ALGORITHM)
+    claims = {"typ": "mfa_pending", "sub": str(user.id), "pwdv": password_version(user.password_hash)}
+    return _sign_token(claims, timedelta(minutes=MFA_PENDING_MINUTES))[0]
 
 
 def read_mfa_pending_token(raw: Optional[str]) -> Tuple[int, str]:
     """(id utente, impronta della password) dal cookie; 401 se assente, scaduto o alterato."""
-    try:
-        payload = jwt.decode(raw or "", _get_jwt_public_key(), algorithms=[_JWT_ALGORITHM])
-        if payload.get("typ") != "mfa_pending":
-            raise ValueError("tipo errato")
-        return int(payload["sub"]), str(payload["pwdv"])
-    except Exception:
+    payload = _decode_typed_token(raw, "mfa_pending")
+    if payload is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Accesso scaduto: inserisci di nuovo la password.",
-        ) from None
+        )
+    return int(payload["sub"]), str(payload["pwdv"])
 
 
 def password_version(password_hash: str) -> str:
@@ -591,10 +588,8 @@ def password_version(password_hash: str) -> str:
 
 
 def create_access_token(user: User, session_id: Optional[str] = None) -> Tuple[str, str, datetime]:
-    now = datetime.now(timezone.utc)
-    expires_at = now + timedelta(minutes=saas_settings.JWT_EXPIRE_MINUTES)
     jti = uuid.uuid4().hex
-    payload = {
+    claims = {
         "sub": str(user.id),
         "jti": jti,
         "username": user.username,
@@ -602,12 +597,10 @@ def create_access_token(user: User, session_id: Optional[str] = None) -> Tuple[s
         "mcp": bool(user.must_change_password),
         "mfs": mfa_setup_required(user),
         "pwdv": password_version(user.password_hash),
-        "iat": int(now.timestamp()),
-        "exp": int(expires_at.timestamp()),
     }
     if session_id:
-        payload["sid"] = session_id
-    token = jwt.encode(payload, _get_jwt_private_key(), algorithm=_JWT_ALGORITHM)
+        claims["sid"] = session_id
+    token, expires_at = _sign_token(claims, timedelta(minutes=saas_settings.JWT_EXPIRE_MINUTES))
     return token, jti, expires_at
 
 
@@ -713,7 +706,7 @@ def rotate_refresh_token(db: Session, raw_refresh: Optional[str]) -> Tuple[User,
         db.commit()
         raise invalid
     user = db.get(User, row.user_id)
-    if user is None or not user.is_active or user.status != "active":
+    if user is None or not user.can_sign_in:
         revoked = close_session(db, row.session_id)
         db.commit()
         publish_revocations(revoked)
@@ -823,7 +816,7 @@ def verify_local_user_from_token(raw_token: str, request_path: str, db: Session)
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Utente non trovato.",
         )
-    if user.status != "active" or not user.is_active:
+    if not user.can_sign_in:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account disattivato o non attivo.",
@@ -869,6 +862,11 @@ def require_roles(*allowed_roles: str) -> Callable[[Principal], Principal]:
         return current_user
 
     return _checker
+
+
+def request_id_of(request: Request) -> str:
+    """Id della richiesta assegnato dal middleware, riportato nell'audit log."""
+    return getattr(request.state, "request_id", "unknown")
 
 
 def add_audit_event(

@@ -68,8 +68,7 @@ CLASS_TARGET = "RiskClass(t+6)"
 # EA(t) = Electrodermal Activity (conduttanza cutanea)
 # HR(t) = Heart Rate (frequenza cardiaca)
 # Nel dataset sono spesso costanti (= 1) o non disponibili in produzione, quindi vengono scartati
-# per non indurre rumore nel gradiente della rete neurale.
-DISCARDED_SIGNALS = ["ST(t)", "EA(t)", "HR(t)"]
+# per non indurre rumore nel gradiente della rete neurale (non compaiono tra le colonne lette).
 
 # SOGLIE CLINICHE INTERNAZIONALI PER IL DIABETE DI TIPO 1 (in mmol/L):
 # 1 mmol/L equivale a 18.018 mg/dL.

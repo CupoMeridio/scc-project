@@ -63,6 +63,11 @@ class User(Base):
     )
 
 
+    @property
+    def can_sign_in(self) -> bool:
+        """Account abilitato e non sospeso: le sole condizioni per avere una sessione."""
+        return bool(self.is_active) and self.status == "active"
+
 class DoctorProfile(Base):
     """Profilo anagrafico minimo dei diabetologi nella Application Zone clinica."""
 

@@ -299,14 +299,16 @@ ensure_secret redis-secrets generic \
   --from-literal=REDIS_RATELIMIT_PASSWORD="$REDIS_RL_PASS"
 
 PG_SSL_PARAMS="sslmode=verify-full&sslrootcert=/etc/pg-ca/ca.crt"
+# URL SQLAlchemy di un ruolo PostgreSQL: TLS verificato con la CA del cluster CNPG.
+pg_url() { echo "postgresql+psycopg://$1:$2@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}"; }
 
 ensure_secret migrator-secrets generic \
   --from-literal=POSTGRES_PASSWORD="$PG_PASS" \
-  --from-literal=MIGRATOR_DATABASE_URL="postgresql+psycopg://saas_migrator:${PG_PASS}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
+  --from-literal=MIGRATOR_DATABASE_URL="$(pg_url saas_migrator "$PG_PASS")" \
   --from-literal=TRAINING_PSEUDO_SALT="$TRAIN_SALT"
 
 ensure_secret iam-secrets generic \
-  --from-literal=DATABASE_URL="postgresql+psycopg://saas_iam:${IAM_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
+  --from-literal=DATABASE_URL="$(pg_url saas_iam "$IAM_PW")" \
   --from-literal=JWT_PRIVATE_KEY_PEM="$JWT_PRIV_PEM" \
   --from-literal=IAM_PROVISION_TOKEN="$PROVISION_TOKEN" \
   --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0"
@@ -317,39 +319,39 @@ ensure_secret iam-totp-key generic \
   --from-literal=TOTP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
 
 ensure_secret clinical-secrets generic \
-  --from-literal=DATABASE_URL="postgresql+psycopg://saas_clinical:${CLINICAL_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
+  --from-literal=DATABASE_URL="$(pg_url saas_clinical "$CLINICAL_PW")" \
   --from-literal=IAM_PROVISION_TOKEN="$PROVISION_TOKEN" \
   --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${REDIS_REV_PASS}@redis-service:6379/0" \
   --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${REDIS_RL_PASS}@redis-service:6379/0"
 
 # manager-secrets NON possiede alcuna credenziale IAM (V1)
 ensure_secret manager-secrets generic \
-  --from-literal=DATABASE_URL="postgresql+psycopg://saas_manager:${MANAGER_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
+  --from-literal=DATABASE_URL="$(pg_url saas_manager "$MANAGER_PW")" \
   --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${REDIS_REV_PASS}@redis-service:6379/0" \
   --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${REDIS_RL_PASS}@redis-service:6379/0"
 
 ensure_secret ingest-secrets generic \
-  --from-literal=DATABASE_URL="postgresql+psycopg://saas_ingest:${INGEST_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
+  --from-literal=DATABASE_URL="$(pg_url saas_ingest "$INGEST_PW")" \
   --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0"
 
 ensure_secret worker-secrets generic \
-  --from-literal=DATABASE_URL="postgresql+psycopg://saas_worker:${WORKER_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
+  --from-literal=DATABASE_URL="$(pg_url saas_worker "$WORKER_PW")" \
   --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0"
 
 ensure_secret aggregator-secrets generic \
-  --from-literal=DATABASE_URL="postgresql+psycopg://saas_aggregator:${AGG_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}"
+  --from-literal=DATABASE_URL="$(pg_url saas_aggregator "$AGG_PW")"
 
 ensure_secret retention-secrets generic \
-  --from-literal=DATABASE_URL="postgresql+psycopg://saas_retention:${RET_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}"
+  --from-literal=DATABASE_URL="$(pg_url saas_retention "$RET_PW")"
 
 # ALERT_WEBHOOK_URL (canale di notifica degli amministratori) si aggiunge a mano se serve.
 ensure_secret sla-monitor-secrets generic \
-  --from-literal=DATABASE_URL="postgresql+psycopg://saas_sla:${SLA_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
+  --from-literal=DATABASE_URL="$(pg_url saas_sla "$SLA_PW")" \
   --from-literal=SLA_PATIENT_PASSWORD="$SLA_PATIENT_PW" \
   --from-literal=SLA_DEVICE_KEY="$SLA_DEVICE_KEY"
 
 ensure_secret training-secrets generic \
-  --from-literal=DATABASE_URL="postgresql+psycopg://saas_trainer:${TRAINER_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
+  --from-literal=DATABASE_URL="$(pg_url saas_trainer "$TRAINER_PW")" \
   --from-literal=MODEL_REPO_UPLOAD_TOKEN="$MODEL_REPO_TOKEN" \
   --from-literal=MODEL_SIGNING_PRIVATE_KEY_PEM="$MOD_PRIV_PEM"
 

@@ -9,7 +9,7 @@ import signal
 import time
 
 from saas_app import repositories as repo
-from saas_app.config import saas_settings
+from saas_app.config import configure_logging, saas_settings
 from saas_app.db import SessionLocal
 from saas_app.queue_client import (
     ack_processed,
@@ -23,10 +23,6 @@ from saas_app.queue_client import (
 from saas_app.schemas import CgmIngestRequest
 from saas_app.services.ingestion_service import persist_sample
 
-logging.basicConfig(
-    level=getattr(logging, saas_settings.LOG_LEVEL, logging.INFO),
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
 logger = logging.getLogger("cgm-ingestion-worker")
 
 # File di heartbeat per le probe Kubernetes. /tmp è intenzionale: è l'unica directory
@@ -69,6 +65,7 @@ def process_raw_message(raw_payload: str) -> None:
 
 
 def main() -> None:
+    configure_logging()
     # Il worker non firma né verifica token: valida solo i segreti che usa davvero (P12).
     saas_settings.validate_security_secrets(require_jwt=False)
     signal.signal(signal.SIGTERM, _handle_stop)

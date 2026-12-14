@@ -553,12 +553,17 @@ def latest_reports(limit: int = 1) -> List[dict]:
     return [json.loads(f.read_text(encoding="utf-8")) for f in reversed(files)]
 
 
-@app.put("/reports")
-def put_report(report: QualityReport, x_repo_token: Optional[str] = Header(default=None)) -> dict:
-    """Il trainer salva il report del giro (stesso token della pubblicazione)."""
+def _require_upload_token(x_repo_token: Optional[str]) -> None:
+    """Solo il trainer scrive nel repository (versioni e report), con il token di upload."""
     expected_token = MODEL_REPO_UPLOAD_TOKEN or os.getenv("MODEL_REPO_UPLOAD_TOKEN", "")
     if not expected_token or not x_repo_token or not secrets.compare_digest(x_repo_token, expected_token):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token upload non valido.")
+
+
+@app.put("/reports")
+def put_report(report: QualityReport, x_repo_token: Optional[str] = Header(default=None)) -> dict:
+    """Il trainer salva il report del giro (stesso token della pubblicazione)."""
+    _require_upload_token(x_repo_token)
     return {"status": "stored", "report": save_report(report)}
 
 
@@ -582,9 +587,7 @@ def publish_model(
     bundle: PublishBundle,
     x_repo_token: Optional[str] = Header(default=None),
 ) -> dict:
-    expected_token = MODEL_REPO_UPLOAD_TOKEN or os.getenv("MODEL_REPO_UPLOAD_TOKEN", "")
-    if not expected_token or not x_repo_token or not secrets.compare_digest(x_repo_token, expected_token):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token upload non valido.")
+    _require_upload_token(x_repo_token)
 
     try:
         meta_bytes = base64.b64decode(bundle.metadata_b64, validate=True)
@@ -593,7 +596,7 @@ def publish_model(
         meta = json.loads(meta_bytes.decode("utf-8"))
         validate_version_name(meta.get("model_version"))
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     MODEL_REPO_DIR.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".publish_", dir=str(MODEL_REPO_DIR)))
@@ -606,7 +609,7 @@ def publish_model(
         version, outcome = publish_from_dir(staging)
     except ModelIntegrityError as exc:
         shutil.rmtree(staging, ignore_errors=True)
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except RepositoryError as exc:
         shutil.rmtree(staging, ignore_errors=True)
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc

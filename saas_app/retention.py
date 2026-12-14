@@ -15,7 +15,7 @@ from typing import Dict
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from saas_app.config import saas_settings
+from saas_app.config import configure_logging, saas_settings
 from saas_app.db import SessionLocal
 from saas_app.models import (
     AuditLog,
@@ -30,11 +30,11 @@ from saas_app.models import (
     User,
 )
 
-logging.basicConfig(
-    level=getattr(logging, saas_settings.LOG_LEVEL, logging.INFO),
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
 logger = logging.getLogger("retention-job")
+
+# Account di test (SLA monitor, stress test): i loro dati non hanno valore clinico e il
+# monitor ne produce migliaia al giorno, quindi si conservano solo per pochi giorni.
+TEST_ACCOUNT_RETENTION_DAYS = 2
 
 # Le cancellazioni del job compaiono nell'audit log con questo attore di sistema.
 _SYSTEM_ACTOR_ID = 0
@@ -81,6 +81,23 @@ def delete_expired_data(db: Session, run_id: str, now: datetime) -> Dict[str, in
     return counts
 
 
+def delete_test_account_data(db: Session, now: datetime) -> Dict[str, int]:
+    """Campioni e pasti degli account di test oltre TEST_ACCOUNT_RETENTION_DAYS."""
+    cutoff = now - timedelta(days=TEST_ACCOUNT_RETENTION_DAYS)
+    test_patients = (
+        select(Patient.id).join(User, User.id == Patient.user_id).where(User.is_test_account.is_(True))
+    )
+    return {
+        "test_cgm_readings": _count(db.execute(
+            delete(CgmReading).where(CgmReading.patient_id.in_(test_patients), CgmReading.recorded_at < cutoff)
+        )),
+        "test_meals_predictions": _count(db.execute(
+            delete(MealPrediction).where(MealPrediction.patient_id.in_(test_patients),
+                                         MealPrediction.declared_at < cutoff)
+        )),
+    }
+
+
 def delete_expired_tokens(db: Session, now: datetime) -> Dict[str, int]:
     """Revoche e sessioni scadute: non servono più a nulla (nessun dato personale)."""
     return {
@@ -93,12 +110,14 @@ def run(db: Session, now: datetime) -> Dict[str, int]:
     run_id = f"retention-{now:%Y%m%dT%H%M%SZ}"
     summary = {"patients_erased": erase_withdrawn_patients(db, run_id)}
     summary.update(delete_expired_data(db, run_id, now))
+    summary.update(delete_test_account_data(db, now))
     summary.update(delete_expired_tokens(db, now))
     db.commit()
     return summary
 
 
 def main() -> int:
+    configure_logging()
     saas_settings.validate_security_secrets(require_jwt=False)
     try:
         with SessionLocal() as db:

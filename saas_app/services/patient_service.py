@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from common import mmol_to_mgdl
 from saas_app import repositories as repo
-from saas_app.auth import Principal, add_audit_event
+from saas_app.auth import Principal, add_audit_event, request_id_of
 from saas_app.clinical import (
     HOVORKA_MEMORY_MIN,
     build_exogenous_vector,
@@ -136,7 +136,7 @@ def _cgm_points(
 
 
 def get_summary(db: Session, current_user: Principal, request: Request) -> PatientSummaryResponse:
-    request_id = getattr(request.state, "request_id", "unknown")
+    request_id = request_id_of(request)
     patient = _require_patient_profile(db, current_user)
     doctor = repo.get_doctor_profile(db, patient.doctor_id)
     latest = repo.get_latest_cgm_reading(db, patient.id)
@@ -166,7 +166,7 @@ def get_history(
     range_name: Literal["week", "month", "year"],
     request: Request,
 ) -> PatientHistoryResponse:
-    request_id = getattr(request.state, "request_id", "unknown")
+    request_id = request_id_of(request)
     patient = _require_patient_profile(db, current_user)
     cutoff = range_cutoff(range_name)
     readings = repo.get_cgm_readings_since(db, patient.id, cutoff)
@@ -264,7 +264,7 @@ def declare_meal(
     payload: MealDeclareRequest,
     request: Request,
 ) -> MealDeclareResponse:
-    request_id = getattr(request.state, "request_id", "unknown")
+    request_id = request_id_of(request)
     patient = _require_patient_profile(db, current_user)
 
     try:

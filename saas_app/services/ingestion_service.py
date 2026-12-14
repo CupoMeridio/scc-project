@@ -24,12 +24,12 @@ def _validate_timestamp(ts: datetime) -> datetime:
     past_limit = now - timedelta(hours=saas_settings.CGM_TIMESTAMP_MAX_AGE_HOURS)
     if ts > future_limit:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Timestamp nel futuro non consentito.",
         )
     if ts < past_limit:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Timestamp troppo vecchio.",
         )
     return ts

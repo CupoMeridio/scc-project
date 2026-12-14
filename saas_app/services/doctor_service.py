@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from saas_app import repositories as repo
-from saas_app.auth import Principal, add_audit_event, generate_temporary_password, hash_password
+from saas_app.auth import Principal, add_audit_event, generate_temporary_password, hash_password, request_id_of
 from saas_app.clinical import range_cutoff
 from saas_app.config import saas_settings
 from saas_app.db import SessionLocal
@@ -77,7 +77,7 @@ def _compute_triage_status(
 
 
 def list_patients(db: Session, current_user: Principal, request: Request) -> List[DoctorPatientItem]:
-    request_id = getattr(request.state, "request_id", "unknown")
+    request_id = request_id_of(request)
     patients = repo.list_patients_for_doctor(db, current_user.id)
     patient_ids = [p.id for p in patients]
 
@@ -120,7 +120,7 @@ def get_patient_detail(
     range_name: Literal["week", "month", "year"],
     request: Request,
 ) -> DoctorPatientDetailResponse:
-    request_id = getattr(request.state, "request_id", "unknown")
+    request_id = request_id_of(request)
     patient = _require_assigned_patient(db, current_user, patient_id, request_id)
 
     cutoff = range_cutoff(range_name)
@@ -210,7 +210,7 @@ def review_flags(
     request: Request,
 ) -> ReviewFlagsResponse:
     """Il medico segna come visti i flag del paziente nella revisione periodica (RF09)."""
-    request_id = getattr(request.state, "request_id", "unknown")
+    request_id = request_id_of(request)
     patient = _require_assigned_patient(db, current_user, patient_id, request_id)
     reviewed = repo.mark_flags_reviewed(
         db, patient.id, datetime.now(timezone.utc), payload.meal_ids
@@ -228,7 +228,7 @@ def register_patient(
     payload: RegisterPatientRequest,
     request: Request,
 ) -> RegisterPatientResponse:
-    request_id = getattr(request.state, "request_id", "unknown")
+    request_id = request_id_of(request)
     # Creazione in due passi nella zona clinica (V1):
     # 1) provision pending su IAM (zero PII clinica); 2) commit DB clinico; 3) activate su IAM.
     use_iam_service = bool(saas_settings.IAM_INTERNAL_URL and saas_settings.SERVICE_MODE not in ("all", "iam"))
@@ -306,13 +306,13 @@ def update_diet(
     payload: UpdateDietRequest,
     request: Request,
 ) -> dict:
-    request_id = getattr(request.state, "request_id", "unknown")
+    request_id = request_id_of(request)
     patient = _require_assigned_patient(db, current_user, patient_id, request_id)
     new_min = payload.target_min_mmol if payload.target_min_mmol is not None else patient.target_min_mmol
     new_max = payload.target_max_mmol if payload.target_max_mmol is not None else patient.target_max_mmol
     if new_min >= new_max:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="target_min_mmol deve essere inferiore a target_max_mmol.",
         )
 
@@ -330,7 +330,7 @@ def withdraw_consent(db: Session, current_user: Principal, patient_id: int, requ
     il worker scarta i suoi campioni e il servizio paziente non tratta più i suoi dati; entro
     un giorno il job di retention li cancella tutti, account compreso.
     """
-    request_id = getattr(request.state, "request_id", "unknown")
+    request_id = request_id_of(request)
     patient = _require_assigned_patient(db, current_user, patient_id, request_id)
     if patient.consent_withdrawn_at is None:
         patient.consent_withdrawn_at = datetime.now(timezone.utc)
@@ -346,7 +346,7 @@ def create_intervention(
     payload: CreateInterventionRequest,
     request: Request,
 ) -> InterventionItem:
-    request_id = getattr(request.state, "request_id", "unknown")
+    request_id = request_id_of(request)
     patient = _require_assigned_patient(db, current_user, patient_id, request_id)
     iv = Intervention(
         patient_id=patient.id,

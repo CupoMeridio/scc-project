@@ -30,11 +30,15 @@ class ForecastOutcome:
     actual_mmol: float
 
 
+def psycopg_dsn(database_url: str) -> str:
+    """L'URL SQLAlchemy dei Secret (postgresql+psycopg://) nella forma accettata da psycopg."""
+    return database_url.replace("postgresql+psycopg://", "postgresql://")
+
+
 def fetch_recent_forecasts(database_url: str, since: datetime.datetime) -> List[ForecastOutcome]:
     import psycopg
 
-    pg_url = database_url.replace("postgresql+psycopg://", "postgresql://")
-    with psycopg.connect(pg_url) as conn, conn.cursor() as cur:
+    with psycopg.connect(psycopg_dsn(database_url)) as conn, conn.cursor() as cur:
         cur.execute(
             "SELECT model_version, forecasted_glucose_mmol, actual_glucose_30m_mmol "
             "FROM v_training_forecasts WHERE declared_at >= %s",

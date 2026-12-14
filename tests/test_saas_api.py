@@ -1942,7 +1942,34 @@ def test_measure_store_keeps_measures_until_database_answers(saas_env):
         return SessionLocal()
 
     store = sm.MeasureStore(flaky_factory)
-    store(SlaMeasure(measured_at=sm._now(), kind="forecast", ok=True, latency_ms=10.0))
-    store(SlaMeasure(measured_at=sm._now(), kind="ingest", ok=True, latency_ms=20.0))
+    store(SlaMeasure(measured_at=datetime.now(timezone.utc), kind="forecast", ok=True, latency_ms=10.0))
+    store(SlaMeasure(measured_at=datetime.now(timezone.utc), kind="ingest", ok=True, latency_ms=20.0))
     with SessionLocal() as db:
         assert sorted(m.kind for m in db.query(SlaMeasure).all()) == ["forecast", "ingest"]
+
+
+def test_retention_keeps_test_account_data_only_two_days(saas_env):
+    """I campioni e i pasti del paziente dell'SLA monitor durano 2 giorni; quelli reali no."""
+    from saas_app import retention
+    from saas_app.sla_accounts import ensure_sla_monitor_accounts
+
+    _, SessionLocal, _, _ = saas_env
+    now = datetime.now(timezone.utc)
+    old = now - timedelta(days=3)
+    with SessionLocal() as db:
+        ensure_sla_monitor_accounts(db, "SlaMonitor-Pw-2026!", "device-key-1")
+        test_patient = db.query(Patient).filter(Patient.patient_code == "SLA-MONITOR").one()
+        real_patient = db.query(Patient).filter(Patient.patient_code != "SLA-MONITOR").first()
+        for patient in (test_patient, real_patient):
+            db.add(CgmReading(patient_id=patient.id, recorded_at=old, glucose_mmol=6.0, insulin_u=0.0,
+                              insulin_next_u=[0.0] * 6, cho_rate=0.0))
+        db.commit()
+        test_id, real_id = test_patient.id, real_patient.id
+
+    with SessionLocal() as db:
+        summary = retention.run(db, now)
+    assert summary["test_cgm_readings"] == 1
+    with SessionLocal() as db:
+        assert db.query(CgmReading).filter(CgmReading.patient_id == test_id).count() == 0
+        assert db.query(CgmReading).filter(CgmReading.patient_id == real_id,
+                                           CgmReading.recorded_at == old).count() == 1
