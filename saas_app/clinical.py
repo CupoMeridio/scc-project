@@ -107,6 +107,9 @@ HOVORKA_STEP_MIN = 5.0       # passo di campionamento del dataset (min)
 # Oltre 6 ore il contributo di un pasto è trascurabile (< 0.1% del picco).
 HOVORKA_MEMORY_MIN = 360.0
 FORECAST_STEPS = 6           # orizzonte +30 min = 6 passi da 5 min
+# Valore CHO massimo accettato dal servizio di previsione (app/schemas.py, CHO_RATE_MAX): nel
+# dataset di training il massimo è circa 6.5, oltre 15 il modello lavorerebbe su valori mai visti.
+CHO_RATE_MAX = 15.0
 
 
 def hovorka_cho_rate(carbs_g: float, minutes_since_meal: float) -> float:
@@ -123,6 +126,17 @@ def hovorka_cho_rate(carbs_g: float, minutes_since_meal: float) -> float:
         carbs_g * HOVORKA_AG * HOVORKA_STEP_MIN
         * t * math.exp(-t / HOVORKA_TMAX_MIN) / HOVORKA_TMAX_MIN ** 2
     )
+
+
+def carb_load_exceeds_model_range(exogenous_inputs: Sequence[float]) -> bool:
+    """
+    True se un valore CHO(t..t+6) del vettore esogeno supera CHO_RATE_MAX: succede quando i
+    pasti dichiarati nelle ultime ore si sommano oltre l'intervallo del modello. Un pasto
+    singolo non ci arriva (300 g, il massimo dichiarabile, vale al più circa 11): servono più
+    di circa 400 g in un'ora o due, per esempio due pasti da 300 g a 40 minuti di distanza.
+    Il servizio di previsione rifiuterebbe il vettore.
+    """
+    return any(v > CHO_RATE_MAX for v in exogenous_inputs[1::2])
 
 
 def build_exogenous_vector(

@@ -136,6 +136,21 @@ def get_meals_since(db: Session, patient_id: int, cutoff: datetime) -> Sequence[
     ).scalars().all()
 
 
+def get_carb_meals_since(db: Session, patient_id: int, cutoff: datetime) -> Sequence[Tuple[float, datetime]]:
+    """
+    (carbs_g, declared_at) dei pasti con carboidrati dichiarati da `cutoff`: servono solo al
+    profilo di assorbimento, quindi niente oggetti ORM e niente pasti da 0 g, che non
+    contribuiscono.
+    """
+    return db.execute(
+        select(MealPrediction.carbs_g, MealPrediction.declared_at).where(
+            MealPrediction.patient_id == patient_id,
+            MealPrediction.declared_at >= cutoff,
+            MealPrediction.carbs_g > 0,
+        )
+    ).all()
+
+
 def count_patient_meals_and_flags(db: Session, patient_id: int) -> Tuple[int, int]:
     total = db.execute(
         select(func.count(MealPrediction.id)).where(MealPrediction.patient_id == patient_id)

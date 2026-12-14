@@ -15,6 +15,7 @@ from saas_app.auth import Principal, add_audit_event, request_id_of
 from saas_app.clinical import (
     HOVORKA_MEMORY_MIN,
     build_exogenous_vector,
+    carb_load_exceeds_model_range,
     map_prediction_to_outcome,
     range_cutoff,
 )
@@ -29,6 +30,17 @@ from saas_app.schemas import (
     PatientHistoryResponse,
     PatientSummaryResponse,
 )
+
+# Carboidrati delle ultime ore oltre l'intervallo del modello: nessuna previsione, e il pasto
+# non viene registrato (il paziente lo vede e può ridichiararlo o rivolgersi al medico).
+_CARB_LOAD_OUT_OF_RANGE_DETAIL = {
+    "code": "CARB_LOAD_OUT_OF_RANGE",
+    "message": (
+        "I carboidrati dichiarati nelle ultime ore superano l'intervallo in cui il modello "
+        "di previsione è affidabile: nessuna previsione per questo pasto. Misura la glicemia "
+        "con il metodo abituale e contatta il medico se necessario."
+    ),
+}
 
 _NO_RECENT_DATA_OUTCOME = (
     "NO_RECENT_DATA",
@@ -193,11 +205,10 @@ def _previous_meals(db: Session, patient_id: int) -> list[Tuple[float, float]]:
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(minutes=HOVORKA_MEMORY_MIN)
     meals = []
-    for meal in repo.get_meals_since(db, patient_id, cutoff):
-        declared = meal.declared_at
+    for carbs_g, declared in repo.get_carb_meals_since(db, patient_id, cutoff):
         if declared.tzinfo is None:
             declared = declared.replace(tzinfo=timezone.utc)
-        meals.append((meal.carbs_g, (now - declared).total_seconds() / 60.0))
+        meals.append((carbs_g, (now - declared).total_seconds() / 60.0))
     return meals
 
 
@@ -216,11 +227,18 @@ def _prepare_meal_inputs(
         insulin_profile_u=insulin_profile,
         previous_meals=_previous_meals(db, patient.id),
     )
+    if carb_load_exceeds_model_range(exog):
+        raise _CarbLoadOutOfRangeError()
     return patient, glucose_history, exog
 
 
 class _NoRecentDataError(Exception):
     """Segnala che i dati CGM sono mancanti, troppo vecchi o non consecutivi."""
+    pass
+
+
+class _CarbLoadOutOfRangeError(Exception):
+    """Segnala che il profilo CHO supera l'intervallo accettato dal modello."""
     pass
 
 
@@ -268,6 +286,11 @@ def declare_meal(
 
     try:
         patient, glucose_history, exog = _prepare_meal_inputs(db, current_user, payload)
+    except _CarbLoadOutOfRangeError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=_CARB_LOAD_OUT_OF_RANGE_DETAIL,
+        ) from None
     except _NoRecentDataError:
         outcome_code, outcome_msg = _NO_RECENT_DATA_OUTCOME
         # Nessun dato del sensore: si salva il pasto con valori nulli (non 0.0) e

@@ -1160,6 +1160,55 @@ def test_meal_prediction_uses_insulin_profile_of_last_reading(saas_env):
     assert captured["exog"][0::2] == [1.1] + profile_next
 
 
+def test_carb_load_limit_matches_prediction_service():
+    """Il servizio paziente usa lo stesso tetto CHO che il servizio di previsione applica all'input."""
+    from app.schemas import CHO_RATE_MAX as ML_CHO_RATE_MAX
+    from saas_app.clinical import CHO_RATE_MAX, build_exogenous_vector, carb_load_exceeds_model_range
+
+    assert CHO_RATE_MAX == ML_CHO_RATE_MAX
+    # Un pasto singolo, anche al massimo consentito (300 g), resta nell'intervallo del modello.
+    assert not carb_load_exceeds_model_range(build_exogenous_vector(300.0, [0.0] * 7))
+    # Anche 300 g dichiarati 40 minuti prima (picco, circa 11) più un pasto piccolo restano dentro.
+    assert not carb_load_exceeds_model_range(build_exogenous_vector(10.0, [0.0] * 7, [(300.0, 40.0)]))
+    # Due pasti da 300 g a 40 minuti di distanza lo superano (circa 20 a +30 minuti).
+    assert carb_load_exceeds_model_range(build_exogenous_vector(300.0, [0.0] * 7, [(300.0, 40.0)]))
+    # Come nello stress test con un solo account: decine di pasti da 45 g in pochi secondi.
+    assert carb_load_exceeds_model_range(build_exogenous_vector(45.0, [0.0] * 7, [(45.0, 0.1)] * 20))
+
+
+def test_meal_over_model_carb_range_is_refused_without_prediction(saas_env):
+    """
+    Pasti delle ultime ore che si sommano oltre l'intervallo del modello: 422 con un messaggio
+    per il paziente, nessuna chiamata al servizio di previsione e nessun pasto registrato
+    (prima il servizio rispondeva 503 "servizio ML non disponibile").
+    """
+    app, SessionLocal, monkeypatch, _ = saas_env
+    from saas_app.services import patient_service
+
+    p_client = _login_client(app, "patient_591", "TestPatient-2026!")
+    assert p_client.post(
+        "/api/auth/change-password",
+        json={"old_password": "TestPatient-2026!", "new_password": "Paziente591Nuova!"},
+    ).status_code == 200
+    first = p_client.post("/api/patient/meals", json={"carbs_g": 300.0})
+    assert first.status_code == 200
+    with SessionLocal() as db:
+        meal = db.get(MealPrediction, first.json()["meal_id"])
+        meal.declared_at = meal.declared_at - timedelta(minutes=40)
+        db.commit()
+        meals_before = db.query(MealPrediction).count()
+
+    def no_call(*_args, **_kwargs):
+        raise AssertionError("il servizio di previsione non deve essere chiamato")
+
+    monkeypatch.setattr(patient_service, "call_ml_predict", no_call)
+    resp = p_client.post("/api/patient/meals", json={"carbs_g": 300.0})
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == "CARB_LOAD_OUT_OF_RANGE"
+    with SessionLocal() as db:
+        assert db.query(MealPrediction).count() == meals_before
+
+
 def test_cgm_ingest_requires_insulin_profile(saas_env):
     """Il dispositivo deve inviare I(t+1..t+6): senza profilo la lettura è rifiutata."""
     app, _, _, device_keys = saas_env
