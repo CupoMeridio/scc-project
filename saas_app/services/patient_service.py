@@ -20,7 +20,7 @@ from saas_app.clinical import (
 )
 from saas_app.config import saas_settings
 from saas_app.ml_client import MlServiceUnavailableError, call_ml_predict
-from saas_app.models import CgmReading, MealPrediction, Patient
+from saas_app.models import CgmReading, MealPrediction
 from saas_app.schemas import (
     CgmPoint,
     MealDeclareRequest,
@@ -37,8 +37,8 @@ _NO_RECENT_DATA_OUTCOME = (
 )
 
 
-def _require_patient_profile(db: Session, user: Principal) -> Patient:
-    patient = repo.get_patient_by_user_id(db, user.id)
+def _require_patient_profile(db: Session, user: Principal) -> repo.PatientProfile:
+    patient = repo.get_own_patient_profile(db, user.id)
     if patient is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Profilo paziente non trovato.")
     if not patient.has_consent:
@@ -138,7 +138,7 @@ def _cgm_points(
 def get_summary(db: Session, current_user: Principal, request: Request) -> PatientSummaryResponse:
     request_id = request_id_of(request)
     patient = _require_patient_profile(db, current_user)
-    doctor = repo.get_doctor_profile(db, patient.doctor_id)
+    doctor_name = repo.get_doctor_name(db, patient.doctor_id)
     latest = repo.get_latest_cgm_reading(db, patient.id)
     total_meals, flagged_count = repo.count_patient_meals_and_flags(db, patient.id)
 
@@ -147,8 +147,7 @@ def get_summary(db: Session, current_user: Principal, request: Request) -> Patie
 
     return PatientSummaryResponse(
         patient_code=patient.patient_code,
-        full_name=patient.full_name,
-        doctor_name=doctor.full_name if doctor else "Diabetologo assegnato",
+        doctor_name=doctor_name or "Diabetologo assegnato",
         diet_carb_limit_g=patient.diet_carb_limit_g,
         target_min_mmol=patient.target_min_mmol,
         target_max_mmol=patient.target_max_mmol,
@@ -206,7 +205,7 @@ def _prepare_meal_inputs(
     db: Session,
     current_user: Principal,
     payload: MealDeclareRequest,
-) -> Tuple[Patient, list[float], list[float]]:
+) -> Tuple[repo.PatientProfile, list[float], list[float]]:
     patient = _require_patient_profile(db, current_user)
     cgm = _build_cgm_window(db, patient.id)
     if cgm is None:
@@ -228,7 +227,7 @@ class _NoRecentDataError(Exception):
 def _save_meal_and_audit(
     db: Session,
     current_user: Principal,
-    patient: Patient,
+    patient: repo.PatientProfile,
     payload: MealDeclareRequest,
     current_mmol: Optional[float],
     forecast_mmol: Optional[float],

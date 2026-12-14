@@ -137,13 +137,19 @@ def test_service_mode_router_isolation(isolated_db):
         assert tc.get("/api/manager/dashboard").status_code == 404
         assert tc.post("/api/cgm/ingest", json={}).status_code == 404
 
-    clinical_app = create_app("clinical")
-    with TestClient(clinical_app) as tc:
+    # Servizio paziente e servizio medico: ognuno espone solo le proprie route.
+    with TestClient(create_app("patient")) as tc:
         assert tc.post("/api/auth/login", json={}).status_code == 404
         assert tc.get("/api/patient/summary").status_code == 401
-        assert tc.get("/api/doctor/patients").status_code == 401
+        assert tc.get("/api/doctor/patients").status_code == 404
         assert tc.get("/api/manager/dashboard").status_code == 404
         assert tc.post("/api/cgm/ingest", json={}).status_code == 404
+    with TestClient(create_app("doctor")) as tc:
+        assert tc.post("/api/auth/login", json={}).status_code == 404
+        assert tc.get("/api/patient/summary").status_code == 404
+        assert tc.get("/api/doctor/patients").status_code == 401
+        assert tc.post("/api/patient/meals", json={"carbs_g": 10}).status_code == 404
+        assert tc.get("/api/manager/dashboard").status_code == 404
 
     manager_app = create_app("manager")
     with TestClient(manager_app) as tc:
@@ -166,7 +172,7 @@ def test_service_mode_router_isolation(isolated_db):
     cfg.JWT_PUBLIC_KEY_PEM = ""
     cfg.validate_security_secrets(require_jwt=False)
 
-    # Manager e Clinical in produzione non devono richiedere chiave privata JWT né IAM per verify.
+    # Manager, paziente e medico in produzione non devono richiedere chiave privata JWT né IAM per verify.
     priv_pem, pub_pem = _generate_ed25519_pair()
     mgr_cfg = SaasSettings()
     mgr_cfg.SAAS_ENV = "production"
@@ -199,7 +205,8 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
     monkeypatch.setattr(saas_auth, "_get_revocation_redis", lambda readonly=True: fake_redis)
 
     iam_app = create_app("iam")
-    clinical_app = create_app("clinical")
+    patient_app = create_app("patient")
+    doctor_app = create_app("doctor")
     manager_app = create_app("manager")
 
     with TestClient(iam_app) as iam_tc:
@@ -244,20 +251,21 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
         assert doc_cookie and mgr_cookie and pat_cookie
 
         # 2. Simulazione "IAM spento": rimuoviamo chiave privata e blocchiamo URL IAM.
-        # Clinical e Manager devono continuare a servire token EdDSA validi e imporre mcp=True!
+        # I servizi paziente, medico e manager devono continuare a servire token EdDSA validi e imporre mcp=True!
         saved_priv_pem = saas_settings.JWT_PRIVATE_KEY_PEM
         monkeypatch.setattr(saas_settings, "JWT_PRIVATE_KEY_PEM", "")
         monkeypatch.setattr(saas_settings, "IAM_INTERNAL_URL", "http://unreachable-iam")
 
-        with TestClient(clinical_app) as clin_tc, TestClient(manager_app) as mgr_tc:
-            monkeypatch.setattr(saas_settings, "SERVICE_MODE", "clinical")
+        with TestClient(patient_app) as pat_tc, TestClient(doctor_app) as clin_tc, TestClient(manager_app) as mgr_tc:
+            monkeypatch.setattr(saas_settings, "SERVICE_MODE", "patient")
             # Paziente con mcp=True viene bloccato localmente con 403 senza chiamare IAM
-            clin_tc.cookies.set(saas_settings.COOKIE_NAME, pat_cookie)
-            blocked_pat = clin_tc.get("/api/patient/summary")
+            pat_tc.cookies.set(saas_settings.COOKIE_NAME, pat_cookie)
+            blocked_pat = pat_tc.get("/api/patient/summary")
             assert blocked_pat.status_code == 403
             assert blocked_pat.json()["detail"]["code"] == "PASSWORD_CHANGE_REQUIRED"
 
             # Medico accede a /api/doctor/patients anche con IAM irraggiungibile
+            monkeypatch.setattr(saas_settings, "SERVICE_MODE", "doctor")
             clin_tc.cookies.set(saas_settings.COOKIE_NAME, doc_cookie)
             patients_res = clin_tc.get("/api/doctor/patients")
             assert patients_res.status_code == 200
@@ -273,17 +281,17 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
             assert dash_res.status_code == 200
             assert dash_res.json()["total_patients"] >= 1
 
-        # 3. Collega il solo servizio Clinical all'IAM per testare provisioning 2-step pending -> active
+        # 3. Collega il solo servizio medico all'IAM per testare provisioning 2-step pending -> active
         class _IamTestClientProxy:
             def post(self, path, json=None, headers=None):
                 rel = path.replace("http://diabetes-iam-service", "")
                 return iam_tc.post(rel, json=json, headers=headers)
 
         monkeypatch.setattr(saas_settings, "IAM_INTERNAL_URL", "http://diabetes-iam-service")
-        monkeypatch.setattr(saas_settings, "SERVICE_MODE", "clinical")
+        monkeypatch.setattr(saas_settings, "SERVICE_MODE", "doctor")
         monkeypatch.setattr(iam_client, "get_iam_client", lambda: _IamTestClientProxy())
 
-        with TestClient(clinical_app) as clin_tc:
+        with TestClient(doctor_app) as clin_tc:
             clin_tc.cookies.set(saas_settings.COOKIE_NAME, doc_cookie)
             reg_res = clin_tc.post(
                 "/api/doctor/patients",
@@ -323,12 +331,12 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
             dup_u = s.execute(select(User).where(User.username == "patient_888_dup")).scalar_one()
             assert dup_u.status == "pending"
 
-        # Logout pubblica JTI su Redis -> Clinical vede immediatamente il token revocato
+        # Logout pubblica JTI su Redis -> il servizio medico vede immediatamente il token revocato
         iam_tc.cookies.clear()
         iam_tc.cookies.set(saas_settings.COOKIE_NAME, doc_cookie)
         assert iam_tc.post("/api/auth/logout").status_code == 200
-        with TestClient(clinical_app) as clin_tc:
-            monkeypatch.setattr(saas_settings, "SERVICE_MODE", "clinical")
+        with TestClient(doctor_app) as clin_tc:
+            monkeypatch.setattr(saas_settings, "SERVICE_MODE", "doctor")
             clin_tc.cookies.clear()
             clin_tc.cookies.set(saas_settings.COOKIE_NAME, doc_cookie)
             assert clin_tc.get("/api/doctor/patients").status_code == 401
@@ -986,8 +994,8 @@ def test_identity_store_restart_refuses_sessions_until_revocations_reloaded(
         iam_tc.cookies.set(saas_settings.COOKIE_NAME, revoked_cookie)
         assert iam_tc.post("/api/auth/logout").status_code == 200
 
-    with TestClient(create_app("clinical")) as clin_tc:
-        monkeypatch.setattr(saas_settings, "SERVICE_MODE", "clinical")
+    with TestClient(create_app("doctor")) as clin_tc:
+        monkeypatch.setattr(saas_settings, "SERVICE_MODE", "doctor")
         clin_tc.cookies.set(saas_settings.COOKIE_NAME, valid_cookie)
         assert clin_tc.get("/api/doctor/patients").status_code == 200
 

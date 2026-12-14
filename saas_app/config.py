@@ -15,7 +15,9 @@ _INSECURE_DEFAULTS = {
     "secret",
 }
 
-VALID_SERVICE_MODES = frozenset({"all", "iam", "clinical", "manager", "ingest"})
+VALID_SERVICE_MODES = frozenset({"all", "iam", "patient", "doctor", "manager", "ingest"})
+# Servizi che verificano i token in locale (chiave pubblica + identity store), senza chiamare l'IAM.
+STATELESS_AUTH_MODES = frozenset({"patient", "doctor", "manager"})
 
 
 class SaasSettings:
@@ -39,7 +41,7 @@ class SaasSettings:
     JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "15"))
     REFRESH_SESSION_HOURS: int = int(os.getenv("REFRESH_SESSION_HOURS", "8"))
 
-    # Provisioning pazienti in due passi (SOLO clinical -> iam con credenziale dedicata).
+    # Provisioning pazienti in due passi (SOLO servizio medico -> iam con credenziale dedicata).
     # Il manager non possiede alcuna credenziale né percorso di rete verso IAM.
     IAM_INTERNAL_URL: str = os.getenv("IAM_INTERNAL_URL", "")
     IAM_PROVISION_TOKEN: str = os.getenv("IAM_PROVISION_TOKEN", "")
@@ -79,7 +81,7 @@ class SaasSettings:
     REDIS_CA_CERT_PATH: str = os.getenv("REDIS_CA_CERT_PATH", "")
     REDIS_QUEUE_NAME: str = os.getenv("REDIS_QUEUE_NAME", "cgm:ingest:queue")
     # Contatori di rate limit condivisi tra repliche: utente ACL `ratelimit_rw`, che può solo
-    # incrementare e far scadere chiavi `ratelimit:*` (clinical e manager non hanno REDIS_URL).
+    # incrementare e far scadere chiavi `ratelimit:*` (paziente, medico e manager non hanno REDIS_URL).
     REDIS_RATELIMIT_URL: str = os.getenv("REDIS_RATELIMIT_URL", "")
 
     # Rate limit per singolo utente autenticato (punto 10). Lo SLA è 5000 richieste/min in
@@ -115,8 +117,8 @@ class SaasSettings:
         Fail-fast all'avvio se mancano chiavi o token validi per la zona attiva.
 
         - `iam` / `all`: richiede JWT_PRIVATE_KEY_PEM + JWT_PUBLIC_KEY_PEM (Ed25519).
-        - `iam` e `clinical`: usano `IAM_PROVISION_TOKEN` dedicata per registrazione pazienti.
-        - `clinical` e `manager`: verificano i JWT in locale con `JWT_PUBLIC_KEY_PEM` (zero segreti condivisi per auth).
+        - `iam` e `doctor`: usano `IAM_PROVISION_TOKEN` dedicata per registrazione pazienti.
+        - `patient`, `doctor` e `manager`: verificano i JWT in locale con `JWT_PUBLIC_KEY_PEM` (zero segreti condivisi per auth).
         - `ingest` / `worker` / `seed`: non usano chiavi JWT né token di provisioning.
         """
         if self.SERVICE_MODE not in VALID_SERVICE_MODES:
@@ -138,13 +140,13 @@ class SaasSettings:
         if self.SERVICE_MODE in ("all", "iam") and "BEGIN PRIVATE KEY" not in self.JWT_PRIVATE_KEY_PEM:
             raise RuntimeError("[FAIL-CLOSED] JWT_PRIVATE_KEY_PEM (Ed25519 PKCS8) mancante o non valida.")
 
-        if self.SERVICE_MODE in ("all", "iam", "clinical", "manager") and (
+        if (self.SERVICE_MODE in ("all", "iam") or self.SERVICE_MODE in STATELESS_AUTH_MODES) and (
             "BEGIN PUBLIC KEY" not in self.JWT_PUBLIC_KEY_PEM
         ):
             raise RuntimeError("[FAIL-CLOSED] JWT_PUBLIC_KEY_PEM (Ed25519 SPKI) mancante o non valida.")
 
         needs_provision_token = self.SERVICE_MODE == "iam" or (
-            self.SERVICE_MODE == "clinical" and bool(self.IAM_INTERNAL_URL)
+            self.SERVICE_MODE == "doctor" and bool(self.IAM_INTERNAL_URL)
         )
         if needs_provision_token and (
             self.IAM_PROVISION_TOKEN in _INSECURE_DEFAULTS or len(self.IAM_PROVISION_TOKEN) < 32

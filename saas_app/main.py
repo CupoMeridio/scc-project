@@ -17,7 +17,7 @@ from saas_app.auth import (
     reset_revocation_redis,
     revocations_loaded,
 )
-from saas_app.config import configure_logging, saas_settings
+from saas_app.config import STATELESS_AUTH_MODES, configure_logging, saas_settings
 from saas_app.db import SessionLocal
 from saas_app.iam_client import close_iam_client
 from saas_app.ml_client import close_http_client
@@ -31,7 +31,9 @@ logger = logging.getLogger("saas-api")
 _ROUTERS_BY_MODE = {
     "all": (auth.router, patient.router, doctor.router, manager.router, ingestion.router),
     "iam": (auth.router,),
-    "clinical": (patient.router, doctor.router),
+    # Servizio paziente e servizio medico: stessa immagine, Deployment e ruoli del database separati.
+    "patient": (patient.router,),
+    "doctor": (doctor.router,),
     "manager": (manager.router,),
     "ingest": (ingestion.router,),
 }
@@ -120,7 +122,7 @@ def create_app(service_mode: str | None = None) -> FastAPI:
         with SessionLocal() as db:
             db.execute(text("SELECT 1"))
         rev_redis = _get_revocation_redis(readonly=True)
-        if rev_redis is not None and active_mode in ("clinical", "manager"):
+        if rev_redis is not None and active_mode in STATELESS_AUTH_MODES:
             rev_redis.ping()
         return {
             "status": "ready",

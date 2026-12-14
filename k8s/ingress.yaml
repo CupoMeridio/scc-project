@@ -222,9 +222,23 @@ spec:
       connect-timeout: 5s
       read-timeout: 10s
       send-timeout: 10s
-    # Clinical: /api/patient, /api/doctor.
-    - name: clinical
-      service: diabetes-clinical-service
+    # Servizio paziente (/api/patient) e servizio medico (/api/doctor): Deployment separati.
+    - name: patient
+      service: diabetes-patient-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      buffers:
+        number: 4
+        size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+    - name: doctor
+      service: diabetes-doctor-service
       port: 443
       tls:
         enable: true
@@ -315,7 +329,7 @@ spec:
         - name: api-rate-limit
         - name: api-conn-limit
       action:
-        pass: clinical
+        pass: patient
     # Doctor: prefix match, external auth con ruolo doctor.
     - path: /api/doctor
       policies:
@@ -323,7 +337,7 @@ spec:
         - name: api-rate-limit
         - name: api-conn-limit
       action:
-        pass: clinical
+        pass: doctor
     # Manager: prefix match, external auth con ruolo manager.
     - path: /api/manager
       policies:

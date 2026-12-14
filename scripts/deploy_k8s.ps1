@@ -253,7 +253,8 @@ try {
         Write-Host "[+] Certificato interno '$SecretName' emesso."
     }
     Issue-InternalCert "iam-internal-tls" "diabetes-iam-service" "DNS:diabetes-iam-service,DNS:diabetes-iam-service.default.svc,DNS:localhost,IP:127.0.0.1"
-    Issue-InternalCert "clinical-internal-tls" "diabetes-clinical-service" "DNS:diabetes-clinical-service,DNS:diabetes-clinical-service.default.svc,DNS:localhost,IP:127.0.0.1"
+    Issue-InternalCert "patient-internal-tls" "diabetes-patient-service" "DNS:diabetes-patient-service,DNS:diabetes-patient-service.default.svc,DNS:localhost,IP:127.0.0.1"
+    Issue-InternalCert "doctor-internal-tls" "diabetes-doctor-service" "DNS:diabetes-doctor-service,DNS:diabetes-doctor-service.default.svc,DNS:localhost,IP:127.0.0.1"
     Issue-InternalCert "manager-internal-tls" "diabetes-manager-service" "DNS:diabetes-manager-service,DNS:diabetes-manager-service.default.svc,DNS:localhost,IP:127.0.0.1"
     Issue-InternalCert "ingest-internal-tls" "diabetes-ingest-service" "DNS:diabetes-ingest-service,DNS:diabetes-ingest-service.default.svc,DNS:localhost,IP:127.0.0.1"
     Issue-InternalCert "ml-internal-tls" "diabetes-forecasting-service" "DNS:diabetes-forecasting-service,DNS:diabetes-forecasting-service.default.svc,DNS:diabetes-forecasting-headless,DNS:diabetes-forecasting-headless.default.svc,DNS:localhost,IP:127.0.0.1"
@@ -267,7 +268,8 @@ try {
 # Password, token e chiavi: riletti dai Secret esistenti, generati solo alla prima installazione.
 $pgPass         = Get-OrNew (Get-SecretField "saas-pg-auth" "password")
 $iamPw          = Get-OrNew (Get-SecretField "pg-role-iam" "password")
-$clinicalPw     = Get-OrNew (Get-SecretField "pg-role-clinical" "password")
+$patientPw      = Get-OrNew (Get-SecretField "pg-role-patient" "password")
+$doctorPw       = Get-OrNew (Get-SecretField "pg-role-doctor" "password")
 $managerPw      = Get-OrNew (Get-SecretField "pg-role-manager" "password")
 $ingestPw       = Get-OrNew (Get-SecretField "pg-role-ingest" "password")
 $workerPw       = Get-OrNew (Get-SecretField "pg-role-worker" "password")
@@ -325,7 +327,8 @@ Ensure-Secret "saas-pg-auth" "generic" @("--type=kubernetes.io/basic-auth", "--f
 
 foreach ($pair in @(
     @("pg-role-iam", "saas_iam", $iamPw),
-    @("pg-role-clinical", "saas_clinical", $clinicalPw),
+    @("pg-role-patient", "saas_patient", $patientPw),
+    @("pg-role-doctor", "saas_doctor", $doctorPw),
     @("pg-role-manager", "saas_manager", $managerPw),
     @("pg-role-ingest", "saas_ingest", $ingestPw),
     @("pg-role-worker", "saas_worker", $workerPw),
@@ -359,8 +362,11 @@ Ensure-Secret "iam-secrets" "generic" @(
     "--from-literal=IAM_PROVISION_TOKEN=$provisionToken")
 # Chiave AES-256 dei segreti TOTP: Secret a parte, montato solo nell'IAM.
 Ensure-Secret "iam-totp-key" "generic" @("--from-literal=TOTP_ENCRYPTION_KEY=$(New-RandomHex -Bytes 32)")
-Ensure-Secret "clinical-secrets" "generic" @(
-    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_clinical $clinicalPw)",
+# Il servizio paziente non registra pazienti: nessun token di provisioning.
+Ensure-Secret "patient-secrets" "generic" @(
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_patient $patientPw)")
+Ensure-Secret "doctor-secrets" "generic" @(
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_doctor $doctorPw)",
     "--from-literal=IAM_PROVISION_TOKEN=$provisionToken")
 Ensure-Secret "manager-secrets" "generic" @(
     "--from-literal=DATABASE_URL=$(Get-PgUrl saas_manager $managerPw)")
@@ -390,7 +396,7 @@ function Get-RedisUrl {
     return "rediss://${User}:${Password}@${Service}:6379/0"
 }
 Set-SecretValue "iam-secrets" "REDIS_URL" (Get-RedisUrl "" $redisPass "redis-identity")
-foreach ($s in @("clinical-secrets", "manager-secrets")) {
+foreach ($s in @("patient-secrets", "doctor-secrets", "manager-secrets")) {
     Set-SecretValue $s "REDIS_REVOCATION_URL" (Get-RedisUrl "revocation_ro" $redisRevPass "redis-identity")
     Set-SecretValue $s "REDIS_RATELIMIT_URL" (Get-RedisUrl "ratelimit_rw" $redisRlPass "redis-identity")
 }
@@ -420,15 +426,23 @@ kubectl apply -f k8s/networkpolicy.yaml
 kubectl apply -f k8s/postgres-ha.yaml
 Apply-TaggedManifest k8s/pg-backup-cronjob.yaml
 kubectl wait --for=condition=Ready cluster/diabetes-pg --timeout=600s
-$expectedRv = kubectl get secret pg-role-sla -o jsonpath='{.metadata.resourceVersion}'
 kubectl annotate cluster diabetes-pg ("scc.cluster/roles-sync=" + (Get-Date).ToUniversalTime().ToString("yyyyMMddHHmmss")) --overwrite | Out-Null
-for ($i = 0; $i -lt 30; $i++) {
-    $currentRv = kubectl get cluster diabetes-pg -o jsonpath='{.status.managedRolesStatus.passwordStatus.saas_sla.resourceVersion}' 2>$null
-    if ($currentRv -eq $expectedRv) { break }
-    Start-Sleep -Seconds 1
+# Le migrazioni concedono i permessi solo ai ruoli che esistono: si attende che CloudNativePG
+# abbia creato (o aggiornato) ogni ruolo con la password del suo Secret.
+foreach ($pair in @(@("pg-role-patient", "saas_patient"), @("pg-role-doctor", "saas_doctor"), @("pg-role-sla", "saas_sla"))) {
+    $expectedRv = kubectl get secret $pair[0] -o jsonpath='{.metadata.resourceVersion}'
+    $currentRv = ""
+    for ($i = 0; $i -lt 60; $i++) {
+        $currentRv = kubectl get cluster diabetes-pg -o jsonpath="{.status.managedRolesStatus.passwordStatus.$($pair[1]).resourceVersion}" 2>$null
+        if ($currentRv -eq $expectedRv) { break }
+        Start-Sleep -Seconds 1
+    }
+    if ($currentRv -ne $expectedRv) {
+        throw "Timeout sincronizzazione managed.roles CNPG per $($pair[1]) (atteso rv=$expectedRv, trovato=$currentRv)."
+    }
 }
 
-Write-Host "[+] Step 6: Redis, Model Repository, firma baseline Ed25519, Alembic (9 ruoli + viste)..." -ForegroundColor Yellow
+Write-Host "[+] Step 6: Redis, Model Repository, firma baseline Ed25519, Alembic (10 ruoli + viste)..." -ForegroundColor Yellow
 # Redis non ha volume: un riavvio svuota coda e identity store, quindi lo si riavvia
 # solo quando i certificati sono stati rinnovati.
 kubectl apply -f k8s/redis.yaml
@@ -465,6 +479,9 @@ try {
 kubectl delete job diabetes-saas-seed --ignore-not-found | Out-Null
 Apply-TaggedManifest k8s/seed-job.yaml
 kubectl wait --for=condition=complete job/diabetes-saas-seed --timeout=180s
+# Le migrazioni possono aver tolto i permessi a un ruolo in ensure: absent: una nuova
+# riconciliazione permette a CloudNativePG di eliminarlo subito.
+kubectl annotate cluster diabetes-pg ("scc.cluster/roles-sync=" + (Get-Date).ToUniversalTime().ToString("yyyyMMddHHmmss") + "-post-migration") --overwrite | Out-Null
 
 Write-Host "[+] Step 7: Deploy microservizi per zona..." -ForegroundColor Yellow
 Apply-TaggedManifest k8s/deployment.yaml
@@ -473,7 +490,8 @@ kubectl apply -f k8s/ml-headless-service.yaml
 kubectl apply -f k8s/pdb.yaml
 kubectl apply -f k8s/hpa.yaml
 Apply-TaggedManifest k8s/iam-deployment.yaml
-Apply-TaggedManifest k8s/clinical-deployment.yaml
+Apply-TaggedManifest k8s/patient-deployment.yaml
+Apply-TaggedManifest k8s/doctor-deployment.yaml
 Apply-TaggedManifest k8s/manager-deployment.yaml
 Apply-TaggedManifest k8s/ingest-deployment.yaml
 Apply-TaggedManifest k8s/ingestion-worker-deployment.yaml
@@ -488,13 +506,29 @@ Apply-TaggedManifest k8s/sla-monitor.yaml
 # Permesso di rollout del trainer delle versioni precedenti: il job ora pubblica soltanto.
 kubectl delete role,rolebinding diabetes-trainer-ml-rollout --ignore-not-found | Out-Null
 kubectl apply -f k8s/ingress.yaml
+# A VirtualServer that NGINX rejects keeps the previous configuration, with the IPs of
+# pods that the rollout below removes: the deploy fails instead of leaving the gateway down.
+$vsState = ""
+for ($i = 0; $i -lt 30; $i++) {
+    $vsState = kubectl get virtualserver diabetes-gateway -o jsonpath='{.status.state}' 2>$null
+    if ($vsState -eq "Valid") { break }
+    Start-Sleep -Seconds 2
+}
+if ($vsState -ne "Valid") {
+    throw "VirtualServer diabetes-gateway non valido: $(kubectl get virtualserver diabetes-gateway -o jsonpath='{.status.message}')"
+}
 
-foreach ($dep in @("diabetes-forecasting-api", "diabetes-iam-api", "diabetes-clinical-api", "diabetes-manager-api", "diabetes-ingest-api", "diabetes-ingestion-worker", "diabetes-frontend", "diabetes-sla-monitor")) {
+foreach ($dep in @("diabetes-forecasting-api", "diabetes-iam-api", "diabetes-patient-api", "diabetes-doctor-api", "diabetes-manager-api", "diabetes-ingest-api", "diabetes-ingestion-worker", "diabetes-frontend", "diabetes-sla-monitor")) {
     kubectl rollout restart "deployment/$dep"
 }
-foreach ($dep in @("diabetes-forecasting-api", "diabetes-iam-api", "diabetes-clinical-api", "diabetes-manager-api", "diabetes-ingest-api", "diabetes-ingestion-worker", "diabetes-frontend", "diabetes-sla-monitor")) {
+foreach ($dep in @("diabetes-forecasting-api", "diabetes-iam-api", "diabetes-patient-api", "diabetes-doctor-api", "diabetes-manager-api", "diabetes-ingest-api", "diabetes-ingestion-worker", "diabetes-frontend", "diabetes-sla-monitor")) {
     kubectl rollout status "deployment/$dep" --timeout=180s
 }
+# Servizio unico paziente+medico delle versioni precedenti: il gateway ora usa i due servizi
+# separati e il ruolo saas_clinical viene eliminato da CloudNativePG (ensure: absent).
+kubectl delete deployment/diabetes-clinical-api service/diabetes-clinical-service pdb/diabetes-clinical-pdb `
+    hpa/diabetes-clinical-hpa networkpolicy/clinical-api-policy `
+    secret/clinical-secrets secret/clinical-internal-tls secret/pg-role-clinical --ignore-not-found | Out-Null
 
 Write-Host "`n[ok] Deployment HA per zone completato! Portale HTTPS: https://localhost" -ForegroundColor Green
 kubectl get hpa

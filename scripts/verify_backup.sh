@@ -100,14 +100,14 @@ for i in $(seq 1 40); do
   fi
   sleep 1
 done
-for ROLE_NAME in saas_iam saas_clinical saas_manager saas_ingest saas_worker saas_trainer saas_migrator; do
+for ROLE_NAME in saas_iam saas_patient saas_doctor saas_manager saas_ingest saas_worker saas_trainer saas_aggregator saas_retention saas_sla saas_migrator; do
   docker exec "$RESTORE_CID" psql -U postgres -d diabetes_restore -c "CREATE ROLE ${ROLE_NAME} NOLOGIN;" >/dev/null
 done
 docker cp "${TMP_DIR}/restored.dump" "${RESTORE_CID}:/tmp/restored.dump" >/dev/null
 docker exec "$RESTORE_CID" pg_restore -U postgres -d diabetes_restore --no-owner /tmp/restored.dump >/dev/null
 docker exec "$RESTORE_CID" rm -f /tmp/restored.dump >/dev/null
 
-SRC_COUNTS="$(kubectl exec -n "$NAMESPACE" diabetes-pg-1 -c postgres -- env PGPASSWORD="$PG_MIG" psql -h 127.0.0.1 -U saas_migrator -d diabetes_saas -At -c "SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM patients), (SELECT count(*) FROM cgm_readings), (SELECT count(*) FROM meals_predictions), (SELECT count(*) FROM audit_logs);")"
+SRC_COUNTS="$(kubectl exec -n "$NAMESPACE" "$(kubectl get cluster diabetes-pg -n "$NAMESPACE" -o jsonpath='{.status.currentPrimary}')" -c postgres -- env PGPASSWORD="$PG_MIG" psql -h 127.0.0.1 -U saas_migrator -d diabetes_saas -At -c "SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM patients), (SELECT count(*) FROM cgm_readings), (SELECT count(*) FROM meals_predictions), (SELECT count(*) FROM audit_logs);")"
 DST_COUNTS="$(docker exec "$RESTORE_CID" psql -U postgres -d diabetes_restore -At -c "SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM patients), (SELECT count(*) FROM cgm_readings), (SELECT count(*) FROM meals_predictions), (SELECT count(*) FROM audit_logs);")"
 
 say "Source row counts (users|patients|cgm|meals|audit):   ${SRC_COUNTS}"

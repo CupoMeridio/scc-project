@@ -54,11 +54,20 @@ spec:
         ensure: present
         passwordSecret:
           name: pg-role-iam
-      - name: saas_clinical
+      - name: saas_patient
         login: true
         ensure: present
         passwordSecret:
-          name: pg-role-clinical
+          name: pg-role-patient
+      - name: saas_doctor
+        login: true
+        ensure: present
+        passwordSecret:
+          name: pg-role-doctor
+      # Ruolo del servizio unico paziente+medico, sostituito dai due sopra: CloudNativePG lo
+      # elimina appena la migrazione 009 gli ha tolto ogni permesso.
+      - name: saas_clinical
+        ensure: absent
       - name: saas_manager
         login: true
         ensure: present

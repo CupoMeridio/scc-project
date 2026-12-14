@@ -2,11 +2,11 @@
 # FILE: scripts/run_stress_test.sh
 # RUOLO: Esecutore dello stress test con wrk e validatore automatico dell'SLA.
 #   - Target 'internal' (default): esegue un pre-flight check via port-forward
-#     e poi lancia `wrk` in-cluster (pod effimero con label app=diabetes-clinical-api
+#     e poi lancia `wrk` in-cluster (pod effimero con label app=diabetes-patient-api
 #     consentita da NetworkPolicy) verso https://diabetes-forecasting-service/predict,
 #     monitorando l'HPA durante l'esecuzione (V2).
 #   - Target 'fullpath': esegue il login su https://localhost/api/auth/login e
-#     lancia `wrk` sul percorso end-to-end gateway (VirtualServer) -> clinical -> ML -> PostgreSQL
+#     lancia `wrk` sul percorso end-to-end gateway (VirtualServer) -> servizio paziente -> ML -> PostgreSQL
 #     (/api/patient/meals) con cookie HttpOnly.
 #   - Salva l'output grezzo in docs/audit_reports/wrk_<data>.txt.
 #   - Gateway F5 NGINX Ingress: routing e limiti sono definiti dalle CRD VirtualServer
@@ -15,7 +15,7 @@
 #   - Rate limit (punto 10): lo SLA è un carico aggregato di molti utenti, mentre wrk usa un
 #     solo IP e un solo account. Nel target 'fullpath' lo script applica un'eccezione
 #     temporanea e dichiarata: alza i limiti per IP delle Policy API e disattiva quelli per
-#     utente su clinical, poi li ripristina all'uscita (anche su errore o Ctrl-C). L'eccezione
+#     utente sul servizio paziente, poi li ripristina all'uscita (anche su errore o Ctrl-C). L'eccezione
 #     è scritta nel report. Con STRESS_KEEP_LIMITS=1 il test gira con i limiti reali e mostra
 #     le risposte 429.
 #   - Instradamento per ruolo (punto 11): con STRESS_NO_GATEWAY_AUTH=1 lo script toglie
@@ -97,13 +97,13 @@ relax_rate_limits() {
     ORIG_RL_BURST=$(kubectl get policies.k8s.nginx.org "$API_RL_POLICY" -o jsonpath='{.spec.rateLimit.burst}')
     ORIG_CONN=$(kubectl get policies.k8s.nginx.org "$API_CONN_POLICY" -o jsonpath='{.spec.connectionLimit.connections}')
     LIMITS_RELAXED=1
-    echo "[!] Eccezione stress test: limiti per IP delle Policy ($API_RL_POLICY, $API_CONN_POLICY) e limiti per utente su clinical sospesi fino alla fine del test."
+    echo "[!] Eccezione stress test: limiti per IP delle Policy ($API_RL_POLICY, $API_CONN_POLICY) e limiti per utente sul servizio paziente sospesi fino alla fine del test."
     kubectl patch policies.k8s.nginx.org "$API_RL_POLICY" --type=merge \
       -p '{"spec":{"rateLimit":{"rate":"1000r/s","burst":1000}}}' >/dev/null
     kubectl patch policies.k8s.nginx.org "$API_CONN_POLICY" --type=merge \
       -p '{"spec":{"connectionLimit":{"connections":1000}}}' >/dev/null
-    kubectl set env deployment/diabetes-clinical-api USER_RATE_LIMIT_PER_MIN=0 MEAL_RATE_LIMIT_PER_MIN=0 >/dev/null
-    kubectl rollout status deployment/diabetes-clinical-api --timeout=180s >/dev/null
+    kubectl set env deployment/diabetes-patient-api USER_RATE_LIMIT_PER_MIN=0 MEAL_RATE_LIMIT_PER_MIN=0 >/dev/null
+    kubectl rollout status deployment/diabetes-patient-api --timeout=180s >/dev/null
     sleep 3  # ricarica della configurazione NGINX (F5)
 }
 
@@ -114,9 +114,9 @@ restore_rate_limits() {
       -p "{\"spec\":{\"rateLimit\":{\"rate\":\"${ORIG_RL_RATE:-10r/s}\",\"burst\":${ORIG_RL_BURST:-50}}}}" >/dev/null 2>&1 || true
     kubectl patch policies.k8s.nginx.org "$API_CONN_POLICY" --type=merge \
       -p "{\"spec\":{\"connectionLimit\":{\"connections\":${ORIG_CONN:-20}}}}" >/dev/null 2>&1 || true
-    kubectl set env deployment/diabetes-clinical-api USER_RATE_LIMIT_PER_MIN- MEAL_RATE_LIMIT_PER_MIN- >/dev/null 2>&1 || true
-    kubectl rollout status deployment/diabetes-clinical-api --timeout=180s >/dev/null 2>&1 || true
-    echo "[✓] Rate limit ripristinati (Policy $API_RL_POLICY rate=${ORIG_RL_RATE:-10r/s} burst=${ORIG_RL_BURST:-50}, limiti per utente su clinical)."
+    kubectl set env deployment/diabetes-patient-api USER_RATE_LIMIT_PER_MIN- MEAL_RATE_LIMIT_PER_MIN- >/dev/null 2>&1 || true
+    kubectl rollout status deployment/diabetes-patient-api --timeout=180s >/dev/null 2>&1 || true
+    echo "[✓] Rate limit ripristinati (Policy $API_RL_POLICY rate=${ORIG_RL_RATE:-10r/s} burst=${ORIG_RL_BURST:-50}, limiti per utente sul servizio paziente)."
 }
 
 cleanup() {
@@ -240,7 +240,7 @@ HPA_LOG=$(mktemp)
   echo "Command: wrk -t${THREADS} -c${CONNECTIONS} -d${DURATION} -s ${LUA_SCRIPT} --latency ${WRK_URL}"
   echo "Target mode: ${TARGET_HOST}"
   if [ "$LIMITS_RELAXED" -eq 1 ]; then
-    echo "Rate limit: ECCEZIONE TEMPORANEA attiva (Policy $API_RL_POLICY a 1000r/s al posto di ${ORIG_RL_RATE}, limite connessioni a 1000, limiti per utente su clinical disattivati); ripristinati a fine test."
+    echo "Rate limit: ECCEZIONE TEMPORANEA attiva (Policy $API_RL_POLICY a 1000r/s al posto di ${ORIG_RL_RATE}, limite connessioni a 1000, limiti per utente sul servizio paziente disattivati); ripristinati a fine test."
   else
     echo "Rate limit: limiti reali attivi."
   fi
@@ -253,11 +253,11 @@ HPA_LOG=$(mktemp)
   fi
   if command -v kubectl >/dev/null 2>&1; then
     echo "--- Deployments & Replicas (Pre-Run) ---"
-    kubectl get deployment diabetes-forecasting-api diabetes-clinical-api -o wide 2>&1 || true
+    kubectl get deployment diabetes-forecasting-api diabetes-patient-api -o wide 2>&1 || true
     echo "--- HPA State (Pre-Run) ---"
     kubectl get hpa 2>&1 || true
     echo "--- Pod Images & Resources ---"
-    kubectl get pods -l 'app in (diabetes-forecasting-api,diabetes-clinical-api)' -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.containers[0].image}{"\treq="}{.spec.containers[0].resources.requests}{"\tlim="}{.spec.containers[0].resources.limits}{"\tstatus="}{.status.phase}{"\n"}{end}' 2>&1 || true
+    kubectl get pods -l 'app in (diabetes-forecasting-api,diabetes-patient-api)' -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.containers[0].image}{"\treq="}{.spec.containers[0].resources.requests}{"\tlim="}{.spec.containers[0].resources.limits}{"\tstatus="}{.status.phase}{"\n"}{end}' 2>&1 || true
   fi
   echo "--- Raw wrk Output ---"
 } > "$REPORT_FILE"
@@ -272,7 +272,7 @@ if [ "$IN_CLUSTER" -eq 1 ]; then
     kubectl delete pod "$POD_NAME" --ignore-not-found >/dev/null 2>&1 || true
     OVERRIDES="{\"spec\":{\"containers\":[{\"name\":\"${POD_NAME}\",\"image\":\"williamyeh/wrk\",\"args\":[\"-t${THREADS}\",\"-c${CONNECTIONS}\",\"-d${DURATION}\",\"-s\",\"/scripts/test_predict.lua\",\"--latency\",\"${WRK_URL}\"],\"volumeMounts\":[{\"name\":\"lua\",\"mountPath\":\"/scripts\"}]}],\"volumes\":[{\"name\":\"lua\",\"configMap\":{\"name\":\"${CM_NAME}\"}}]}}"
     kubectl run "$POD_NAME" --rm -i --restart=Never --image=williamyeh/wrk \
-      --labels="app=diabetes-clinical-api" --overrides="$OVERRIDES" | tee "$TMP_OUTPUT" | tee -a "$REPORT_FILE"
+      --labels="app=diabetes-patient-api" --overrides="$OVERRIDES" | tee "$TMP_OUTPUT" | tee -a "$REPORT_FILE"
 elif command -v wrk >/dev/null 2>&1; then
     wrk -t"$THREADS" -c"$CONNECTIONS" -d"$DURATION" -s "$LUA_SCRIPT" --latency "$WRK_URL" | tee "$TMP_OUTPUT" | tee -a "$REPORT_FILE"
 else

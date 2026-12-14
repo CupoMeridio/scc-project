@@ -33,7 +33,8 @@ pytestmark = pytest.mark.skipif(
 
 ROLES = (
     "saas_iam",
-    "saas_clinical",
+    "saas_patient",
+    "saas_doctor",
     "saas_manager",
     "saas_ingest",
     "saas_worker",
@@ -161,7 +162,7 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
     wrk_engine0 = _role_engine(_with_role(PG_ADMIN_URL, "saas_worker", role_pws["saas_worker"], dbname))
     agg_engine0 = _role_engine(_with_role(PG_ADMIN_URL, "saas_aggregator", role_pws["saas_aggregator"], dbname))
     mgr_engine0 = _role_engine(mgr_url)
-    clin_engine0 = _role_engine(_with_role(PG_ADMIN_URL, "saas_clinical", role_pws["saas_clinical"], dbname))
+    clin_engine0 = _role_engine(_with_role(PG_ADMIN_URL, "saas_doctor", role_pws["saas_doctor"], dbname))
     try:
         with mig_engine0.connect() as conn:
             kinds = dict(conn.execute(text(
@@ -207,20 +208,46 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
         for eng in (mig_engine0, wrk_engine0, agg_engine0, mgr_engine0, clin_engine0):
             eng.dispose()
 
-    # 2. saas_clinical: accede al dominio clinico, ZERO accesso a users / revoked_tokens / devices.
-    clin_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_clinical", role_pws["saas_clinical"], dbname))
+    # 2a. saas_doctor: pazienti, diete, flag e interventi; ZERO users / revoked_tokens / devices
+    #     e nessun inserimento di pasti (le previsioni nascono solo dal servizio paziente).
+    clin_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_doctor", role_pws["saas_doctor"], dbname))
     try:
         with clin_engine.connect() as conn:
             assert conn.execute(text("SELECT count(*) FROM patients")).scalar_one() >= 1
+            assert conn.execute(text("SELECT full_name FROM patients LIMIT 1")).scalar_one()
             assert conn.execute(text("SELECT count(*) FROM doctor_profiles")).scalar_one() >= 2
         for forbidden in (
             "SELECT count(*) FROM users",
             "SELECT count(*) FROM revoked_tokens",
             "SELECT count(*) FROM devices",
+            "INSERT INTO meals_predictions (patient_id, carbs_g) SELECT id, 1 FROM patients WHERE false",
+            "UPDATE meals_predictions SET carbs_g = 0 WHERE false",
+            "UPDATE patients SET doctor_id = doctor_id WHERE false",
         ):
             _assert_denied(clin_engine, forbidden)
     finally:
         clin_engine.dispose()
+
+    # 2b. saas_patient: profilo senza nome ed email, campioni e pasti; può solo inserire pasti.
+    pat_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_patient", role_pws["saas_patient"], dbname))
+    try:
+        with pat_engine.connect() as conn:
+            assert conn.execute(text("SELECT patient_code, diet_carb_limit_g FROM patients LIMIT 1")).first()
+            assert conn.execute(text("SELECT full_name FROM doctor_profiles LIMIT 1")).scalar_one()
+            assert conn.execute(text("SELECT count(*) FROM cgm_readings")).scalar_one() >= 0
+        for forbidden in (
+            "SELECT full_name FROM patients LIMIT 1",
+            "SELECT email FROM patients LIMIT 1",
+            "SELECT email FROM doctor_profiles LIMIT 1",
+            "SELECT count(*) FROM users",
+            "SELECT count(*) FROM interventions",
+            "SELECT action FROM audit_logs LIMIT 1",
+            "UPDATE patients SET diet_carb_limit_g = 1 WHERE false",
+            "UPDATE meals_predictions SET flag_reviewed_at = now() WHERE false",
+        ):
+            _assert_denied(pat_engine, forbidden)
+    finally:
+        pat_engine.dispose()
 
     # 3. saas_iam: gestisce users/revoked_tokens e solo patient_code da patients; zero PII clinica.
     iam_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_iam", role_pws["saas_iam"], dbname))
@@ -294,7 +321,7 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
 
     # 6. Trigger append-only su audit_logs + blocco DROP TRIGGER dai ruoli applicativi
     mig_engine = _role_engine(migrator_url)
-    clin_engine2 = _role_engine(_with_role(PG_ADMIN_URL, "saas_clinical", role_pws["saas_clinical"], dbname))
+    clin_engine2 = _role_engine(_with_role(PG_ADMIN_URL, "saas_doctor", role_pws["saas_doctor"], dbname))
     try:
         for stmt in (
             "UPDATE audit_logs SET action='TAMPERED'",

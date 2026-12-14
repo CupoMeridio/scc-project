@@ -1,7 +1,7 @@
 """
 FILE: saas_app/iam_client.py
 RUOLO: Modello in-memory dell'identità verificata dal JWT EdDSA e client di provisioning
-       pazienti in due passi (SOLO clinical -> iam con token dedicato IAM_PROVISION_TOKEN).
+       pazienti in due passi (SOLO servizio medico -> iam con token dedicato IAM_PROVISION_TOKEN).
 
 Nessun servizio verifica i token chiamando IAM via HTTP ad ogni richiesta, e `manager`
 non possiede alcuna credenziale né percorso di rete verso la Identity Zone (V1).

@@ -1973,3 +1973,40 @@ def test_retention_keeps_test_account_data_only_two_days(saas_env):
         assert db.query(CgmReading).filter(CgmReading.patient_id == test_id).count() == 0
         assert db.query(CgmReading).filter(CgmReading.patient_id == real_id,
                                            CgmReading.recorded_at == old).count() == 1
+
+
+def test_patient_service_never_reads_patient_identity_columns(saas_env):
+    """
+    Il ruolo saas_patient non può leggere nome ed email dei pazienti: nessuna query servita
+    dalle route del paziente (anche dopo un commit, quando l'ORM ricaricherebbe gli oggetti)
+    deve toccare quelle colonne. SQLite non ha permessi per colonna, quindi li simula un hook.
+    """
+    from sqlalchemy import event
+
+    app, _, _, _ = saas_env
+    p_client = _login_client(app, "patient_591", "TestPatient-2026!")
+    assert p_client.post(
+        "/api/auth/change-password",
+        json={"old_password": "TestPatient-2026!", "new_password": "Paziente591Nuova!"},
+    ).status_code == 200
+
+    forbidden = ("patients.full_name", "patients.email", "doctor_profiles.email")
+    seen: list[str] = []
+
+    def _deny_identity_columns(conn, cursor, statement, parameters, context, executemany):
+        lowered = statement.lower()
+        if any(col in lowered for col in forbidden):
+            seen.append(statement)
+            raise PermissionError("permission denied for table patients")
+
+    event.listen(saas_db.engine, "before_cursor_execute", _deny_identity_columns)
+    try:
+        summary = p_client.get("/api/patient/summary")
+        assert summary.status_code == 200, summary.text
+        assert "full_name" not in summary.json()
+        assert summary.json()["doctor_name"]
+        assert p_client.post("/api/patient/meals", json={"carbs_g": 20.0}).status_code == 200
+        assert p_client.get("/api/patient/history?range=week").status_code == 200
+    finally:
+        event.remove(saas_db.engine, "before_cursor_execute", _deny_identity_columns)
+    assert seen == []

@@ -96,7 +96,7 @@ test-pg:
 	    $(PYTEST) tests/pg/ -v'
 
 # 4. COMPILAZIONE DOCKER: Compilazione delle immagini multi-stage non-root (UID 10001 / 101).
-# Una sola immagine (Dockerfile.saas) serve IAM, Clinical, Manager, Ingest, Worker, ModelRepo e Seed:
+# Una sola immagine (Dockerfile.saas) serve IAM, paziente, medico, Manager, Ingest, Worker, ModelRepo e Seed:
 # ciascuno differisce solo per SERVICE_MODE o comando di avvio nei manifest (P7).
 # Dockerfile.trainer isola PyTorch CPU + ONNX nella sola Training Zone.
 # DOCKER_BUILD_FLAGS vuoto per default: la cache Docker viene riusata. Con la base pinnata per
@@ -206,7 +206,8 @@ seed-demo:
 	else \
 	  echo "[!] Nessuna chiave dispositivo nei log del Job (DB già popolato?):"; \
 	  echo "    le chiavi esistenti non sono recuperabili (in DB resta solo l'hash SHA-256)."; \
-	  echo "    Rigenerane una con: kubectl exec deployment/diabetes-clinical-api -- python3 -m saas_app.device_cli create --patient <CODICE>"; \
+	  echo "    Rigenerane una con 'python3 -m saas_app.device_cli create --patient <CODICE>' eseguito con il ruolo"; \
+	  echo "    saas_migrator (MIGRATOR_DATABASE_URL del Secret migrator-secrets, come il Job di seed)."; \
 	fi; \
 	echo "[✓] Credenziali demo appena generate (non sono nel repository):"; \
 	echo "  pazienti: $$DEMO_PATIENT_PASSWORD"; \
@@ -338,7 +339,7 @@ model-rollback:
 
 # 11. OSSERVABILITÀ DEI LOG:
 logs:
-	kubectl logs -l 'app in (diabetes-forecasting-api,diabetes-iam-api,diabetes-clinical-api,diabetes-manager-api,diabetes-ingest-api,diabetes-ingestion-worker,diabetes-model-repo,diabetes-frontend)' -f --max-log-requests=20
+	kubectl logs -l 'app in (diabetes-forecasting-api,diabetes-iam-api,diabetes-patient-api,diabetes-doctor-api,diabetes-manager-api,diabetes-ingest-api,diabetes-ingestion-worker,diabetes-model-repo,diabetes-frontend)' -f --max-log-requests=20
 
 # 11. AVVIO/ARRESTO/PULIZIA DEL CLUSTER:
 # Avvia manualmente i container nodo KinD esistenti (nessun avvio automatico al boot del PC).
@@ -355,7 +356,7 @@ cluster-start:
 	  kubectl wait --for=condition=Ready nodes --all --timeout=120s; \
 	  kubectl wait --namespace nginx-ingress --for=condition=ready pod --selector=app.kubernetes.io/name=nginx-ingress --timeout=120s; \
 	  kubectl wait --for=condition=Ready cluster/diabetes-pg --timeout=180s; \
-	  kubectl wait --for=condition=Available deployment/diabetes-redis-queue deployment/diabetes-redis-identity deployment/diabetes-model-repo deployment/diabetes-forecasting-api deployment/diabetes-iam-api deployment/diabetes-clinical-api deployment/diabetes-manager-api deployment/diabetes-ingest-api deployment/diabetes-ingestion-worker deployment/diabetes-frontend --timeout=180s; \
+	  kubectl wait --for=condition=Available deployment/diabetes-redis-queue deployment/diabetes-redis-identity deployment/diabetes-model-repo deployment/diabetes-forecasting-api deployment/diabetes-iam-api deployment/diabetes-patient-api deployment/diabetes-doctor-api deployment/diabetes-manager-api deployment/diabetes-ingest-api deployment/diabetes-ingestion-worker deployment/diabetes-frontend --timeout=180s; \
 	  echo "[✓] Cluster '\''$(CLUSTER_NAME)'\'' avviato e pronto (tutti i servizi Ready)."'
 
 # Ferma i container nodo KinD senza eliminare dati, PVC o segreti (disabilita restart automatico al boot).

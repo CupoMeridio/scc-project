@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # FILE: scripts/verify_db_roles.sh
-# RUOLO: Prova assertiva (V3) dei 6 ruoli DB minimi e trigger append-only su PostgreSQL HA reale.
+# RUOLO: Prova assertiva (V3) dei ruoli DB minimi (uno per servizio) e trigger append-only su PostgreSQL HA reale.
 #        Esce con codice != 0 se un permesso o un trigger è rotto; salva output grezzo in docs/audit_reports/.
 
 set -euo pipefail
@@ -20,7 +20,8 @@ say() { printf '%s\n' "$*" | tee -a "$REPORT"; }
 } > "$REPORT"
 
 PG_IAM=$(kubectl get secret -n "$NAMESPACE" pg-role-iam -o jsonpath='{.data.password}' | base64 -d)
-PG_CLIN=$(kubectl get secret -n "$NAMESPACE" pg-role-clinical -o jsonpath='{.data.password}' | base64 -d)
+PG_PAT=$(kubectl get secret -n "$NAMESPACE" pg-role-patient -o jsonpath='{.data.password}' | base64 -d)
+PG_DOC=$(kubectl get secret -n "$NAMESPACE" pg-role-doctor -o jsonpath='{.data.password}' | base64 -d)
 PG_MGR=$(kubectl get secret -n "$NAMESPACE" pg-role-manager -o jsonpath='{.data.password}' | base64 -d)
 PG_ING=$(kubectl get secret -n "$NAMESPACE" pg-role-ingest -o jsonpath='{.data.password}' | base64 -d)
 PG_WRK=$(kubectl get secret -n "$NAMESPACE" pg-role-worker -o jsonpath='{.data.password}' | base64 -d)
@@ -28,12 +29,15 @@ PG_TRN=$(kubectl get secret -n "$NAMESPACE" pg-role-trainer -o jsonpath='{.data.
 PG_AGG=$(kubectl get secret -n "$NAMESPACE" pg-role-aggregator -o jsonpath='{.data.password}' | base64 -d)
 PG_RET=$(kubectl get secret -n "$NAMESPACE" pg-role-retention -o jsonpath='{.data.password}' | base64 -d)
 PG_SLA=$(kubectl get secret -n "$NAMESPACE" pg-role-sla -o jsonpath='{.data.password}' | base64 -d)
+# I controlli girano sul primario: su una replica le scritture fallirebbero per la sola
+# lettura e un DENY risulterebbe superato senza merito.
+PG_PRIMARY=$(kubectl get cluster diabetes-pg -n "$NAMESPACE" -o jsonpath='{.status.currentPrimary}')
 PG_MIG=$(kubectl get secret -n "$NAMESPACE" migrator-secrets -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
 
 expect_ok() {
   local role="$1" pw="$2" sql="$3"
   local out
-  if out=$(kubectl exec -n "$NAMESPACE" diabetes-pg-1 -c postgres -- \
+  if out=$(kubectl exec -n "$NAMESPACE" "$PG_PRIMARY" -c postgres -- \
     env PGPASSWORD="$pw" psql -h 127.0.0.1 -U "$role" -d diabetes_saas -At -c "$sql" 2>&1); then
     say "[OK]   ALLOW ${role}: ${sql} -> ${out}"
   else
@@ -45,7 +49,7 @@ expect_ok() {
 expect_deny() {
   local role="$1" pw="$2" sql="$3"
   local out
-  if out=$(kubectl exec -n "$NAMESPACE" diabetes-pg-1 -c postgres -- \
+  if out=$(kubectl exec -n "$NAMESPACE" "$PG_PRIMARY" -c postgres -- \
     env PGPASSWORD="$pw" psql -h 127.0.0.1 -U "$role" -d diabetes_saas -At -c "$sql" 2>&1); then
     say "[FAIL] EXPECTED DENY ${role}: ${sql} -> ${out}"
     exit 1
@@ -63,13 +67,42 @@ expect_deny saas_manager "$PG_MGR" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_man
 expect_ok saas_manager "$PG_MGR" "SELECT generated_at FROM v_manager_overview;"
 expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM v_training_cgm_series;"
 
-expect_ok saas_clinical "$PG_CLIN" "SELECT count(*) FROM patients;"
-expect_ok saas_clinical "$PG_CLIN" "SELECT count(*) FROM doctor_profiles;"
-expect_deny saas_clinical "$PG_CLIN" "SELECT count(*) FROM users;"
-expect_deny saas_clinical "$PG_CLIN" "SELECT count(*) FROM revoked_tokens;"
-expect_deny saas_clinical "$PG_CLIN" "SELECT count(*) FROM refresh_tokens;"
+# Servizio medico: pazienti (con nome ed email), diete, flag e interventi; nessun pasto inserito.
+expect_ok saas_doctor "$PG_DOC" "SELECT count(*) FROM patients;"
+expect_ok saas_doctor "$PG_DOC" "SELECT count(full_name) FROM patients;"
+expect_ok saas_doctor "$PG_DOC" "SELECT count(*) FROM doctor_profiles;"
+expect_ok saas_doctor "$PG_DOC" "SELECT count(*) FROM interventions;"
+expect_deny saas_doctor "$PG_DOC" "SELECT count(*) FROM users;"
+expect_deny saas_doctor "$PG_DOC" "SELECT count(*) FROM revoked_tokens;"
+expect_deny saas_doctor "$PG_DOC" "SELECT count(*) FROM refresh_tokens;"
+expect_deny saas_doctor "$PG_DOC" "SELECT count(*) FROM devices;"
+expect_deny saas_doctor "$PG_DOC" "INSERT INTO meals_predictions (patient_id, carbs_g) SELECT id, 1 FROM patients WHERE false;"
+expect_deny saas_doctor "$PG_DOC" "UPDATE patients SET doctor_id = doctor_id WHERE false;"
 expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM refresh_tokens;"
-expect_deny saas_clinical "$PG_CLIN" "SELECT count(*) FROM devices;"
+
+# Servizio paziente: profilo senza nome ed email, campioni e pasti; può solo inserire pasti.
+expect_ok saas_patient "$PG_PAT" "SELECT count(patient_code) FROM patients;"
+expect_ok saas_patient "$PG_PAT" "SELECT count(full_name) FROM doctor_profiles;"
+expect_ok saas_patient "$PG_PAT" "SELECT count(*) FROM cgm_readings;"
+expect_ok saas_patient "$PG_PAT" "SELECT count(*) FROM meals_predictions;"
+expect_deny saas_patient "$PG_PAT" "SELECT count(full_name) FROM patients;"
+expect_deny saas_patient "$PG_PAT" "SELECT count(email) FROM patients;"
+expect_deny saas_patient "$PG_PAT" "SELECT count(email) FROM doctor_profiles;"
+expect_deny saas_patient "$PG_PAT" "SELECT count(*) FROM users;"
+expect_deny saas_patient "$PG_PAT" "SELECT count(*) FROM interventions;"
+expect_deny saas_patient "$PG_PAT" "SELECT count(*) FROM devices;"
+expect_deny saas_patient "$PG_PAT" "UPDATE patients SET diet_carb_limit_g = 1 WHERE false;"
+expect_deny saas_patient "$PG_PAT" "UPDATE meals_predictions SET flag_reviewed_at = now() WHERE false;"
+
+# Il ruolo del servizio unico precedente non esiste più (CloudNativePG, ensure: absent).
+ROLE_GONE=$(kubectl exec -n "$NAMESPACE" "$PG_PRIMARY" -c postgres -- \
+  psql -U postgres -d diabetes_saas -Atc "SELECT count(*) FROM pg_roles WHERE rolname='saas_clinical';" 2>/dev/null || echo "?")
+if [ "$ROLE_GONE" = "0" ]; then
+  say "[OK]   saas_clinical rimosso"
+else
+  say "[FAIL] saas_clinical ancora presente (count=${ROLE_GONE})"
+  exit 1
+fi
 
 expect_ok saas_iam "$PG_IAM" "SELECT count(*) FROM users;"
 expect_ok saas_iam "$PG_IAM" "SELECT count(token_hash) FROM refresh_tokens;"
@@ -136,10 +169,10 @@ expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM v_training_forecasts;"
 expect_deny saas_trainer "$PG_TRN" "SELECT count(*) FROM users;"
 expect_deny saas_trainer "$PG_TRN" "SELECT count(*) FROM patients;"
 
-expect_deny saas_clinical "$PG_CLIN" "UPDATE audit_logs SET action='TAMPER';"
-expect_deny saas_clinical "$PG_CLIN" "DELETE FROM audit_logs;"
-expect_deny saas_clinical "$PG_CLIN" "TRUNCATE TABLE audit_logs;"
-expect_deny saas_clinical "$PG_CLIN" "DROP TRIGGER audit_log_no_modification ON audit_logs;"
+expect_deny saas_doctor "$PG_DOC" "UPDATE audit_logs SET action='TAMPER';"
+expect_deny saas_doctor "$PG_DOC" "DELETE FROM audit_logs;"
+expect_deny saas_patient "$PG_PAT" "TRUNCATE TABLE audit_logs;"
+expect_deny saas_patient "$PG_PAT" "DROP TRIGGER audit_log_no_modification ON audit_logs;"
 expect_deny saas_migrator "$PG_MIG" "DELETE FROM audit_logs;"
 
-say "[✓] Tutti i controlli sui 6 ruoli DB e sul trigger append-only sono passati. Report: $REPORT"
+say "[✓] Tutti i controlli sui ruoli DB e sul trigger append-only sono passati. Report: $REPORT"

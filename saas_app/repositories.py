@@ -3,7 +3,7 @@ FILE: saas_app/repositories.py
 RUOLO: Layer di accesso ai dati (Repository pattern) per isolare le query SQLAlchemy dai router.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -54,12 +54,43 @@ def get_patient_code_by_user_id(db: Session, user_id: int) -> Optional[str]:
     return db.execute(select(Patient.patient_code).where(Patient.user_id == user_id)).scalar_one_or_none()
 
 
-def get_doctor_profile(db: Session, user_id: int) -> Optional[DoctorProfile]:
-    return db.execute(select(DoctorProfile).where(DoctorProfile.user_id == user_id)).scalar_one_or_none()
+def get_doctor_name(db: Session, user_id: int) -> Optional[str]:
+    """Solo il nome del medico: il servizio paziente non legge gli altri dati dei medici."""
+    return db.execute(select(DoctorProfile.full_name).where(DoctorProfile.user_id == user_id)).scalar_one_or_none()
 
 
 def get_patient_by_user_id(db: Session, user_id: int) -> Optional[Patient]:
     return db.execute(select(Patient).where(Patient.user_id == user_id)).scalar_one_or_none()
+
+
+@dataclass(frozen=True)
+class PatientProfile:
+    """
+    Profilo del paziente per il servizio paziente: senza nome ed email, colonne che il suo ruolo
+    del database non può leggere (un servizio paziente compromesso non risale alle identità).
+    È una copia in sola lettura, non un oggetto ORM: dopo un commit SQLAlchemy ricaricherebbe
+    l'oggetto con tutte le colonne, comprese quelle negate al ruolo.
+    """
+
+    id: int
+    user_id: int
+    doctor_id: int
+    patient_code: str
+    diet_carb_limit_g: float
+    target_min_mmol: float
+    target_max_mmol: float
+    consent_given_at: Optional[datetime]
+    consent_withdrawn_at: Optional[datetime]
+
+    has_consent = Patient.has_consent
+
+
+_PROFILE_COLUMNS = tuple(getattr(Patient, f.name) for f in fields(PatientProfile))
+
+
+def get_own_patient_profile(db: Session, user_id: int) -> Optional[PatientProfile]:
+    row = db.execute(select(*_PROFILE_COLUMNS).where(Patient.user_id == user_id)).first()
+    return PatientProfile(*row) if row is not None else None
 
 
 def get_patient_by_id(db: Session, patient_id: int) -> Optional[Patient]:

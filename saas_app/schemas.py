@@ -128,7 +128,6 @@ class MealHistoryItem(BaseModel):
 
 class PatientSummaryResponse(BaseModel):
     patient_code: str
-    full_name: str
     doctor_name: str
     diet_carb_limit_g: float
     target_min_mmol: float

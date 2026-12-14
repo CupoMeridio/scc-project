@@ -1,15 +1,16 @@
-# FILE: k8s/clinical-deployment.yaml
-# RUOLO: Application Zone — Paziente e Diabetologo (ruolo DB: saas_clinical).
-#        Verifica JWT EdDSA in locale + revoca Redis RO (ACL); chiama IAM SOLO per
-#        provisioning 2-step pazienti tramite IAM_PROVISION_TOKEN su HTTPS interno (V1).
+# FILE: k8s/patient-deployment.yaml
+# RUOLO: Application Zone — servizio paziente (ruolo DB: saas_patient): pasti, esiti,
+#        storico. Verifica i JWT EdDSA in locale + revoche sull'identity store (ACL sola
+#        lettura); chiama il servizio di previsione. Non legge nome ed email dei pazienti
+#        e non può registrare pazienti né cambiare diete (servizio medico).
 
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: diabetes-clinical-api
+  name: diabetes-patient-api
   namespace: default
   labels:
-    app: diabetes-clinical-api
+    app: diabetes-patient-api
     zone: application
 spec:
   replicas: 2
@@ -20,11 +21,11 @@ spec:
       maxUnavailable: 0
   selector:
     matchLabels:
-      app: diabetes-clinical-api
+      app: diabetes-patient-api
   template:
     metadata:
       labels:
-        app: diabetes-clinical-api
+        app: diabetes-patient-api
         zone: application
     spec:
       automountServiceAccountToken: false
@@ -40,7 +41,7 @@ spec:
             - pod-template-hash
           labelSelector:
             matchLabels:
-              app: diabetes-clinical-api
+              app: diabetes-patient-api
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -49,7 +50,7 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: clinical-api
+        - name: patient-api
           image: diabetes-saas-api:1.0.0
           imagePullPolicy: IfNotPresent
           command:
@@ -76,13 +77,9 @@ spec:
             - name: SAAS_ENV
               value: "production"
             - name: SERVICE_MODE
-              value: "clinical"
+              value: "patient"
             - name: JWT_EXPIRE_MINUTES
               value: "15"
-            - name: IAM_INTERNAL_URL
-              value: "https://diabetes-iam-service"
-            - name: IAM_CA_CERT_PATH
-              value: "/etc/internal-ca/ca.crt"
             - name: ML_SERVICE_URL
               value: "https://diabetes-forecasting-service"
             - name: ML_CA_CERT_PATH
@@ -97,22 +94,17 @@ spec:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: clinical-secrets
+                  name: patient-secrets
                   key: DATABASE_URL
-            - name: IAM_PROVISION_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: clinical-secrets
-                  key: IAM_PROVISION_TOKEN
             - name: REDIS_REVOCATION_URL
               valueFrom:
                 secretKeyRef:
-                  name: clinical-secrets
+                  name: patient-secrets
                   key: REDIS_REVOCATION_URL
             - name: REDIS_RATELIMIT_URL
               valueFrom:
                 secretKeyRef:
-                  name: clinical-secrets
+                  name: patient-secrets
                   key: REDIS_RATELIMIT_URL
           securityContext:
             allowPrivilegeEscalation: false
@@ -170,7 +162,7 @@ spec:
           emptyDir: {}
         - name: internal-tls
           secret:
-            secretName: clinical-internal-tls
+            secretName: patient-internal-tls
         - name: internal-ca
           configMap:
             name: internal-ca
@@ -184,15 +176,15 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: diabetes-clinical-service
+  name: diabetes-patient-service
   namespace: default
   labels:
-    app: diabetes-clinical-api
+    app: diabetes-patient-api
     zone: application
 spec:
   type: ClusterIP
   selector:
-    app: diabetes-clinical-api
+    app: diabetes-patient-api
   ports:
     - name: https
       port: 443
@@ -202,10 +194,10 @@ spec:
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: diabetes-clinical-pdb
+  name: diabetes-patient-pdb
   namespace: default
 spec:
   minAvailable: 1
   selector:
     matchLabels:
-      app: diabetes-clinical-api
+      app: diabetes-patient-api

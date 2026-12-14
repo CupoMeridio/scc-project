@@ -174,7 +174,8 @@ issue_internal_cert() {
 }
 
 issue_internal_cert "iam-internal-tls" "diabetes-iam-service" "DNS:diabetes-iam-service,DNS:diabetes-iam-service.default.svc,DNS:localhost,IP:127.0.0.1"
-issue_internal_cert "clinical-internal-tls" "diabetes-clinical-service" "DNS:diabetes-clinical-service,DNS:diabetes-clinical-service.default.svc,DNS:localhost,IP:127.0.0.1"
+issue_internal_cert "patient-internal-tls" "diabetes-patient-service" "DNS:diabetes-patient-service,DNS:diabetes-patient-service.default.svc,DNS:localhost,IP:127.0.0.1"
+issue_internal_cert "doctor-internal-tls" "diabetes-doctor-service" "DNS:diabetes-doctor-service,DNS:diabetes-doctor-service.default.svc,DNS:localhost,IP:127.0.0.1"
 issue_internal_cert "manager-internal-tls" "diabetes-manager-service" "DNS:diabetes-manager-service,DNS:diabetes-manager-service.default.svc,DNS:localhost,IP:127.0.0.1"
 issue_internal_cert "ingest-internal-tls" "diabetes-ingest-service" "DNS:diabetes-ingest-service,DNS:diabetes-ingest-service.default.svc,DNS:localhost,IP:127.0.0.1"
 issue_internal_cert "ml-internal-tls" "diabetes-forecasting-service" "DNS:diabetes-forecasting-service,DNS:diabetes-forecasting-service.default.svc,DNS:diabetes-forecasting-headless,DNS:diabetes-forecasting-headless.default.svc,DNS:localhost,IP:127.0.0.1"
@@ -182,14 +183,15 @@ issue_internal_cert "model-repo-internal-tls" "diabetes-model-repo" "DNS:diabete
 issue_internal_cert "redis-queue-tls" "redis-queue" "DNS:redis-queue,DNS:redis-queue.default.svc,DNS:localhost,IP:127.0.0.1"
 issue_internal_cert "redis-identity-tls" "redis-identity" "DNS:redis-identity,DNS:redis-identity.default.svc,DNS:localhost,IP:127.0.0.1"
 rm -rf "$TMP_TLS_DIR"
-echo "[✓] Certificati TLS interni verificati (CA + 7 servizi)."
+echo "[✓] Certificati TLS interni verificati (CA + 8 servizi)."
 
 # Password, token e chiavi: riletti dai Secret esistenti, generati solo alla prima installazione.
 # Rigenerarli invaliderebbe i token dei dispositivi, le firme dei modelli pubblicati e
 # l'accesso del database ai ruoli gia' creati.
 PG_PASS=$(secret_field saas-pg-auth password);             PG_PASS=${PG_PASS:-$(openssl rand -hex 16)}
 IAM_PW=$(secret_field pg-role-iam password);               IAM_PW=${IAM_PW:-$(openssl rand -hex 16)}
-CLINICAL_PW=$(secret_field pg-role-clinical password);     CLINICAL_PW=${CLINICAL_PW:-$(openssl rand -hex 16)}
+PATIENT_PW=$(secret_field pg-role-patient password);       PATIENT_PW=${PATIENT_PW:-$(openssl rand -hex 16)}
+DOCTOR_PW=$(secret_field pg-role-doctor password);         DOCTOR_PW=${DOCTOR_PW:-$(openssl rand -hex 16)}
 MANAGER_PW=$(secret_field pg-role-manager password);       MANAGER_PW=${MANAGER_PW:-$(openssl rand -hex 16)}
 INGEST_PW=$(secret_field pg-role-ingest password);         INGEST_PW=${INGEST_PW:-$(openssl rand -hex 16)}
 WORKER_PW=$(secret_field pg-role-worker password);         WORKER_PW=${WORKER_PW:-$(openssl rand -hex 16)}
@@ -276,7 +278,8 @@ create_pg_role_secret() {
   kubectl label secret "$1" cnpg.io/reload=true --overwrite >/dev/null
 }
 create_pg_role_secret pg-role-iam saas_iam "$IAM_PW"
-create_pg_role_secret pg-role-clinical saas_clinical "$CLINICAL_PW"
+create_pg_role_secret pg-role-patient saas_patient "$PATIENT_PW"
+create_pg_role_secret pg-role-doctor saas_doctor "$DOCTOR_PW"
 create_pg_role_secret pg-role-manager saas_manager "$MANAGER_PW"
 create_pg_role_secret pg-role-ingest saas_ingest "$INGEST_PW"
 create_pg_role_secret pg-role-worker saas_worker "$WORKER_PW"
@@ -321,8 +324,12 @@ ensure_secret iam-secrets generic \
 ensure_secret iam-totp-key generic \
   --from-literal=TOTP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
 
-ensure_secret clinical-secrets generic \
-  --from-literal=DATABASE_URL="$(pg_url saas_clinical "$CLINICAL_PW")" \
+# Il servizio paziente non registra pazienti: nessun token di provisioning.
+ensure_secret patient-secrets generic \
+  --from-literal=DATABASE_URL="$(pg_url saas_patient "$PATIENT_PW")"
+
+ensure_secret doctor-secrets generic \
+  --from-literal=DATABASE_URL="$(pg_url saas_doctor "$DOCTOR_PW")" \
   --from-literal=IAM_PROVISION_TOKEN="$PROVISION_TOKEN"
 
 # manager-secrets NON possiede alcuna credenziale IAM (V1)
@@ -346,7 +353,7 @@ set_secret_value() {
 }
 redis_url() { echo "rediss://$1:$2@$3:6379/0"; }
 set_secret_value iam-secrets REDIS_URL "$(redis_url "" "$REDIS_PASS" redis-identity)"
-for s in clinical-secrets manager-secrets; do
+for s in patient-secrets doctor-secrets manager-secrets; do
   set_secret_value "$s" REDIS_REVOCATION_URL "$(redis_url revocation_ro "$REDIS_REV_PASS" redis-identity)"
   set_secret_value "$s" REDIS_RATELIMIT_URL "$(redis_url ratelimit_rw "$REDIS_RL_PASS" redis-identity)"
 done
@@ -383,20 +390,24 @@ kubectl apply -f k8s/postgres-ha.yaml
 apply_tagged k8s/pg-backup-cronjob.yaml
 echo "[+] Attesa che il cluster PostgreSQL HA 'diabetes-pg' (2 istanze + managed.roles) sia pronto..."
 kubectl wait --for=condition=Ready cluster/diabetes-pg --timeout=600s
-EXPECTED_ROLE_RV=$(kubectl get secret pg-role-sla -o jsonpath='{.metadata.resourceVersion}')
 kubectl annotate cluster diabetes-pg "scc.cluster/roles-sync=$(date -u +%Y%m%d%H%M%S)" --overwrite >/dev/null
-for _i in $(seq 1 30); do
-  CURRENT_ROLE_RV=$(kubectl get cluster diabetes-pg -o jsonpath='{.status.managedRolesStatus.passwordStatus.saas_sla.resourceVersion}' 2>/dev/null || true)
-  if [ "$CURRENT_ROLE_RV" = "$EXPECTED_ROLE_RV" ]; then
-    break
-  fi
-  sleep 1
-done
-if [ "${CURRENT_ROLE_RV:-}" != "$EXPECTED_ROLE_RV" ]; then
-  echo "[-] Timeout sincronizzazione managed.roles CNPG (atteso rv=${EXPECTED_ROLE_RV}, trovato=${CURRENT_ROLE_RV:-vuoto})." >&2
+# Le migrazioni concedono i permessi solo ai ruoli che esistono: si attende che CloudNativePG
+# abbia creato (o aggiornato) ogni ruolo con la password del suo Secret.
+wait_pg_role() {
+  local secret=$1 role=$2 expected current=""
+  expected=$(kubectl get secret "$secret" -o jsonpath='{.metadata.resourceVersion}')
+  for _i in $(seq 1 60); do
+    current=$(kubectl get cluster diabetes-pg -o jsonpath="{.status.managedRolesStatus.passwordStatus.${role}.resourceVersion}" 2>/dev/null || true)
+    [ "$current" = "$expected" ] && return 0
+    sleep 1
+  done
+  echo "[-] Timeout sincronizzazione managed.roles CNPG per ${role} (atteso rv=${expected}, trovato=${current:-vuoto})." >&2
   exit 1
-fi
-echo "[✓] Tutti i 9 ruoli PostgreSQL riconciliati da CloudNativePG (rv=${EXPECTED_ROLE_RV})."
+}
+wait_pg_role pg-role-patient saas_patient
+wait_pg_role pg-role-doctor saas_doctor
+wait_pg_role pg-role-sla saas_sla
+echo "[✓] Tutti i 10 ruoli PostgreSQL riconciliati da CloudNativePG."
 
 echo "[+] Step 6: Avvio Redis TLS, Model Repository TLS, firma baseline Ed25519 e migrazioni Alembic..."
 # Redis non ha volume: un riavvio svuota coda e identity store, quindi lo si riavvia
@@ -427,15 +438,19 @@ kill "$REPO_PF_PID" >/dev/null 2>&1 || true
 kubectl delete job diabetes-saas-seed --ignore-not-found >/dev/null 2>&1 || true
 apply_tagged k8s/seed-job.yaml
 kubectl wait --for=condition=complete job/diabetes-saas-seed --timeout=180s
+# Le migrazioni possono aver tolto i permessi a un ruolo in ensure: absent: una nuova
+# riconciliazione permette a CloudNativePG di eliminarlo subito.
+kubectl annotate cluster diabetes-pg "scc.cluster/roles-sync=$(date -u +%Y%m%d%H%M%S)-post-migration" --overwrite >/dev/null
 
-echo "[+] Step 7: Deploy microservizi per zona (ML+HPA, IAM, Clinical, Manager, Ingest, Worker, Frontend, Trainer CronJob, Ingress)..."
+echo "[+] Step 7: Deploy microservizi per zona (ML+HPA, IAM, paziente+HPA, medico, Manager, Ingest, Worker, Frontend, Trainer CronJob, Ingress)..."
 apply_tagged k8s/deployment.yaml
 kubectl apply -f k8s/service.yaml
 kubectl apply -f k8s/ml-headless-service.yaml
 kubectl apply -f k8s/pdb.yaml
 
 apply_tagged k8s/iam-deployment.yaml
-apply_tagged k8s/clinical-deployment.yaml
+apply_tagged k8s/patient-deployment.yaml
+apply_tagged k8s/doctor-deployment.yaml
 apply_tagged k8s/manager-deployment.yaml
 apply_tagged k8s/ingest-deployment.yaml
 apply_tagged k8s/ingestion-worker-deployment.yaml
@@ -453,18 +468,35 @@ apply_tagged k8s/sla-monitor.yaml
 # Permesso di rollout del trainer delle versioni precedenti: il job ora pubblica soltanto.
 kubectl delete role,rolebinding diabetes-trainer-ml-rollout --ignore-not-found >/dev/null
 kubectl apply -f k8s/ingress.yaml
+# A VirtualServer that NGINX rejects keeps the previous configuration, with the IPs of
+# pods that the rollout below removes: the deploy fails instead of leaving the gateway down.
+for _i in $(seq 1 30); do
+  VS_STATE=$(kubectl get virtualserver diabetes-gateway -o jsonpath='{.status.state}' 2>/dev/null || true)
+  [ "$VS_STATE" = "Valid" ] && break
+  sleep 2
+done
+if [ "$VS_STATE" != "Valid" ]; then
+  echo "[-] VirtualServer diabetes-gateway non valido: $(kubectl get virtualserver diabetes-gateway -o jsonpath='{.status.message}')" >&2
+  exit 1
+fi
 
-for dep in diabetes-forecasting-api diabetes-iam-api diabetes-clinical-api diabetes-manager-api diabetes-ingest-api diabetes-ingestion-worker diabetes-frontend diabetes-sla-monitor; do
+for dep in diabetes-forecasting-api diabetes-iam-api diabetes-patient-api diabetes-doctor-api diabetes-manager-api diabetes-ingest-api diabetes-ingestion-worker diabetes-frontend diabetes-sla-monitor; do
   kubectl rollout restart "deployment/${dep}"
 done
 
 kubectl rollout status deployment/diabetes-forecasting-api --timeout=180s
 kubectl rollout status deployment/diabetes-iam-api --timeout=120s
-kubectl rollout status deployment/diabetes-clinical-api --timeout=120s
+kubectl rollout status deployment/diabetes-patient-api --timeout=120s
+kubectl rollout status deployment/diabetes-doctor-api --timeout=120s
 kubectl rollout status deployment/diabetes-manager-api --timeout=120s
 kubectl rollout status deployment/diabetes-ingest-api --timeout=120s
 kubectl rollout status deployment/diabetes-ingestion-worker --timeout=120s
 kubectl rollout status deployment/diabetes-frontend --timeout=120s
+# Servizio unico paziente+medico delle versioni precedenti: il gateway ora usa i due servizi
+# separati e il ruolo saas_clinical viene eliminato da CloudNativePG (ensure: absent).
+kubectl delete deployment/diabetes-clinical-api service/diabetes-clinical-service pdb/diabetes-clinical-pdb \
+  hpa/diabetes-clinical-hpa networkpolicy/clinical-api-policy \
+  secret/clinical-secrets secret/clinical-internal-tls secret/pg-role-clinical --ignore-not-found >/dev/null
 
 echo "[✓] Deployment HA per zone con TLS end-to-end, EdDSA e HPA completato con successo!"
 kubectl get nodes -o wide

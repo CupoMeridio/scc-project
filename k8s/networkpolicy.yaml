@@ -25,7 +25,8 @@ spec:
         operator: In
         values:
           - diabetes-iam-api
-          - diabetes-clinical-api
+          - diabetes-patient-api
+          - diabetes-doctor-api
           - diabetes-manager-api
           - diabetes-ingest-api
           - diabetes-ingestion-worker
@@ -73,7 +74,7 @@ spec:
         - protocol: TCP
           port: 8080
 ---
-# Identity Zone: raggiungibile SOLO da Ingress (/api/auth) e da clinical (provisioning 2-step).
+# Identity Zone: raggiungibile SOLO da Ingress (/api/auth) e dal servizio medico (provisioning 2-step).
 # Il servizio manager NON può raggiungere IAM (V1).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -94,7 +95,7 @@ spec:
               kubernetes.io/metadata.name: nginx-ingress
         - podSelector:
             matchLabels:
-              app: diabetes-clinical-api
+              app: diabetes-doctor-api
       ports:
         - protocol: TCP
           port: 8001
@@ -114,16 +115,62 @@ spec:
         - protocol: TCP
           port: 6379
 ---
-# Application Zone — Paziente & Diabetologo: chiama IAM (solo provisioning), ML (/predict), PG e Redis revoca RO.
+# Application Zone — servizio paziente: chiama il modello (/predict), PostgreSQL e l'identity
+# store (revoche in sola lettura, contatori). ZERO IAM: non registra pazienti.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: clinical-api-policy
+  name: patient-api-policy
   namespace: default
 spec:
   podSelector:
     matchLabels:
-      app: diabetes-clinical-api
+      app: diabetes-patient-api
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nginx-ingress
+      ports:
+        - protocol: TCP
+          port: 8001
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: diabetes-forecasting-api
+      ports:
+        - protocol: TCP
+          port: 8000
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: diabetes-pg
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: diabetes-redis-identity
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+# Application Zone — servizio medico: chiama l'IAM (solo provisioning), PostgreSQL e l'identity
+# store. ZERO modello: non produce previsioni.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: doctor-api-policy
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      app: diabetes-doctor-api
   policyTypes:
     - Ingress
     - Egress
@@ -143,13 +190,6 @@ spec:
       ports:
         - protocol: TCP
           port: 8001
-    - to:
-        - podSelector:
-            matchLabels:
-              app: diabetes-forecasting-api
-      ports:
-        - protocol: TCP
-          port: 8000
     - to:
         - podSelector:
             matchLabels:
@@ -263,7 +303,7 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              app: diabetes-clinical-api
+              app: diabetes-patient-api
         - podSelector:
             matchLabels:
               app: diabetes-manager-api
@@ -331,7 +371,10 @@ spec:
               app: diabetes-iam-api
         - podSelector:
             matchLabels:
-              app: diabetes-clinical-api
+              app: diabetes-patient-api
+        - podSelector:
+            matchLabels:
+              app: diabetes-doctor-api
         - podSelector:
             matchLabels:
               app: diabetes-manager-api
@@ -554,7 +597,10 @@ spec:
               app: diabetes-iam-api
         - podSelector:
             matchLabels:
-              app: diabetes-clinical-api
+              app: diabetes-patient-api
+        - podSelector:
+            matchLabels:
+              app: diabetes-doctor-api
         - podSelector:
             matchLabels:
               app: diabetes-manager-api
@@ -696,14 +742,18 @@ spec:
       ports:
         - protocol: TCP
           port: 8001
-    # Clinical (HTTPS:443) — proxy API patient/doctor.
+    # Servizi paziente e medico (HTTPS:443).
     - to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: default
           podSelector:
-            matchLabels:
-              app: diabetes-clinical-api
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  - diabetes-patient-api
+                  - diabetes-doctor-api
       ports:
         - protocol: TCP
           port: 8001

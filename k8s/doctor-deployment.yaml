@@ -1,0 +1,208 @@
+# FILE: k8s/doctor-deployment.yaml
+# RUOLO: Application Zone — servizio medico (ruolo DB: saas_doctor): pazienti, andamenti,
+#        diete, interventi, registrazione. Verifica i JWT EdDSA in locale + revoche
+#        sull'identity store; chiama l'IAM SOLO per il provisioning in due passi dei
+#        pazienti (IAM_PROVISION_TOKEN su HTTPS interno). Non chiama il modello.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: diabetes-doctor-api
+  namespace: default
+  labels:
+    app: diabetes-doctor-api
+    zone: application
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: diabetes-doctor-api
+  template:
+    metadata:
+      labels:
+        app: diabetes-doctor-api
+        zone: application
+    spec:
+      automountServiceAccountToken: false
+      # Repliche distribuite sui due worker (al più una di differenza): ogni servizio ha una
+      # replica su ciascun worker. Un nodo guasto riceve un taint ed esce dal conteggio
+      # (nodeTaintsPolicy: Honor), così le repliche perse si ricreano sull'altro.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          matchLabelKeys:
+            - pod-template-hash
+          labelSelector:
+            matchLabels:
+              app: diabetes-doctor-api
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: doctor-api
+          image: diabetes-saas-api:1.0.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - uvicorn
+            - saas_app.main:app
+            - --host
+            - "0.0.0.0"
+            - --port
+            - "8001"
+            - --workers
+            - "2"
+            - --ssl-certfile
+            - /etc/internal-tls/tls.crt
+            - --ssl-keyfile
+            - /etc/internal-tls/tls.key
+          ports:
+            - containerPort: 8001
+              name: https
+          env:
+            - name: PORT
+              value: "8001"
+            - name: HOST
+              value: "0.0.0.0"
+            - name: SAAS_ENV
+              value: "production"
+            - name: SERVICE_MODE
+              value: "doctor"
+            - name: JWT_EXPIRE_MINUTES
+              value: "15"
+            - name: IAM_INTERNAL_URL
+              value: "https://diabetes-iam-service"
+            - name: IAM_CA_CERT_PATH
+              value: "/etc/internal-ca/ca.crt"
+            - name: REDIS_CA_CERT_PATH
+              value: "/etc/internal-ca/ca.crt"
+            - name: JWT_PUBLIC_KEY_PEM
+              valueFrom:
+                configMapKeyRef:
+                  name: iam-jwt-public
+                  key: JWT_PUBLIC_KEY_PEM
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: doctor-secrets
+                  key: DATABASE_URL
+            - name: IAM_PROVISION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: doctor-secrets
+                  key: IAM_PROVISION_TOKEN
+            - name: REDIS_REVOCATION_URL
+              valueFrom:
+                secretKeyRef:
+                  name: doctor-secrets
+                  key: REDIS_REVOCATION_URL
+            - name: REDIS_RATELIMIT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: doctor-secrets
+                  key: REDIS_RATELIMIT_URL
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp-volume
+              mountPath: /tmp
+            - name: internal-tls
+              mountPath: /etc/internal-tls
+              readOnly: true
+            - name: internal-ca
+              mountPath: /etc/internal-ca
+              readOnly: true
+            - name: pg-ca
+              mountPath: /etc/pg-ca
+              readOnly: true
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "192Mi"
+            limits:
+              cpu: "1000m"
+              memory: "512Mi"
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: 8001
+              scheme: HTTPS
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet:
+              path: /api/ready
+              port: 8001
+              scheme: HTTPS
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8001
+              scheme: HTTPS
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+      volumes:
+        - name: tmp-volume
+          emptyDir: {}
+        - name: internal-tls
+          secret:
+            secretName: doctor-internal-tls
+        - name: internal-ca
+          configMap:
+            name: internal-ca
+        - name: pg-ca
+          secret:
+            secretName: diabetes-pg-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: diabetes-doctor-service
+  namespace: default
+  labels:
+    app: diabetes-doctor-api
+    zone: application
+spec:
+  type: ClusterIP
+  selector:
+    app: diabetes-doctor-api
+  ports:
+    - name: https
+      port: 443
+      targetPort: 8001
+      protocol: TCP
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: diabetes-doctor-pdb
+  namespace: default
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: diabetes-doctor-api

@@ -2,11 +2,12 @@
 # FILE: scripts/verify_netpol.sh
 # RUOLO: Verifica ASSERTIVA dell'enforcement NetworkPolicy tra tutte le zone (arch.pdf):
 #   1. Pod non autorizzato (nessuna label): bloccato verso Redis, PG, ML, ModelRepo, IAM.
-#   2. Pod Application Clinical (`app=diabetes-clinical-api`): raggiunge IAM/PG/ML, bloccato da Redis/ModelRepo.
+#   2. Servizio paziente (`app=diabetes-patient-api`): raggiunge PG/ML/identity store, bloccato da IAM/ModelRepo/coda.
+#      Servizio medico (`app=diabetes-doctor-api`): raggiunge IAM/PG/identity store, bloccato da ML/ModelRepo/coda.
 #   3. Pod Application Manager (`app=diabetes-manager-api`): raggiunge IAM/PG/ML, bloccato da Redis/ModelRepo.
 #   4. Pod Training Zone (`app=diabetes-model-trainer`): raggiunge PG/ModelRepo, bloccato da Redis/IAM/ML.
 #   5. Gateway F5 NGINX Ingress (namespace nginx-ingress, label app.kubernetes.io/name=nginx-ingress):
-#      raggiunge frontend/IAM/Clinical/Manager, bloccato verso Ingest interno/Redis/PG.
+#      raggiunge frontend/IAM/paziente/medico/Manager/Ingest, bloccato verso Ingest interno/Redis/PG.
 #   - Rileva e verifica gli IP cablati per kube-apiserver + subnet kind.
 #   - NOTA hostNetwork: il controller F5 gira con hostNetwork:true (necessario in KinD per il
 #     port-mapping), quindi l'enforcement L3/L4 sul suo traffico reale può essere esentato dal CNI.
@@ -146,11 +147,19 @@ run_zone_probe() {
   fi
 }
 
-# Step 2: Clinical API -> accede IAM(provisioning)/PG/ML/identity store, bloccata da ModelRepo e coda
-run_zone_probe "np-test-clinical" "app=diabetes-clinical-api" \
-  "diabetes-iam-service:443 diabetes-pg-rw:5432 diabetes-forecasting-service:443 redis-identity:6379" \
-  "diabetes-model-repo:443 redis-queue:6379" \
-  "ZONE SUMMARY allow_ok=4 allow_fail=0 deny_ok=2 deny_fail=0"
+# Step 2: servizio paziente -> PG/ML/identity store; bloccato da IAM (non registra pazienti),
+# ModelRepo e coda.
+run_zone_probe "np-test-patient" "app=diabetes-patient-api" \
+  "diabetes-pg-rw:5432 diabetes-forecasting-service:443 redis-identity:6379" \
+  "diabetes-iam-service:443 diabetes-model-repo:443 redis-queue:6379" \
+  "ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0"
+
+# Step 2b: servizio medico -> IAM (provisioning)/PG/identity store; bloccato dal servizio di
+# previsione (non produce previsioni), da ModelRepo e coda.
+run_zone_probe "np-test-doctor" "app=diabetes-doctor-api" \
+  "diabetes-iam-service:443 diabetes-pg-rw:5432 redis-identity:6379" \
+  "diabetes-forecasting-service:443 diabetes-model-repo:443 redis-queue:6379" \
+  "ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0"
 
 # Step 3: Manager API -> accede PG/ML/Redis(revoca RO); BLOCCATA da IAM e ModelRepo (V1)
 run_zone_probe "np-test-manager" "app=diabetes-manager-api" \
@@ -180,9 +189,9 @@ if kubectl get namespace nginx-ingress >/dev/null 2>&1; then
   # La sonda gira nel namespace nginx-ingress: i Service vanno qualificati con .default,
   # altrimenti non si risolvono e i DENY risulterebbero "bloccati" senza merito.
   run_zone_probe "np-test-gateway" "app.kubernetes.io/name=nginx-ingress" \
-    "diabetes-frontend-service.default:80 diabetes-iam-service.default:443 diabetes-clinical-service.default:443 diabetes-manager-service.default:443 diabetes-ingest-service.default:443" \
+    "diabetes-frontend-service.default:80 diabetes-iam-service.default:443 diabetes-patient-service.default:443 diabetes-doctor-service.default:443 diabetes-manager-service.default:443 diabetes-ingest-service.default:443" \
     "redis-identity.default:6379 redis-queue.default:6379 diabetes-pg-rw.default:5432" \
-    "ZONE SUMMARY allow_ok=5 allow_fail=0 deny_ok=3 deny_fail=0" \
+    "ZONE SUMMARY allow_ok=6 allow_fail=0 deny_ok=3 deny_fail=0" \
     "nginx-ingress"
 else
   say "    [SKIP] namespace nginx-ingress assente: controller F5 non installato (gateway in fase di migrazione)."

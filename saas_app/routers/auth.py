@@ -397,7 +397,7 @@ def me(current_user: User = Depends(get_current_user), db: Session = Depends(get
 
 
 # -----------------------------------------------------------------------------
-# Endpoint interni di provisioning pazienti (SOLO clinical -> iam con X-Provision-Token)
+# Endpoint interni di provisioning pazienti (SOLO servizio medico -> iam con X-Provision-Token)
 # Zero lookup PII, zero endpoint DELETE su pazienti (creazione in due passi V1).
 # -----------------------------------------------------------------------------
 class _InternalProvisionPatientRequest(BaseModel):

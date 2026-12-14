@@ -33,7 +33,7 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from saas_app.config import saas_settings
+from saas_app.config import STATELESS_AUTH_MODES, saas_settings
 from saas_app.db import get_db
 from saas_app.iam_client import AuthenticatedUser
 from saas_app import repositories as repo
@@ -77,7 +77,7 @@ def _get_jwt_public_key():
 # Hash fittizio per mitigare timing attack su username inesistenti
 
 
-# Un client per URL: in IAM la scrittura usa REDIS_URL, in clinical/manager la lettura usa
+# Un client per URL: in IAM la scrittura usa REDIS_URL, nei servizi applicativi la lettura usa
 # REDIS_REVOCATION_URL (ACL di sola lettura). Un unico client condiviso userebbe per
 # entrambe le operazioni le credenziali della prima chiamata.
 _revocation_clients: Dict[str, redis.Redis] = {}
@@ -97,7 +97,7 @@ def _redis_kwargs() -> dict:
 
 
 def _get_revocation_redis(readonly: bool = True) -> Optional[redis.Redis]:
-    """Client Redis dedicato alla revoca (ACL sola lettura `revocation_ro` in clinical/manager)."""
+    """Client Redis dedicato alla revoca (ACL sola lettura `revocation_ro` nei servizi applicativi)."""
     url = (
         saas_settings.REDIS_REVOCATION_URL
         if readonly and saas_settings.REDIS_REVOCATION_URL
@@ -818,7 +818,7 @@ def decode_token_locally(raw_token: str, db: Optional[Session] = None) -> dict:
 
 
 def verify_stateless_principal(raw_token: str, request_path: str) -> AuthenticatedUser:
-    """Verifica autonoma nei pod clinical/manager: nessuna chiamata HTTP all'IAM (V1)."""
+    """Verifica autonoma nei servizi paziente, medico e manager: nessuna chiamata HTTP all'IAM (V1)."""
     payload = decode_token_locally(raw_token, db=None)
     must_change = bool(payload.get("mcp", False))
     _enforce_pending_steps(must_change, bool(payload.get("mfs", False)), request_path)
@@ -866,7 +866,7 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Autenticazione richiesta (RF01).",
         )
-    if saas_settings.SERVICE_MODE in ("clinical", "manager"):
+    if saas_settings.SERVICE_MODE in STATELESS_AUTH_MODES:
         principal = verify_stateless_principal(raw_token, request.url.path)
     else:
         principal = verify_local_user_from_token(raw_token, request.url.path, db)

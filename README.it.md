@@ -30,9 +30,11 @@ Browser / Utente (Paziente, Diabetologo, Center Manager)
 Ingress NGINX (Gateway: TLS, Rate Limiting, Path-Based Routing)
    ├── "/"                     ──▶ Frontend (2 repliche NGINX non-root, HTML/CSS/JS + Chart.js locale)
    ├── "/api/auth/*"           ──▶ IAM Zone (`diabetes-iam-api`, 2 repliche, ruolo `saas_iam`, firma Ed25519)
-   ├── "/api/patient|doctor/*" ──▶ Clinical Zone (`diabetes-clinical-api`, 2 repliche, ruolo `saas_clinical`)
+   ├── "/api/patient/*"        ──▶ Servizio paziente (`diabetes-patient-api`, 2–4 repliche con HPA, ruolo `saas_patient`, senza nomi ed email)
    │                                  ├──▶ Verifica locale JWT EdDSA + identity store `redis-identity` (`revocation_ro`, TLS)
    │                                  └──▶ ML Inference (`diabetes-forecasting-service`, 3–6 repliche via HPA, HTTPS)
+   ├── "/api/doctor/*"         ──▶ Servizio medico (`diabetes-doctor-api`, 2 repliche, ruolo `saas_doctor`)
+   │                                  └──▶ IAM solo per la registrazione dei pazienti in due passi (nessuna rotta verso il modello)
    └── "/api/manager/*"        ──▶ Manager Zone (`diabetes-manager-api`, 2 repliche, ruolo `saas_manager` su viste SQL)
 
 Solo Interni (NON esposti da Ingress):
@@ -322,11 +324,11 @@ scc-project/
 ├── common/
 │   └── __init__.py          # Costanti cliniche condivise (CLASS_BINS, classify_glucose)
 ├── app/                     # Microservizio interno di inferenza ONNX fail-closed (`MODEL_REPO_URL`)
-├── saas_app/                # Servizi isolati per zona (`SERVICE_MODE=iam|clinical|manager|ingest`), `iam_client`, `model_repo`, Worker e seed Alembic
+├── saas_app/                # Servizi isolati per zona (`SERVICE_MODE=iam|patient|doctor|manager|ingest`), `iam_client`, `model_repo`, Worker e seed Alembic
 ├── frontend/                # Portale HTML/CSS/JS classico + Chart.js locale + NGINX non-root
 ├── model/                   # Training LSTM offline, pipeline Champion/Challenger `retrain_pipeline.py`, metadati e ONNX
 ├── docker/                  # Dockerfile multi-stage non-root (`ML`, `SaaS/Repo/Worker/Seed`, `Frontend`, `Trainer`)
-├── k8s/                     # Topologia KinD, CNPG HA, CronJob `pg_dump` cifrato, Redis, Model Repo PVC, Training CronJob, 4 Deployment SaaS isolati, HPA su ML (3–6) e Clinical (2–4), PDB, NetworkPolicy per zona, Ingress
+├── k8s/                     # Topologia KinD, CNPG HA, CronJob `pg_dump` cifrato, Redis, Model Repo PVC, Training CronJob, 5 Deployment SaaS isolati, HPA su ML (3–6), IAM e servizio paziente (2–4), PDB, NetworkPolicy per zona, Ingress
 ├── tests/                   # Test automatizzati (`test_api.py`, `test_saas_api.py`, `test_zone_architecture.py`, `test_simulate_cgm_ingest.py`)
 └── scripts/                 # Ambienti Python, deploy KinD, simulatore CGM e benchmark wrk interno
 ```
