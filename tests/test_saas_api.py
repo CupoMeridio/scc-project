@@ -153,12 +153,12 @@ def test_rbac_cookie_logout_revocation_and_rate_limit(saas_env):
     replay = TestClient(app, cookies={saas_settings.COOKIE_NAME: saved_cookie})
     assert replay.get("/api/auth/me").status_code == 401
 
-    # Rate limit su /api/auth/login
+    # Rate limit per indirizzo su /api/auth/login (username diversi: conta l'IP)
     reset_rate_limiters()
-    for _ in range(12):
-        r = anon.post("/api/auth/login", json={"username": "manager", "password": "wrongpassword"})
+    for i in range(12):
+        r = anon.post("/api/auth/login", json={"username": f"guess{i}", "password": "wrongpassword"})
         assert r.status_code == 401
-    blocked = anon.post("/api/auth/login", json={"username": "manager", "password": "wrongpassword"})
+    blocked = anon.post("/api/auth/login", json={"username": "guess99", "password": "wrongpassword"})
     assert blocked.status_code == 429
 
 
@@ -287,28 +287,81 @@ def test_register_patient_returns_server_generated_password_once(saas_env, caplo
     assert temp_password not in caplog.text
 
 
-def test_login_account_rate_limit_isolated_from_ip(saas_env):
-    """Il limite per account scatta anche cambiando IP ad ogni tentativo."""
+def test_login_failures_impose_increasing_delay_not_lockout(saas_env):
+    """
+    Dopo 5 errori consecutivi l'account ha un ritardo crescente (anche cambiando IP), non un
+    blocco: il browser che ha già fatto login con l'account entra comunque, e un login
+    riuscito azzera il contatore.
+    """
+    from saas_app.auth import FailedLoginTracker, failed_login_tracker
+
+    assert [FailedLoginTracker.delay_after(n) for n in (4, 5, 6, 9, 30)] == [0, 1, 2, 16, 900]
+
     app, _, _, _ = saas_env
     reset_rate_limiters()
-    client = TestClient(app)
-    for i in range(12):
-        r = client.post(
+    # Browser del medico: login riuscito prima dell'attacco, riceve il cookie firmato.
+    own_browser = TestClient(app)
+    ok = own_browser.post("/api/auth/login", json={"username": "manager", "password": "TestManager-2026!"})
+    assert ok.status_code == 200
+    assert own_browser.cookies.get(saas_settings.KNOWN_BROWSER_COOKIE_NAME)
+
+    attacker = TestClient(app)
+    for i in range(5):
+        r = attacker.post(
             "/api/auth/login",
             json={"username": "manager", "password": "wrongpassword"},
             headers={"X-Forwarded-For": f"203.0.113.{i}"},
         )
         assert r.status_code == 401
-    blocked = client.post(
+    delayed = attacker.post(
         "/api/auth/login",
-        json={"username": "manager", "password": "wrongpassword"},
+        json={"username": "manager", "password": "TestManager-2026!"},
         headers={"X-Forwarded-For": "203.0.113.200"},
     )
-    assert blocked.status_code == 429
+    assert delayed.status_code == 429
+    assert 1 <= int(delayed.headers["Retry-After"]) <= 2
+
+    # L'utente legittimo dal proprio browser non subisce il ritardo.
+    assert own_browser.post(
+        "/api/auth/login", json={"username": "manager", "password": "TestManager-2026!"}
+    ).status_code == 200
+    # Il login riuscito ha azzerato il contatore: anche il nuovo browser rientra.
+    assert attacker.post(
+        "/api/auth/login",
+        json={"username": "manager", "password": "TestManager-2026!"},
+        headers={"X-Forwarded-For": "203.0.113.201"},
+    ).status_code == 200
+    # Il cookie di un account non esenta un altro account.
+    from saas_app.auth import is_known_browser
+
+    known = own_browser.cookies.get(saas_settings.KNOWN_BROWSER_COOKIE_NAME)
+    assert is_known_browser(known, "manager") is True
+    assert is_known_browser(known, "dr.bianchi") is False
+    failed_login_tracker.reset()
+
+
+def test_bcrypt_hash_rewritten_as_argon2id_at_login(saas_env):
+    """Gli hash bcrypt esistenti restano validi e diventano Argon2id al primo login riuscito."""
+    import bcrypt as _bcrypt
+
+    from saas_app.models import User
+
+    app, SessionLocal, _, _ = saas_env
+    reset_rate_limiters()
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.username == "manager").one()
+        user.password_hash = _bcrypt.hashpw(b"TestManager-2026!", _bcrypt.gensalt()).decode()
+        db.commit()
+    client = TestClient(app)
+    assert client.post("/api/auth/login", json={"username": "manager", "password": "TestManager-2026!"}).status_code == 200
+    with SessionLocal() as db:
+        stored = db.query(User).filter(User.username == "manager").one().password_hash
+    assert stored.startswith("$argon2id$")
+    assert client.post("/api/auth/login", json={"username": "manager", "password": "TestManager-2026!"}).status_code == 200
 
 
 def test_timing_attack_mitigation_hashes_unknown_user(saas_env, monkeypatch: pytest.MonkeyPatch):
-    """Anche con utente inesistente bcrypt viene eseguito (nessun oracolo temporale)."""
+    """Anche con utente inesistente l'hash Argon2id viene verificato (nessun oracolo temporale)."""
     app, _, _, _ = saas_env
     from saas_app.routers import auth as auth_router
 
@@ -1502,14 +1555,14 @@ def test_per_user_and_meal_rate_limits(saas_env, monkeypatch):
     assert last.status_code == 200, last.text
 
 
-def test_login_rate_limit_still_applies_per_ip_and_user(saas_env):
-    """Il refactoring del limitatore non cambia il limite anti brute-force del login."""
+def test_login_rate_limit_still_applies_per_ip(saas_env):
+    """Il limite anti brute-force per indirizzo resta di 12 tentativi al minuto."""
     app, _, _, _ = saas_env
     reset_rate_limiters()
     client = TestClient(app)
     codes = [
-        client.post("/api/auth/login", json={"username": "patient_591", "password": "wrong-password"}).status_code
-        for _ in range(13)
+        client.post("/api/auth/login", json={"username": f"user{i}", "password": "wrong-password"}).status_code
+        for i in range(13)
     ]
     assert codes[:12] == [401] * 12
     assert codes[12] == 429

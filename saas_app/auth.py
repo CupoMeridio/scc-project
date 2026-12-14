@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Deque, Dict, Optional, Tuple, Union
 
 import bcrypt
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
 import jwt
 import redis
 from cryptography.hazmat.primitives import serialization
@@ -64,7 +66,7 @@ def _get_jwt_public_key():
         return _cached_pub_key
 
 # Hash fittizio per mitigare timing attack su username inesistenti
-_DUMMY_BCRYPT_HASH = bcrypt.hashpw(b"dummy-timing-attack-mitigation", bcrypt.gensalt()).decode("utf-8")
+
 
 # Un client per URL: in IAM la scrittura usa REDIS_URL, in clinical/manager la lettura usa
 # REDIS_REVOCATION_URL (ACL di sola lettura). Un unico client condiviso userebbe per
@@ -267,22 +269,166 @@ meal_rate_limiter = RateLimiter(
 )
 
 
+class FailedLoginTracker(RateLimiter):
+    """
+    Tentativi falliti per account, nell'identity store condiviso tra le repliche IAM.
+
+    Un blocco dopo N errori permetterebbe a chiunque conosca lo username di un medico di
+    tenerne l'account bloccato senza conoscere la password. Dopo FREE_FAILURES errori
+    consecutivi l'IAM impone invece un ritardo crescente prima di valutare il tentativo
+    successivo (1 s, 2 s, 4 s, ... fino a 15 minuti). Il contatore si azzera con un login
+    riuscito e scade dopo un'ora senza errori. Il ritardo non si applica a un browser che
+    presenta il cookie firmato di un precedente login riuscito dello stesso account.
+    """
+
+    FREE_FAILURES = 5
+    MAX_DELAY_SECONDS = 900
+    COUNTER_TTL_SECONDS = 3600
+
+    def __init__(self) -> None:
+        super().__init__(
+            prefix="login_fail",
+            max_attempts=1,
+            window_seconds=self.COUNTER_TTL_SECONDS,
+            detail="",
+            redis_url=lambda: saas_settings.REDIS_URL,
+        )
+        self._memory: Dict[str, Tuple[int, float]] = {}
+
+    @classmethod
+    def delay_after(cls, failures: int) -> int:
+        if failures < cls.FREE_FAILURES:
+            return 0
+        return min(2 ** (failures - cls.FREE_FAILURES), cls.MAX_DELAY_SECONDS)
+
+    def _read(self, username: str) -> Tuple[int, float]:
+        r = self._get_redis()
+        if r is not None:
+            try:
+                data = r.hgetall(f"{self.prefix}:{username}")
+                return int(data.get("count", 0)), float(data.get("next_at", 0.0))
+            except Exception:
+                self._redis = None
+        with self._lock:
+            return self._memory.get(username, (0, 0.0))
+
+    def check(self, username: str, known_browser: bool) -> None:
+        """429 con Retry-After se l'account è nel periodo di attesa e il browser non è noto."""
+        if known_browser:
+            return
+        _, next_at = self._read(username)
+        wait = next_at - time.time()
+        if wait > 0:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Troppi tentativi falliti per questo account. Riprova tra {int(wait) + 1} secondi.",
+                headers={"Retry-After": str(int(wait) + 1)},
+            )
+
+    def record_failure(self, username: str) -> int:
+        """Conta un errore e fissa il prossimo istante utile; ritorna il ritardo imposto (s)."""
+        key = f"{self.prefix}:{username}"
+        r = self._get_redis()
+        if r is not None:
+            try:
+                count = int(r.hincrby(key, "count", 1))
+                delay = self.delay_after(count)
+                pipe = r.pipeline(transaction=True)
+                pipe.hset(key, "next_at", time.time() + delay)
+                pipe.expire(key, self.COUNTER_TTL_SECONDS)
+                pipe.execute()
+                return delay
+            except Exception:
+                self._redis = None
+        with self._lock:
+            count = self._memory.get(username, (0, 0.0))[0] + 1
+            delay = self.delay_after(count)
+            self._memory[username] = (count, time.time() + delay)
+            return delay
+
+    def record_success(self, username: str) -> None:
+        r = self._get_redis()
+        if r is not None:
+            try:
+                r.delete(f"{self.prefix}:{username}")
+            except Exception:
+                self._redis = None
+        with self._lock:
+            self._memory.pop(username, None)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._memory.clear()
+        super().reset()
+
+
+failed_login_tracker = FailedLoginTracker()
+
+
 def reset_rate_limiters() -> None:
-    for limiter in (login_rate_limiter, user_rate_limiter, meal_rate_limiter):
+    for limiter in (login_rate_limiter, user_rate_limiter, meal_rate_limiter, failed_login_tracker):
         limiter.reset()
 
 
+# Argon2id con i parametri minimi raccomandati da OWASP (19 MiB, 2 passate, 1 thread):
+# rende lento indovinare le password anche a chi ottiene gli hash, restando sostenibile
+# con più login concorrenti nei limiti di memoria dei pod IAM.
+_ARGON2 = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
+_MAX_PASSWORD_BYTES = 72
+# Hash fittizio verificato per gli username inesistenti: stessa durata di un login vero.
+_DUMMY_PASSWORD_HASH = _ARGON2.hash("dummy-timing-attack-mitigation")
+
+
 def verify_password(plain_password: str, password_hash: str) -> bool:
-    if len(plain_password.encode("utf-8")) > 72:
+    """Verifica Argon2id; gli hash bcrypt precedenti restano verificabili fino alla riscrittura."""
+    raw = plain_password.encode("utf-8")
+    if len(raw) > _MAX_PASSWORD_BYTES:
         return False
-    return bcrypt.checkpw(plain_password.encode("utf-8"), password_hash.encode("utf-8"))
+    if password_hash.startswith("$argon2"):
+        try:
+            return _ARGON2.verify(password_hash, plain_password)
+        except (VerificationError, InvalidHashError):
+            return False
+    if password_hash.startswith("$2"):
+        return bcrypt.checkpw(raw, password_hash.encode("utf-8"))
+    return False
+
+
+def password_needs_rehash(password_hash: str) -> bool:
+    """True per hash bcrypt o Argon2id con parametri superati: si riscrivono al login riuscito."""
+    return not password_hash.startswith("$argon2") or _ARGON2.check_needs_rehash(password_hash)
 
 
 def hash_password(raw_password: str) -> str:
-    raw_bytes = raw_password.encode("utf-8")
-    if len(raw_bytes) > 72:
+    if len(raw_password.encode("utf-8")) > _MAX_PASSWORD_BYTES:
         raise ValueError("La password supera il limite di 72 byte UTF-8.")
-    return bcrypt.hashpw(raw_bytes, bcrypt.gensalt()).decode("utf-8")
+    return _ARGON2.hash(raw_password)
+
+
+_KNOWN_BROWSER_DAYS = 30
+
+
+def create_known_browser_token(user: User) -> str:
+    """Cookie firmato rilasciato a ogni login riuscito: identifica un browser già usato dall'account."""
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(user.id),
+        "usr": user.username,
+        "typ": "known_browser",
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(days=_KNOWN_BROWSER_DAYS)).timestamp()),
+    }
+    return jwt.encode(payload, _get_jwt_private_key(), algorithm="EdDSA")
+
+
+def is_known_browser(raw_token: Optional[str], username: str) -> bool:
+    if not raw_token:
+        return False
+    try:
+        payload = jwt.decode(raw_token, _get_jwt_public_key(), algorithms=["EdDSA"])
+    except jwt.PyJWTError:
+        return False
+    return payload.get("typ") == "known_browser" and payload.get("usr") == username
 
 
 def generate_device_key() -> str:

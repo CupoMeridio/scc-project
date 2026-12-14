@@ -41,6 +41,9 @@ class SaasSettings:
     IAM_CA_CERT_PATH: str = os.getenv("IAM_CA_CERT_PATH", "")
 
     COOKIE_NAME: str = os.getenv("COOKIE_NAME", "__Host-scc_session")
+    # Cookie firmato di un browser che ha già fatto login con l'account: esenta dal ritardo
+    # sui tentativi falliti, così chi indovina password non blocca l'utente legittimo.
+    KNOWN_BROWSER_COOKIE_NAME: str = os.getenv("KNOWN_BROWSER_COOKIE_NAME", "__Host-scc_known")
     COOKIE_SECURE: bool = os.getenv(
         "COOKIE_SECURE",
         "false" if SAAS_ENV in ("test", "dev") else "true",

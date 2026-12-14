@@ -15,15 +15,19 @@ from sqlalchemy.orm import Session
 
 from saas_app import repositories as repo
 from saas_app.auth import (
-    _DUMMY_BCRYPT_HASH,
-    _extract_raw_token,
     add_audit_event,
     create_access_token,
+    create_known_browser_token,
     decode_token_locally,
+    _DUMMY_PASSWORD_HASH,
+    _extract_raw_token,
+    failed_login_tracker,
     generate_temporary_password,
     get_current_user,
     hash_password,
+    is_known_browser,
     login_rate_limiter,
+    password_needs_rehash,
     password_version,
     publish_revoked_jti,
     publish_revoked_pwdv,
@@ -75,22 +79,30 @@ def login(
     username = payload.username.strip()
 
     login_rate_limiter.check_and_record(f"ip:{ip}")
-    login_rate_limiter.check_and_record(f"user:{username}")
+    # Ritardo crescente per account (non un blocco): un browser già usato dall'account ne è esente.
+    known_browser = is_known_browser(request.cookies.get(saas_settings.KNOWN_BROWSER_COOKIE_NAME), username)
+    failed_login_tracker.check(username, known_browser)
 
     user = repo.get_user_by_username(db, username)
 
     if user is None:
-        verify_password(payload.password, _DUMMY_BCRYPT_HASH)
+        verify_password(payload.password, _DUMMY_PASSWORD_HASH)
+        failed_login_tracker.record_failure(username)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Credenziali non valide.",
         )
 
     if not verify_password(payload.password, user.password_hash):
+        failed_login_tracker.record_failure(username)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Credenziali non valide.",
         )
+    failed_login_tracker.record_success(username)
+    if password_needs_rehash(user.password_hash):
+        # Hash bcrypt (o Argon2id con parametri superati) riscritto in Argon2id.
+        user.password_hash = hash_password(payload.password)
 
     if user.status != "active":
         raise HTTPException(
@@ -115,6 +127,15 @@ def login(
         secure=saas_settings.COOKIE_SECURE,
         samesite="strict",
         max_age=saas_settings.JWT_EXPIRE_MINUTES * 60,
+        path="/",
+    )
+    response.set_cookie(
+        key=saas_settings.KNOWN_BROWSER_COOKIE_NAME,
+        value=create_known_browser_token(user),
+        httponly=True,
+        secure=saas_settings.COOKIE_SECURE,
+        samesite="strict",
+        max_age=30 * 24 * 3600,
         path="/",
     )
     return TokenResponse(
