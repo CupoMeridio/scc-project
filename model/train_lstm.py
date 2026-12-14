@@ -83,7 +83,7 @@ DISCARDED_SIGNALS = ["ST(t)", "EA(t)", "HR(t)"]
 # - Classe 6: [10.0, 13.9) -> Iperglicemia Elevata (necessità di monitoraggio)
 # - Classe 7: [13.9, +inf) -> Iperglicemia Grave (rischio chetoacidosi diabetica - DKA)
 from common import CLASS_BINS
-from common.dataset_split import heldout_start
+from common.dataset_split import SPLIT_GAP_ROWS, heldout_start
 
 BINS = CLASS_BINS
 
@@ -381,19 +381,15 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
     # Per ciascuno dei 12 pazienti, le registrazioni del file training sono ordinate cronologicamente.
     # Adottiamo uno split temporale ordinato: i primi 80% dei campioni per il training e il restante
     # 20% per la validation interna, evitando lo shuffle casuale che contaminerebbe la sequenza.
-    # Si noti che poiché le finestre temporali estratte hanno ampiezza di 12 passi storici + 6 di previsione,
-    # esiste una lieve sovrapposizione al confine di transizione dell'80/20 (pari a ~72 finestre complessive
-    # su 101.560, <0.07% del totale).
     # Il test set ufficiale (*-testing) è invece completamente disgiunto nel tempo (giorni successivi).
     train_frames, val_frames = [], []
     for df_patient in load_patient_csvs(data_dir, "training"):
         split_idx = int(len(df_patient) * 0.8)
         train_frames.append(df_patient.iloc[:split_idx])
-        # Inserimento di un gap di sicurezza temporale (6 passi = 30 minuti) al confine:
-        # Poiché l'orizzonte di previsione è G(t+6), escludere i 6 passi immediatamente successivi
-        # a split_idx assicura che il target dell'ultima finestra di train non compaia nelle feature di val,
-        # eliminando scientificamente qualsiasi data leakage autoregressivo al confine.
-        val_frames.append(df_patient.iloc[split_idx + 6:])
+        # Distacco di SPLIT_GAP_ROWS righe al confine: ogni riga è una finestra di 19 letture
+        # (12 di storia, l'attuale e 6 di orizzonte), quindi saltandone 18 nessuna lettura
+        # dell'ultima finestra di train, target compreso, compare in una finestra di validazione.
+        val_frames.append(df_patient.iloc[split_idx + SPLIT_GAP_ROWS:])
         
     df_train = pd.concat(train_frames, ignore_index=True)
     df_val = pd.concat(val_frames, ignore_index=True)
@@ -562,6 +558,11 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
     # torch.onnx.export:
     # - (dummy_seq, dummy_exog): tuple con i due ingressi richiesti dal metodo forward()
     # - input_names/output_names/dynamic_axes: contratto grafo ONNX (opset 18).
+    # Un model.onnx.data di un'esportazione precedente resterebbe accanto al nuovo grafo e
+    # finirebbe nel manifest pur non essendo usato: lo si rimuove prima di esportare.
+    stale_data = onnx_path + ".data"
+    if os.path.exists(stale_data):
+        os.remove(stale_data)
     export_onnx_model(model, dummy_seq, dummy_exog, onnx_path)
     print(f"[✓] Modello ONNX esportato con successo: {onnx_path}")
     
@@ -582,8 +583,12 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
     # -------------------------------------------------------------------------
     full_metadata = {
         "model_name": "OhioT1DM-GlucoseHybridLSTM",
-        "model_version": "2.0.0",
+        "model_version": "1.0.0",
         "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        # Il Champion è addestrato solo sui CSV di training OhioT1DM, che non hanno date di
+        # calendario: tutte le letture nel cluster (seed e simulatore, con orari attuali) sono
+        # quindi successive. Il retraining usa questo valore per separare storico e dati nuovi.
+        "trained_until": "2020-01-01T00:00:00+00:00",
         "model_sha256": model_sha256,
         "artifacts_integrity": artifacts_integrity,
         "framework": "PyTorch -> ONNX Runtime",

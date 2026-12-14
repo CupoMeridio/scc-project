@@ -82,6 +82,26 @@ def _segment_ids(rows: List[dict]) -> List[int]:
     return ids
 
 
+# Pausa inserita nel tempo dove il CSV ha un buco del sensore: abbastanza lunga perché
+# il retraining (tolleranza 65 s sul passo di 5 min) non costruisca finestre a cavallo.
+_SEGMENT_GAP_MIN = 30
+
+
+def replay_timestamps(rows: List[dict], now: datetime) -> List[datetime]:
+    """
+    Orari delle righe di replay: una lettura ogni 5 minuti, l'ultima a `now`, come un
+    sensore che ha trasmesso fino a adesso. Dove due righe del CSV non sono consecutive
+    (buco del sensore nel dataset) si lascia un buco anche nel tempo, così la serie nel
+    database ha la stessa continuità del dataset e il retraining può usarla tutta.
+    """
+    segments = _segment_ids(rows)
+    out: List[datetime] = [now] * len(rows)
+    for i in range(len(rows) - 2, -1, -1):
+        step = 5 + (_SEGMENT_GAP_MIN if segments[i] != segments[i + 1] else 0)
+        out[i] = out[i + 1] - timedelta(minutes=step)
+    return out
+
+
 def detect_dataset_meals(rows: List[dict]) -> List[Tuple[int, float]]:
     """
     Ricava i pasti reali dal CSV OhioT1DM: ritorna (indice riga, grammi) con il pasto
@@ -201,8 +221,9 @@ def _seed_database_locked(
             "Montare la cartella come volume e impostare DATASET_DIR (vedi k8s/seed-demo-job.yaml).",
             data_dir,
         )
-    # ~48 ore per paziente: abbastanza righe da contenere più pasti reali del dataset.
-    max_rows = 30 if force_minimal else 576
+    # Tutta la parte di replay (circa 4 giorni per paziente, una lettura ogni 5 minuti):
+    # è anche l'unico dato da cui il retraining può costruire finestre nuove per il Champion.
+    max_rows = 30 if force_minimal else 5000
 
     created_patients: List[Patient] = []
     device_keys: Dict[str, str] = {}
@@ -247,10 +268,7 @@ def _seed_database_locked(
         readings_batch: List[CgmReading] = []
 
         if rows:
-            # Distribuisce gli ultimi max_rows campioni ogni 5 min fino ad adesso,
-            # più alcuni campioni su 20 e 90 giorni fa per supportare viste mese/anno.
-            total = len(rows)
-            timestamps: List[datetime] = []
+            timestamps = replay_timestamps(rows, now)
             for r_i, row in enumerate(rows):
                 g_val = float(row["G(t)"])
                 ins_val = float(row.get("I(t)", 1.0))
@@ -258,13 +276,7 @@ def _seed_database_locked(
                 ins_next = [round(float(row.get(f"I(t+{k})", ins_val)), 3) for k in range(1, 7)]
                 cho_val = float(row.get("CHO(t)", 0.0))
 
-                # Ultimi 72 campioni (~6h) in tempo reale fino a now; precedenti distribuiti fino a circa un anno fa (viste mese/anno)
-                if r_i >= total - 72:
-                    ts = now - timedelta(minutes=5 * (total - 1 - r_i))
-                else:
-                    days_back = int((total - 72 - r_i) * 0.65) + 1
-                    ts = now - timedelta(days=days_back, minutes=(r_i % 12) * 5)
-                timestamps.append(ts)
+                ts = timestamps[r_i]
 
                 readings_batch.append(
                     CgmReading(

@@ -44,7 +44,8 @@ COPY --from=builder --chown=appuser:appgroup /root/.local /home/appuser/.local
 COPY --chown=appuser:appgroup alembic.ini /app/alembic.ini
 COPY --chown=appuser:appgroup common/ /app/common/
 COPY --chown=appuser:appgroup saas_app/ /app/saas_app/
-COPY --chown=appuser:appgroup model/model.onnx model/model.onnx.data model/model_metadata.json /app/baseline_model/
+# model.onnx.data esiste solo se l'esportazione ha messo i pesi in un file esterno.
+COPY --chown=appuser:appgroup model/model.onnx* model/model_metadata.json /app/baseline_model/
 
 RUN chown -R appuser:appgroup /app
 

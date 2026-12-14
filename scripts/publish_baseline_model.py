@@ -33,8 +33,11 @@ def main() -> None:
     payload = {
         "metadata_b64": base64.b64encode(json.dumps(meta, indent=2).encode("utf-8")).decode("ascii"),
         "onnx_b64": base64.b64encode((model_dir / "model.onnx").read_bytes()).decode("ascii"),
-        "data_b64": base64.b64encode((model_dir / "model.onnx.data").read_bytes()).decode("ascii"),
     }
+    # Pesi esterni: presenti solo se l'esportazione ONNX li ha separati dal grafo.
+    data_path = model_dir / "model.onnx.data"
+    if data_path.is_file():
+        payload["data_b64"] = base64.b64encode(data_path.read_bytes()).decode("ascii")
     # Il port-forward termina su 127.0.0.1: il certificato e' emesso per il nome del Service.
     r = httpx.put(url, json=payload, headers={"X-Repo-Token": token}, verify=False, timeout=15.0)
     r.raise_for_status()

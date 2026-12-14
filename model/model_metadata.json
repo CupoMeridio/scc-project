@@ -1,23 +1,31 @@
 {
   "model_name": "OhioT1DM-GlucoseHybridLSTM",
   "model_version": "1.0.0",
-  "created_at": "2026-11-24T10:11:38.869072+00:00",
+  "created_at": "2026-12-14T00:03:56.223804+00:00",
   "trained_until": "2020-01-01T00:00:00+00:00",
-  "model_sha256": "a854ab606775d7656b65531e15fb324493743a7931e9f817bc23068731f44957",
+  "model_sha256": "8c25055c329c4d3b042662af481924304c53814acf13048de9fef5b413e188e6",
   "artifacts_integrity": {
-    "model.onnx": "a854ab606775d7656b65531e15fb324493743a7931e9f817bc23068731f44957",
-    "model.onnx.data": "d1cfa1157ce6c2b6803a75adbb05fbbb18f0b1cac8cb264d5e448054464d5c0e"
+    "model.onnx": "8c25055c329c4d3b042662af481924304c53814acf13048de9fef5b413e188e6"
   },
   "framework": "PyTorch -> ONNX Runtime",
   "clinical_task": "Forecasting Glucose at t+30 min (G(t+6)) and Risk Classification (OhioT1DM)",
   "prediction_target": "delta_glucose (mmol/L) -> G_pred = G(t) + delta_glucose",
   "test_metrics": {
-    "test_rmse_mmol_l": 1.0076,
-    "test_rmse_mg_dl": 18.16,
-    "test_mae_mmol_l": 0.7099,
-    "test_risk_class_accuracy": 0.7445,
+    "test_rmse_mmol_l": 1.0085,
+    "test_rmse_mg_dl": 18.17,
+    "test_mae_mmol_l": 0.7103,
+    "test_risk_class_accuracy": 0.7439,
     "baseline_persistence_rmse_mmol_l": 1.2955,
     "baseline_persistence_accuracy": 0.678
+  },
+  "heldout_test_metrics": {
+    "test_rmse_mmol_l": 1.0277,
+    "test_rmse_mg_dl": 18.52,
+    "test_mae_mmol_l": 0.7168,
+    "test_risk_class_accuracy": 0.7451,
+    "baseline_persistence_rmse_mmol_l": 1.3001,
+    "baseline_persistence_accuracy": 0.6791,
+    "windows": 14697
   },
   "scaler": {
     "seq_mean": [
