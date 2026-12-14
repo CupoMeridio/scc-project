@@ -195,6 +195,10 @@ WORKER_PW=$(secret_field pg-role-worker password);         WORKER_PW=${WORKER_PW
 TRAINER_PW=$(secret_field pg-role-trainer password);       TRAINER_PW=${TRAINER_PW:-$(openssl rand -hex 16)}
 AGG_PW=$(secret_field pg-role-aggregator password);         AGG_PW=${AGG_PW:-$(openssl rand -hex 16)}
 RET_PW=$(secret_field pg-role-retention password);          RET_PW=${RET_PW:-$(openssl rand -hex 16)}
+SLA_PW=$(secret_field pg-role-sla password);                SLA_PW=${SLA_PW:-$(openssl rand -hex 16)}
+# Paziente di test dell'SLA monitor: password e chiave del dispositivo simulato.
+SLA_PATIENT_PW=$(secret_field sla-monitor-secrets SLA_PATIENT_PASSWORD); SLA_PATIENT_PW=${SLA_PATIENT_PW:-$(openssl rand -hex 24)}
+SLA_DEVICE_KEY=$(secret_field sla-monitor-secrets SLA_DEVICE_KEY);       SLA_DEVICE_KEY=${SLA_DEVICE_KEY:-$(openssl rand -hex 32)}
 TRAIN_SALT=$(secret_field migrator-secrets TRAINING_PSEUDO_SALT); TRAIN_SALT=${TRAIN_SALT:-$(openssl rand -hex 16)}
 
 REDIS_PASS=$(secret_field redis-secrets REDIS_PASSWORD);                 REDIS_PASS=${REDIS_PASS:-$(openssl rand -hex 16)}
@@ -275,6 +279,7 @@ create_pg_role_secret pg-role-worker saas_worker "$WORKER_PW"
 create_pg_role_secret pg-role-trainer saas_trainer "$TRAINER_PW"
 create_pg_role_secret pg-role-aggregator saas_aggregator "$AGG_PW"
 create_pg_role_secret pg-role-retention saas_retention "$RET_PW"
+create_pg_role_secret pg-role-sla saas_sla "$SLA_PW"
 
 kubectl create configmap pg-backup-public \
   --from-literal=BACKUP_PUBLIC_KEY_B64="$BK_PUB_B64" \
@@ -337,6 +342,12 @@ ensure_secret aggregator-secrets generic \
 ensure_secret retention-secrets generic \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_retention:${RET_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}"
 
+# ALERT_WEBHOOK_URL (canale di notifica degli amministratori) si aggiunge a mano se serve.
+ensure_secret sla-monitor-secrets generic \
+  --from-literal=DATABASE_URL="postgresql+psycopg://saas_sla:${SLA_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
+  --from-literal=SLA_PATIENT_PASSWORD="$SLA_PATIENT_PW" \
+  --from-literal=SLA_DEVICE_KEY="$SLA_DEVICE_KEY"
+
 ensure_secret training-secrets generic \
   --from-literal=DATABASE_URL="postgresql+psycopg://saas_trainer:${TRAINER_PW}@diabetes-pg-rw:5432/diabetes_saas?${PG_SSL_PARAMS}" \
   --from-literal=MODEL_REPO_UPLOAD_TOKEN="$MODEL_REPO_TOKEN" \
@@ -355,10 +366,10 @@ kubectl apply -f k8s/postgres-ha.yaml
 apply_tagged k8s/pg-backup-cronjob.yaml
 echo "[+] Attesa che il cluster PostgreSQL HA 'diabetes-pg' (2 istanze + managed.roles) sia pronto..."
 kubectl wait --for=condition=Ready cluster/diabetes-pg --timeout=600s
-EXPECTED_ROLE_RV=$(kubectl get secret pg-role-retention -o jsonpath='{.metadata.resourceVersion}')
+EXPECTED_ROLE_RV=$(kubectl get secret pg-role-sla -o jsonpath='{.metadata.resourceVersion}')
 kubectl annotate cluster diabetes-pg "scc.cluster/roles-sync=$(date -u +%Y%m%d%H%M%S)" --overwrite >/dev/null
 for _i in $(seq 1 30); do
-  CURRENT_ROLE_RV=$(kubectl get cluster diabetes-pg -o jsonpath='{.status.managedRolesStatus.passwordStatus.saas_retention.resourceVersion}' 2>/dev/null || true)
+  CURRENT_ROLE_RV=$(kubectl get cluster diabetes-pg -o jsonpath='{.status.managedRolesStatus.passwordStatus.saas_sla.resourceVersion}' 2>/dev/null || true)
   if [ "$CURRENT_ROLE_RV" = "$EXPECTED_ROLE_RV" ]; then
     break
   fi
@@ -368,7 +379,7 @@ if [ "${CURRENT_ROLE_RV:-}" != "$EXPECTED_ROLE_RV" ]; then
   echo "[-] Timeout sincronizzazione managed.roles CNPG (atteso rv=${EXPECTED_ROLE_RV}, trovato=${CURRENT_ROLE_RV:-vuoto})." >&2
   exit 1
 fi
-echo "[✓] Tutti gli 8 ruoli PostgreSQL riconciliati da CloudNativePG (rv=${EXPECTED_ROLE_RV})."
+echo "[✓] Tutti i 9 ruoli PostgreSQL riconciliati da CloudNativePG (rv=${EXPECTED_ROLE_RV})."
 
 echo "[+] Step 6: Avvio Redis TLS, Model Repository TLS, firma baseline Ed25519 e migrazioni Alembic..."
 # Redis non ha volume: un riavvio svuota coda e identity store, quindi lo si riavvia
@@ -417,11 +428,12 @@ kubectl apply -f k8s/hpa.yaml
 apply_tagged k8s/training-cronjob.yaml
 apply_tagged k8s/aggregation-cronjob.yaml
 apply_tagged k8s/retention-cronjob.yaml
+apply_tagged k8s/sla-monitor.yaml
 # Permesso di rollout del trainer delle versioni precedenti: il job ora pubblica soltanto.
 kubectl delete role,rolebinding diabetes-trainer-ml-rollout --ignore-not-found >/dev/null
 kubectl apply -f k8s/ingress.yaml
 
-for dep in diabetes-forecasting-api diabetes-iam-api diabetes-clinical-api diabetes-manager-api diabetes-ingest-api diabetes-ingestion-worker diabetes-frontend; do
+for dep in diabetes-forecasting-api diabetes-iam-api diabetes-clinical-api diabetes-manager-api diabetes-ingest-api diabetes-ingestion-worker diabetes-frontend diabetes-sla-monitor; do
   kubectl rollout restart "deployment/${dep}"
 done
 

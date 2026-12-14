@@ -292,6 +292,21 @@ class PodMetricSummary(BaseModel):
     sla_compliance_rate: float
 
 
+class SlaMonitorSummary(BaseModel):
+    """Misure dell'SLA monitor nelle ultime ore (percorso della previsione attraverso il gateway)."""
+
+    window_hours: int
+    forecast_checks: int
+    forecast_availability_pct: Optional[float] = None
+    forecast_p95_ms: Optional[float] = None
+    forecast_p99_ms: Optional[float] = None
+    ingest_checks: int
+    ingest_ok_pct: Optional[float] = None
+    last_check_at: Optional[datetime] = None
+    # Ultimo controllo settimanale del Champion: ok, alert, insufficient_data o unknown.
+    model_quality_status: str = "unknown"
+
+
 class ManagerDashboardResponse(BaseModel):
     total_patients: int
     total_doctors: int
@@ -315,6 +330,7 @@ class ManagerDashboardResponse(BaseModel):
     overall_sla_compliance_rate: float
     overall_error_rate: float
     ml_pods: List[PodMetricSummary]
+    sla_monitor: Optional[SlaMonitorSummary] = None
 
 
 class CgmIngestRequest(BaseModel):

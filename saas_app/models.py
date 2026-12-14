@@ -202,6 +202,22 @@ class RefreshToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
+class SlaMeasure(Base):
+    """Un controllo dell'SLA monitor (previsione, campione del dispositivo, qualità del modello)."""
+
+    __tablename__ = "sla_measures"
+    # Niente INSERT ... RETURNING: il ruolo dell'SLA monitor può scrivere ma non leggere.
+    __table_args__ = {"implicit_returning": False}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    ok: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    status_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    latency_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    detail: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+
+
 class AuditLog(Base):
     """Audit Monitor append-only scritto atomicamente nella stessa transazione clinica."""
 

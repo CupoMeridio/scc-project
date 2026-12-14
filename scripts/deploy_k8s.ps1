@@ -273,6 +273,10 @@ $workerPw       = Get-OrNew (Get-SecretField "pg-role-worker" "password")
 $trainerPw      = Get-OrNew (Get-SecretField "pg-role-trainer" "password")
 $aggregatorPw   = Get-OrNew (Get-SecretField "pg-role-aggregator" "password")
 $retentionPw    = Get-OrNew (Get-SecretField "pg-role-retention" "password")
+$slaPw          = Get-OrNew (Get-SecretField "pg-role-sla" "password")
+# Paziente di test dell'SLA monitor: password e chiave del dispositivo simulato.
+$slaPatientPw   = Get-OrNew (Get-SecretField "sla-monitor-secrets" "SLA_PATIENT_PASSWORD") 24
+$slaDeviceKey   = Get-OrNew (Get-SecretField "sla-monitor-secrets" "SLA_DEVICE_KEY") 32
 $trainSalt      = Get-OrNew (Get-SecretField "migrator-secrets" "TRAINING_PSEUDO_SALT")
 $redisPass      = Get-OrNew (Get-SecretField "redis-secrets" "REDIS_PASSWORD")
 $redisRevPass   = Get-OrNew (Get-SecretField "redis-secrets" "REDIS_REVOCATION_PASSWORD")
@@ -323,7 +327,8 @@ foreach ($pair in @(
     @("pg-role-worker", "saas_worker", $workerPw),
     @("pg-role-trainer", "saas_trainer", $trainerPw),
     @("pg-role-aggregator", "saas_aggregator", $aggregatorPw),
-    @("pg-role-retention", "saas_retention", $retentionPw)
+    @("pg-role-retention", "saas_retention", $retentionPw),
+    @("pg-role-sla", "saas_sla", $slaPw)
 )) {
     Ensure-Secret $pair[0] "generic" @("--type=kubernetes.io/basic-auth", "--from-literal=username=$($pair[1])", "--from-literal=password=$($pair[2])")
     kubectl label secret $pair[0] cnpg.io/reload=true --overwrite | Out-Null
@@ -365,6 +370,11 @@ Ensure-Secret "aggregator-secrets" "generic" @(
     "--from-literal=DATABASE_URL=postgresql+psycopg://saas_aggregator:${aggregatorPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}")
 Ensure-Secret "retention-secrets" "generic" @(
     "--from-literal=DATABASE_URL=postgresql+psycopg://saas_retention:${retentionPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}")
+# ALERT_WEBHOOK_URL (canale di notifica degli amministratori) si aggiunge a mano se serve.
+Ensure-Secret "sla-monitor-secrets" "generic" @(
+    "--from-literal=DATABASE_URL=postgresql+psycopg://saas_sla:${slaPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
+    "--from-literal=SLA_PATIENT_PASSWORD=$slaPatientPw",
+    "--from-literal=SLA_DEVICE_KEY=$slaDeviceKey")
 Ensure-Secret "training-secrets" "generic" @(
     "--from-literal=DATABASE_URL=postgresql+psycopg://saas_trainer:${trainerPw}@diabetes-pg-rw:5432/diabetes_saas?${pgSsl}",
     "--from-literal=MODEL_REPO_UPLOAD_TOKEN=$modelRepoToken",
@@ -380,15 +390,15 @@ kubectl apply -f k8s/networkpolicy.yaml
 kubectl apply -f k8s/postgres-ha.yaml
 Apply-TaggedManifest k8s/pg-backup-cronjob.yaml
 kubectl wait --for=condition=Ready cluster/diabetes-pg --timeout=600s
-$expectedRv = kubectl get secret pg-role-retention -o jsonpath='{.metadata.resourceVersion}'
+$expectedRv = kubectl get secret pg-role-sla -o jsonpath='{.metadata.resourceVersion}'
 kubectl annotate cluster diabetes-pg ("scc.cluster/roles-sync=" + (Get-Date).ToUniversalTime().ToString("yyyyMMddHHmmss")) --overwrite | Out-Null
 for ($i = 0; $i -lt 30; $i++) {
-    $currentRv = kubectl get cluster diabetes-pg -o jsonpath='{.status.managedRolesStatus.passwordStatus.saas_retention.resourceVersion}' 2>$null
+    $currentRv = kubectl get cluster diabetes-pg -o jsonpath='{.status.managedRolesStatus.passwordStatus.saas_sla.resourceVersion}' 2>$null
     if ($currentRv -eq $expectedRv) { break }
     Start-Sleep -Seconds 1
 }
 
-Write-Host "[+] Step 6: Redis, Model Repository, firma baseline Ed25519, Alembic (8 ruoli + viste)..." -ForegroundColor Yellow
+Write-Host "[+] Step 6: Redis, Model Repository, firma baseline Ed25519, Alembic (9 ruoli + viste)..." -ForegroundColor Yellow
 # Redis non ha volume: un riavvio svuota coda e identity store, quindi lo si riavvia
 # solo quando i certificati sono stati rinnovati.
 kubectl apply -f k8s/redis.yaml
@@ -441,14 +451,15 @@ kubectl apply -f k8s/frontend-pdb.yaml
 Apply-TaggedManifest k8s/training-cronjob.yaml
 Apply-TaggedManifest k8s/aggregation-cronjob.yaml
 Apply-TaggedManifest k8s/retention-cronjob.yaml
+Apply-TaggedManifest k8s/sla-monitor.yaml
 # Permesso di rollout del trainer delle versioni precedenti: il job ora pubblica soltanto.
 kubectl delete role,rolebinding diabetes-trainer-ml-rollout --ignore-not-found | Out-Null
 kubectl apply -f k8s/ingress.yaml
 
-foreach ($dep in @("diabetes-forecasting-api", "diabetes-iam-api", "diabetes-clinical-api", "diabetes-manager-api", "diabetes-ingest-api", "diabetes-ingestion-worker", "diabetes-frontend")) {
+foreach ($dep in @("diabetes-forecasting-api", "diabetes-iam-api", "diabetes-clinical-api", "diabetes-manager-api", "diabetes-ingest-api", "diabetes-ingestion-worker", "diabetes-frontend", "diabetes-sla-monitor")) {
     kubectl rollout restart "deployment/$dep"
 }
-foreach ($dep in @("diabetes-forecasting-api", "diabetes-iam-api", "diabetes-clinical-api", "diabetes-manager-api", "diabetes-ingest-api", "diabetes-ingestion-worker", "diabetes-frontend")) {
+foreach ($dep in @("diabetes-forecasting-api", "diabetes-iam-api", "diabetes-clinical-api", "diabetes-manager-api", "diabetes-ingest-api", "diabetes-ingestion-worker", "diabetes-frontend", "diabetes-sla-monitor")) {
     kubectl rollout status "deployment/$dep" --timeout=180s
 }
 

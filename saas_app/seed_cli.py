@@ -11,6 +11,7 @@ from alembic.config import Config
 
 from saas_app.db import SessionLocal
 from saas_app.seed import seed_database
+from saas_app.sla_accounts import ensure_sla_monitor_accounts
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("saas-seed-job")
@@ -24,6 +25,11 @@ def run_migrations() -> None:
 
 def main() -> None:
     run_migrations()
+    sla_password = os.getenv("SLA_PATIENT_PASSWORD", "")
+    sla_device_key = os.getenv("SLA_DEVICE_KEY", "")
+    if sla_password and sla_device_key:
+        with SessionLocal() as db:
+            ensure_sla_monitor_accounts(db, sla_password, sla_device_key)
     run_demo_seed = os.getenv("RUN_DEMO_SEED", "true").lower() in ("1", "true", "yes")
     if not run_demo_seed:
         logger.info("RUN_DEMO_SEED=false: migrazioni completate senza dati demo.")

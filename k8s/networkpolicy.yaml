@@ -34,6 +34,7 @@ spec:
           - diabetes-model-trainer
           - diabetes-aggregation
           - diabetes-retention
+          - diabetes-sla-monitor
           - diabetes-forecasting-api
   policyTypes:
     - Egress
@@ -302,6 +303,10 @@ spec:
         - podSelector:
             matchLabels:
               app: diabetes-model-trainer
+        # SLA monitor: legge solo l'ultimo report di qualità.
+        - podSelector:
+            matchLabels:
+              app: diabetes-sla-monitor
       ports:
         - protocol: TCP
           port: 8002
@@ -448,6 +453,46 @@ spec:
         - protocol: TCP
           port: 5432
 ---
+# SLA monitor: ingresso negato; uscita verso il gateway (come un client esterno),
+# PostgreSQL (misure) e Model Repository (report di qualità).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sla-monitor-policy
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      app: diabetes-sla-monitor
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nginx-ingress
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: nginx-ingress
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: diabetes-pg
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: diabetes-model-repo
+      ports:
+        - protocol: TCP
+          port: 8002
+---
 # Job di retention: ingresso negato, uscita solo verso PostgreSQL.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -514,6 +559,9 @@ spec:
         - podSelector:
             matchLabels:
               app: diabetes-retention
+        - podSelector:
+            matchLabels:
+              app: diabetes-sla-monitor
         - podSelector:
             matchLabels:
               cnpg.io/cluster: diabetes-pg

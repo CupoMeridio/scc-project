@@ -27,6 +27,7 @@ PG_WRK=$(kubectl get secret -n "$NAMESPACE" pg-role-worker -o jsonpath='{.data.p
 PG_TRN=$(kubectl get secret -n "$NAMESPACE" pg-role-trainer -o jsonpath='{.data.password}' | base64 -d)
 PG_AGG=$(kubectl get secret -n "$NAMESPACE" pg-role-aggregator -o jsonpath='{.data.password}' | base64 -d)
 PG_RET=$(kubectl get secret -n "$NAMESPACE" pg-role-retention -o jsonpath='{.data.password}' | base64 -d)
+PG_SLA=$(kubectl get secret -n "$NAMESPACE" pg-role-sla -o jsonpath='{.data.password}' | base64 -d)
 PG_MIG=$(kubectl get secret -n "$NAMESPACE" migrator-secrets -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
 
 expect_ok() {
@@ -106,6 +107,15 @@ expect_deny saas_retention "$PG_RET" "SELECT full_name, email FROM patients LIMI
 expect_deny saas_retention "$PG_RET" "SELECT password_hash FROM users LIMIT 1;"
 expect_deny saas_retention "$PG_RET" "UPDATE patients SET consent_withdrawn_at = NULL WHERE false;"
 expect_deny saas_retention "$PG_RET" "DELETE FROM audit_logs WHERE false;"
+expect_ok saas_retention "$PG_RET" "DELETE FROM sla_measures WHERE measured_at < now() - interval '100 years';"
+
+# SLA monitor: scrive solo le proprie misure, non legge nulla (nemmeno le misure).
+expect_ok saas_sla "$PG_SLA" "INSERT INTO sla_measures (measured_at, kind, ok) SELECT now(), 'forecast', true WHERE false;"
+expect_deny saas_sla "$PG_SLA" "SELECT count(*) FROM sla_measures;"
+expect_deny saas_sla "$PG_SLA" "SELECT count(*) FROM patients;"
+expect_deny saas_sla "$PG_SLA" "SELECT glucose_mmol FROM cgm_readings LIMIT 1;"
+expect_deny saas_sla "$PG_SLA" "DELETE FROM sla_measures WHERE false;"
+expect_ok saas_manager "$PG_MGR" "SELECT count(*) FROM sla_measures;"
 expect_deny saas_worker "$PG_WRK" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_overview;"
 
 # Job di aggregazione: solo REFRESH (MAINTAIN), nessuna lettura delle viste o delle tabelle.

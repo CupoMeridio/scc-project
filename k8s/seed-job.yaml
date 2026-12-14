@@ -46,6 +46,19 @@ spec:
                 secretKeyRef:
                   name: migrator-secrets
                   key: TRAINING_PSEUDO_SALT
+            # Account di test dell'SLA monitor, riallineati al Secret a ogni deploy.
+            - name: SLA_PATIENT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sla-monitor-secrets
+                  key: SLA_PATIENT_PASSWORD
+                  optional: true
+            - name: SLA_DEVICE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sla-monitor-secrets
+                  key: SLA_DEVICE_KEY
+                  optional: true
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

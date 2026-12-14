@@ -89,6 +89,8 @@ async function loadManagerDashboard() {
     },
   });
 
+  renderSlaMonitor(d.sla_monitor);
+
   const tbody = document.getElementById("podsTableBody");
   if (d.ml_pods.length === 0) {
     tbody.innerHTML = '<tr><td colspan="8" class="muted">Nessun pod ML raggiungibile al momento.</td></tr>';
@@ -109,4 +111,29 @@ async function loadManagerDashboard() {
       </tr>`
     )
     .join("");
+}
+
+// Misure dell'SLA monitor: percorso completo visto da un paziente, dal gateway in poi.
+function renderSlaMonitor(m) {
+  const body = document.getElementById("slaMonitorBody");
+  if (!m || m.forecast_checks === 0) {
+    body.innerHTML = '<tr><td colspan="7" class="muted">Nessuna misura dell\'SLA monitor nelle ultime 24 ore.</td></tr>';
+    return;
+  }
+  const pct = (v) => (v === null || v === undefined ? "n/d" : `${v.toFixed(2)}%`);
+  const ms = (v) => (v === null || v === undefined ? "n/d" : `${v.toFixed(0)} ms`);
+  const availOk = m.forecast_availability_pct !== null && m.forecast_availability_pct >= 99.5;
+  const p99Ok = m.forecast_p99_ms !== null && m.forecast_p99_ms <= 1000;
+  const quality = { ok: ["badge-green", "nei limiti"], alert: ["badge-red", "in allarme"],
+    insufficient_data: ["badge-orange", "dati insufficienti"] }[m.model_quality_status] || ["badge-orange", "non disponibile"];
+  body.innerHTML = `
+    <tr>
+      <td>${m.forecast_checks}</td>
+      <td><span class="badge ${availOk ? "badge-green" : "badge-red"}">${pct(m.forecast_availability_pct)}</span></td>
+      <td>${ms(m.forecast_p95_ms)}</td>
+      <td><span class="badge ${p99Ok ? "badge-green" : "badge-red"}">${ms(m.forecast_p99_ms)}</span></td>
+      <td>${pct(m.ingest_ok_pct)} (${m.ingest_checks})</td>
+      <td><span class="badge ${quality[0]}">${quality[1]}</span></td>
+      <td>${m.last_check_at ? formatDateTime(m.last_check_at) : "n/d"}</td>
+    </tr>`;
 }

@@ -4,16 +4,17 @@ RUOLO: Logica di dominio del Center Manager — statistiche aggregate via viste 
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from fastapi import Request
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from saas_app.auth import Principal, add_audit_event
 from saas_app.ml_client import collect_ml_pod_metrics
-from saas_app.schemas import ManagerDashboardResponse, PodMetricSummary, WeeklyInterventionsPoint
+from saas_app.models import SlaMeasure
+from saas_app.schemas import ManagerDashboardResponse, PodMetricSummary, SlaMonitorSummary, WeeklyInterventionsPoint
 
 _METRICS_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ml-metrics")
 
@@ -87,8 +88,49 @@ def _stats_from_views(db: Session) -> dict:
     }
 
 
+SLA_WINDOW_HOURS = 24
+
+
+def _percentile(values: List[float], q: float) -> Optional[float]:
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, max(0, int(round(q * len(ordered) + 0.5)) - 1))
+    return round(ordered[index], 1)
+
+
+def _sla_monitor_summary(db: Session) -> SlaMonitorSummary:
+    """Riepilogo delle misure dell'SLA monitor (solo esiti e tempi, nessun dato sanitario)."""
+    since = datetime.now(timezone.utc) - timedelta(hours=SLA_WINDOW_HOURS)
+    rows = db.execute(
+        select(SlaMeasure.kind, SlaMeasure.ok, SlaMeasure.latency_ms, SlaMeasure.detail, SlaMeasure.measured_at)
+        .where(SlaMeasure.measured_at >= since)
+        .order_by(SlaMeasure.measured_at)
+    ).all()
+    forecasts = [r for r in rows if r.kind == "forecast"]
+    ingests = [r for r in rows if r.kind == "ingest"]
+    quality = [r for r in rows if r.kind == "model"]
+    latencies = [r.latency_ms for r in forecasts if r.ok and r.latency_ms is not None]
+
+    def pct(items) -> Optional[float]:
+        return round(100.0 * sum(1 for r in items if r.ok) / len(items), 2) if items else None
+
+    return SlaMonitorSummary(
+        window_hours=SLA_WINDOW_HOURS,
+        forecast_checks=len(forecasts),
+        forecast_availability_pct=pct(forecasts),
+        forecast_p95_ms=_percentile(latencies, 0.95),
+        forecast_p99_ms=_percentile(latencies, 0.99),
+        ingest_checks=len(ingests),
+        ingest_ok_pct=pct(ingests),
+        last_check_at=_as_datetime(rows[-1].measured_at) if rows else None,
+        model_quality_status=(quality[-1].detail or "unknown") if quality else "unknown",
+    )
+
+
 def _compute_aggregated_db_stats(db: Session, current_user: Principal, request_id: str) -> dict:
     stats = _stats_from_views(db)
+    stats["sla_monitor"] = _sla_monitor_summary(db)
     add_audit_event(db, current_user, "MANAGER_VIEW_DASHBOARD", request_id)
     db.commit()
     return stats

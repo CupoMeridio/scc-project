@@ -1,0 +1,127 @@
+# ==============================================================================
+# SLA monitor (zona monitoring): una replica, agente di polling sul percorso della previsione.
+# Dichiara un pasto ogni 30 s attraverso il gateway con il paziente di test, invia i campioni
+# del dispositivo simulato ogni 5 minuti e legge lo stato del controllo di qualità del
+# Champion; scrive le misure in sla_measures (ruolo saas_sla: solo INSERT).
+# Avvisi: riga [ALERT] nel log e webhook opzionale (ALERT_WEBHOOK_URL nel Secret).
+# ==============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: diabetes-sla-monitor
+  namespace: default
+  labels:
+    app: diabetes-sla-monitor
+    zone: monitoring
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: diabetes-sla-monitor
+  template:
+    metadata:
+      labels:
+        app: diabetes-sla-monitor
+        zone: monitoring
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sla-monitor
+          image: diabetes-saas-api:1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["python3", "-m", "saas_app.sla_monitor"]
+          env:
+            - name: SAAS_ENV
+              value: "production"
+            - name: LOG_LEVEL
+              value: "INFO"
+            # Il gateway visto dall'interno: stesso nome (SNI e Host) e stesso certificato dei browser.
+            - name: GATEWAY_URL
+              value: "https://nginx-ingress-controller.nginx-ingress.svc"
+            - name: GATEWAY_HOST
+              value: "localhost"
+            - name: GATEWAY_CA_CERT_PATH
+              value: "/etc/gateway-ca/tls.crt"
+            - name: MODEL_REPO_URL
+              value: "https://diabetes-model-repo"
+            - name: MODEL_CA_CERT_PATH
+              value: "/etc/internal-ca/ca.crt"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: sla-monitor-secrets
+                  key: DATABASE_URL
+            - name: SLA_PATIENT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sla-monitor-secrets
+                  key: SLA_PATIENT_PASSWORD
+            - name: SLA_DEVICE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sla-monitor-secrets
+                  key: SLA_DEVICE_KEY
+            - name: ALERT_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: sla-monitor-secrets
+                  key: ALERT_WEBHOOK_URL
+                  optional: true
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /tmp/sla-monitor-alive) )) -lt 120"]
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp-volume
+              mountPath: /tmp
+            - name: pg-ca
+              mountPath: /etc/pg-ca
+              readOnly: true
+            - name: gateway-ca
+              mountPath: /etc/gateway-ca
+              readOnly: true
+            - name: internal-ca
+              mountPath: /etc/internal-ca
+              readOnly: true
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "96Mi"
+            limits:
+              cpu: "200m"
+              memory: "192Mi"
+      volumes:
+        - name: tmp-volume
+          emptyDir: {}
+        - name: pg-ca
+          secret:
+            secretName: diabetes-pg-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+        # Solo il certificato pubblico del gateway, non la chiave.
+        - name: gateway-ca
+          secret:
+            secretName: diabetes-tls-cert
+            items:
+              - key: tls.crt
+                path: tls.crt
+        - name: internal-ca
+          configMap:
+            name: internal-ca

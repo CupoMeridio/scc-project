@@ -26,6 +26,7 @@ from saas_app.models import (
     Patient,
     RefreshToken,
     RevokedToken,
+    SlaMeasure,
     User,
 )
 
@@ -70,6 +71,8 @@ def delete_expired_data(db: Session, run_id: str, now: datetime) -> Dict[str, in
     counts = {
         "cgm_readings": _count(db.execute(delete(CgmReading).where(CgmReading.recorded_at < cutoff))),
         "meals_predictions": _count(db.execute(delete(MealPrediction).where(MealPrediction.declared_at < cutoff))),
+        # Misure dell'SLA monitor: nessun dato personale, stessa conservazione.
+        "sla_measures": _count(db.execute(delete(SlaMeasure).where(SlaMeasure.measured_at < cutoff))),
     }
     if counts["cgm_readings"]:
         _audit(db, "RETENTION_EXPIRED_CGM_DELETED", run_id)

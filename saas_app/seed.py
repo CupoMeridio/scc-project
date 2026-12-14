@@ -172,7 +172,8 @@ def _seed_database_locked(
     manager_pw: str | None = None,
     predict: PredictFn = call_ml_predict,
 ) -> Dict[str, str]:
-    existing_user = db.execute(select(User.id).limit(1)).first()
+    # Gli account di test dell'SLA monitor non contano: il centro è ancora vuoto.
+    existing_user = db.execute(select(User.id).where(User.is_test_account.is_(False)).limit(1)).first()
     if existing_user is not None:
         return {}
 

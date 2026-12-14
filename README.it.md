@@ -155,6 +155,8 @@ make simulate-cgm-ingest PATIENT=591
 ```
 Su Windows, `scripts/simulate_cgm_ingest.ps1` esegue lo stesso flusso (legge la chiave dal Secret ed esegue il simulatore).
 
+**SLA monitor.** Il Deployment `diabetes-sla-monitor` (una replica) misura il servizio dall'esterno: ogni 30 s un paziente di test dichiara un pasto attraverso il gateway, ogni 5 minuti il suo dispositivo simulato invia i campioni, ogni 10 minuti legge dal Model Repository l'ultimo report di qualità del Champion. Le misure vanno in `sla_measures` (ruolo `saas_sla`: solo INSERT) e compaiono nel cruscotto del manager (disponibilità, p95/p99 delle ultime 24 ore). Gli avvisi finiscono nel log come `[ALERT]` (`kubectl logs deploy/diabetes-sla-monitor | grep ALERT`) e, se nel Secret `sla-monitor-secrets` si aggiunge `ALERT_WEBHOOK_URL`, vengono inviati a quel webhook. Gli account di test sono esclusi dalle statistiche del centro e dai dati di training.
+
 #### Passo 9: Stress Test di Carico e Validazione SLA (Task G)
 Esecuzione del benchmark automatizzato con `wrk` per convalidare i requisiti stringenti di Service Level Agreement stabiliti dalla traccia (Throughput $\ge 83.33\text{ RPS}$, Latenza $p99 \le 1000\text{ ms}$, Tasso di Errore $< 0.5\%$, corrispondente a una disponibilità del $99.5\%$):
 ```bash

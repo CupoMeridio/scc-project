@@ -68,6 +68,27 @@
     </div>
 
     <section class="card">
+      <h3>SLA misurato dall'esterno (ultime 24 ore)</h3>
+      <p class="muted">Un paziente di test dichiara un pasto ogni 30 secondi attraverso il gateway, come un utente reale; il suo dispositivo simulato invia i campioni ogni 5 minuti. Obiettivi: disponibilità ≥ 99,5%, p99 ≤ 1000 ms.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Controlli</th>
+              <th>Disponibilità</th>
+              <th>p95</th>
+              <th>p99</th>
+              <th>Invio campioni</th>
+              <th>Qualità del modello</th>
+              <th>Ultimo controllo</th>
+            </tr>
+          </thead>
+          <tbody id="slaMonitorBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
       <h3>Stato Repliche Servizio di Predizione ONNX (Service Monitoring — RF18)</h3>
       <div class="table-wrap">
         <table>
