@@ -25,7 +25,6 @@ import uuid   # Generazione di identificativi casuali univoci a 128 bit (UUID4) 
 import math   # Funzioni matematiche per verifica anti-NaN e anti-Inf
 import shutil # Copia/pulizia sicura della cache modello
 import ssl    # Contesto TLS verificato verso Model Repository interno
-import hashlib # Modulo crittografico per verifica dell'integrità SHA-256 degli artefatti
 import logging # Modulo standard per generare log strutturati con timestamp e severità
 import threading # Gestione concorrenza thread-safe per Service Monitoring e telemetria
 import urllib.request # Download interno dal Model Repository senza dipendenze aggiuntive
@@ -36,7 +35,7 @@ import numpy as np # Manipolazione efficiente dei tensori numerici
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse # Risposta HTTP specializzata per payload JSON personalizzati
 
-from common.model_signing import verify_manifest_ed25519
+from common.model_integrity import ModelIntegrityError, verify_model_artifacts
 # Importazione delle configurazioni e degli schemi validati
 from app.config import settings
 from app.schemas import (
@@ -66,64 +65,34 @@ _last_repo_attempt = 0.0
 _REPO_ALLOWED_FILES = frozenset({"model.onnx", "model.onnx.data", "model_metadata.json"})
 
 
-def compute_file_sha256(filepath: str) -> str:
+def signature_required() -> bool:
     """
-    Calcola l'impronta crittografica SHA-256 di un file su disco a blocchi da 64 KB.
+    Firma Ed25519 del manifest: si verifica sempre se la chiave pubblica è configurata, ed è
+    obbligatoria (quindi senza chiave il modello è rifiutato) fuori da test e sviluppo.
     """
-    hasher = hashlib.sha256()
-    with open(filepath, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
+    return bool(settings.MODEL_SIGNING_PUBLIC_KEY_PEM) or settings.ML_ENV not in ("test", "dev")
 
 
 def verify_artifacts_integrity(metadata: Dict[str, Any]) -> bool:
     """
-    Verifica l'integrità crittografica di model.onnx e dei pesi esterni model.onnx.data
-    rispetto ai valori registrati nei metadati (Supply Chain Security).
+    Verifica SHA-256 di model.onnx / model.onnx.data e firma Ed25519 del manifest
+    (Supply Chain Security, common/model_integrity.py). Fail-closed: False a ogni anomalia,
+    compresa una chiave pubblica non configurata fuori dai test.
     """
-    if not os.path.exists(settings.MODEL_PATH):
-        logger.error(f"[FAIL-CLOSED] File del modello non trovato su disco: {settings.MODEL_PATH}")
-        return False
-
-    actual_model_hash = compute_file_sha256(settings.MODEL_PATH)
-    expected_integrity = metadata.get("artifacts_integrity", {})
-    expected_model_hash = expected_integrity.get("model.onnx", metadata.get("model_sha256"))
-
-    if not expected_model_hash:
-        logger.critical(f"[FAIL-CLOSED] Nessun hash SHA-256 registrato nei metadati per {settings.MODEL_PATH}!")
-        return False
-
-    if actual_model_hash.lower() != expected_model_hash.lower():
-        logger.critical(
-            f"[SECURITY ALERT] Hash SHA-256 non corrispondente per {settings.MODEL_PATH}! "
-            f"Atteso: {expected_model_hash}, Calcolato: {actual_model_hash}."
+    try:
+        verify_model_artifacts(
+            settings.MODEL_PATH,
+            metadata,
+            settings.MODEL_SIGNING_PUBLIC_KEY_PEM,
+            require_signature=signature_required(),
         )
+    except (ModelIntegrityError, OSError) as exc:
+        logger.critical("[FAIL-CLOSED] Artefatti del modello non verificati: %s", exc)
         return False
-
-    # Verifica model.onnx.data (se i pesi sono memorizzati su file esterno)
-    data_path = settings.MODEL_PATH + ".data"
-    if os.path.exists(data_path):
-        expected_data_hash = expected_integrity.get("model.onnx.data")
-        if not expected_data_hash:
-            logger.critical(f"[FAIL-CLOSED] File pesi esterni presente ({data_path}) ma nessun hash registrato nei metadati!")
-            return False
-        actual_data_hash = compute_file_sha256(data_path)
-        if actual_data_hash.lower() != expected_data_hash.lower():
-            logger.critical(
-                f"[SECURITY ALERT] Hash SHA-256 non corrispondente per i pesi {data_path}! "
-                f"Atteso: {expected_data_hash}, Calcolato: {actual_data_hash}."
-            )
-            return False
-
-    logger.info(f"[✓] Integrità crittografica SHA-256 verificata con successo per tutti gli artefatti.")
-
-    if settings.MODEL_SIGNING_PUBLIC_KEY_PEM:
-        if not verify_manifest_ed25519(metadata, settings.MODEL_SIGNING_PUBLIC_KEY_PEM):
-            logger.critical("[FAIL-CLOSED] Firma Ed25519 del manifest model_metadata.json assente o non valida!")
-            return False
-        logger.info("[✓] Firma asimmetrica Ed25519 del manifest verificata.")
-
+    logger.info(
+        "[✓] Integrità SHA-256 verificata%s.",
+        " e firma Ed25519 del manifest valida" if signature_required() else " (firma non richiesta in ambiente di test)",
+    )
     return True
 
 

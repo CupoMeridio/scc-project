@@ -44,12 +44,12 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
+from common.model_integrity import public_pem_from_private, sha256_file, verify_model_dir
 from common.model_signing import sign_manifest_ed25519
 from model.train_lstm import (
     CLASS_DESCRIPTIONS,
     EXOG,
     GlucoseHybridLSTM,
-    compute_sha256,
     evaluate_model,
     export_onnx_model,
     to_class,
@@ -364,31 +364,17 @@ def _normalize(seq: np.ndarray, exog: np.ndarray, scaler: Dict[str, Any]) -> Tup
     return (seq - s_mean) / s_std, (exog - e_mean) / e_std
 
 
-def evaluate_onnx_champion(
-    model_dir: Path, test: SplitTensors
-) -> Tuple[float, float, float, Dict[str, Any]]:
-    """Valuta in ONNX Runtime il modello Champion verificandone SHA-256."""
-    rmse, mae, acc, meta, _ = evaluate_onnx_champion_with_preds(model_dir, test)
-    return rmse, mae, acc, meta
-
-
 def evaluate_onnx_champion_with_preds(
     model_dir: Path, test: SplitTensors
 ) -> Tuple[float, float, float, Dict[str, Any], np.ndarray]:
-    """Valuta in ONNX Runtime il Champion e restituisce anche il vettore delle predizioni."""
+    """
+    Valuta in ONNX Runtime il Champion e restituisce anche il vettore delle predizioni.
+    Ricontrolla gli hash dei file; la firma la verifica run_retrain_job subito dopo il download.
+    """
     import onnxruntime as ort
 
-    meta_path = model_dir / "model_metadata.json"
     onnx_path = model_dir / "model.onnx"
-    meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    integrity = meta.get("artifacts_integrity", {})
-
-    if compute_sha256(str(onnx_path)).lower() != str(integrity.get("model.onnx", "")).lower():
-        raise RuntimeError("Checksum model.onnx del Champion non valido.")
-    data_path = model_dir / "model.onnx.data"
-    if data_path.is_file():
-        if compute_sha256(str(data_path)).lower() != str(integrity.get("model.onnx.data", "")).lower():
-            raise RuntimeError("Checksum model.onnx.data del Champion non valido.")
+    meta = verify_model_dir(model_dir, None, require_signature=False)
 
     seq_n, exog_n = _normalize(test.seq, test.exog, meta["scaler"])
     so = ort.SessionOptions()
@@ -571,11 +557,11 @@ def train_and_export_challenger(
         str(onnx_path),
     )
 
-    onnx_sha = compute_sha256(str(onnx_path))
+    onnx_sha = sha256_file(str(onnx_path))
     integrity: Dict[str, str] = {"model.onnx": onnx_sha}
     data_path = output_dir / "model.onnx.data"
     if data_path.is_file():
-        integrity["model.onnx.data"] = compute_sha256(str(data_path))
+        integrity["model.onnx.data"] = sha256_file(str(data_path))
 
     new_version = _bump_patch_version(champion_version)
     metadata: Dict[str, Any] = {
@@ -710,6 +696,10 @@ def run_retrain_job(
         champion_dir = work_dir / "champion"
         challenger_dir = work_dir / "challenger"
         repo_manifest = download_champion_artifacts(model_repo_url, champion_dir)
+        # Il Challenger nasce dai pesi del Champion e viene firmato dal trainer: un Champion
+        # alterato nel repository ne uscirebbe con una firma valida. Prima di usarlo se ne
+        # verifica quindi la firma, con la chiave pubblica ricavata da quella di firma.
+        verify_model_dir(champion_dir, public_pem_from_private(signing_private_pem))
         champ_meta_raw = json.loads((champion_dir / "model_metadata.json").read_text(encoding="utf-8"))
         trained_until = _parse_iso_utc(champ_meta_raw.get("trained_until"))
 

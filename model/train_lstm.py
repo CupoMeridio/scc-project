@@ -26,7 +26,6 @@ import os         # Modulo standard per la manipolazione di cartelle e percorsi 
 import glob       # Ricerca di file su disco tramite pattern (es. trova tutti i CSV dei pazienti)
 import inspect    # Ispezione firma torch.onnx.export (compatibilità PyTorch >=2.9 dynamo=False)
 import json       # Serializzazione e salvataggio dei metadati e dei parametri di normalizzazione
-import hashlib    # Funzioni di hashing crittografico (SHA-256) per l'integrità e audit del modello
 import datetime   # Generazione di timestamp per tracciare la data esatta di addestramento
 import argparse   # Gestione dei parametri passati da riga di comando (es. --epochs, --data)
 from pathlib import Path # Gestione object-oriented dei percorsi su Windows/Linux/macOS
@@ -83,6 +82,7 @@ DISCARDED_SIGNALS = ["ST(t)", "EA(t)", "HR(t)"]
 # - Classe 6: [10.0, 13.9) -> Iperglicemia Elevata (necessità di monitoraggio)
 # - Classe 7: [13.9, +inf) -> Iperglicemia Grave (rischio chetoacidosi diabetica - DKA)
 from common import CLASS_BINS
+from common.model_integrity import sha256_file
 from common.dataset_split import SPLIT_GAP_ROWS, heldout_start
 
 BINS = CLASS_BINS
@@ -137,20 +137,6 @@ def export_onnx_model(
         },
         **extra_kwargs,
     )
-
-
-def compute_sha256(filepath: str) -> str:
-    """
-    Calcola l'impronta crittografica SHA-256 del file specificato.
-    Garantisce l'integrità del modello (Supply Chain Security): in produzione
-    la Web App verificherà che il file onnx non sia stato manomesso o corrotto.
-    """
-    hasher = hashlib.sha256()
-    with open(filepath, "rb") as f:
-        # Legge il file a blocchi da 64 KB per non saturare la memoria RAM
-        for chunk in iter(lambda: f.read(65536), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
 
 
 # =============================================================================
@@ -568,9 +554,9 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
     
     # Calcolo dell'hash SHA256 degli artefatti per audit di sicurezza (Supply Chain Security).
     # Se PyTorch ha esportato i pesi su file esterno (.data), include anche il checksum dei pesi!
-    model_sha256 = compute_sha256(onnx_path)
+    model_sha256 = sha256_file(onnx_path)
     data_path = onnx_path + ".data"
-    data_sha256 = compute_sha256(data_path) if os.path.exists(data_path) else None
+    data_sha256 = sha256_file(data_path) if os.path.exists(data_path) else None
     
     artifacts_integrity = {
         "model.onnx": model_sha256

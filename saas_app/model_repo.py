@@ -26,7 +26,6 @@ elenco versioni).
 import argparse
 import base64
 import fcntl
-import hashlib
 import json
 import logging
 import os
@@ -44,7 +43,7 @@ from fastapi import FastAPI, Header, HTTPException, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from common.model_signing import verify_manifest_ed25519
+from common.model_integrity import ModelIntegrityError, sha256_file, verify_model_dir
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -67,18 +66,6 @@ _VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$")
 
 class RepositoryError(Exception):
     """Errore di stato del repository (versione assente, conflitto, artefatti non validi)."""
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _now() -> str:
@@ -132,28 +119,15 @@ def _repo_lock() -> Iterator[None]:
 
 
 def _verify_dir_integrity(model_dir: Path, require_signature: bool = False) -> Dict[str, object]:
-    meta_path = model_dir / "model_metadata.json"
-    onnx_path = model_dir / "model.onnx"
-    if not meta_path.is_file() or not onnx_path.is_file():
-        raise ValueError("Artefatti minimi (model.onnx / model_metadata.json) mancanti.")
-
-    metadata = json.loads(meta_path.read_text(encoding="utf-8"))
-    integrity = metadata.get("artifacts_integrity", {})
-    expected_onnx = integrity.get("model.onnx", metadata.get("model_sha256", ""))
-    if not expected_onnx or _sha256_file(onnx_path).lower() != str(expected_onnx).lower():
-        raise ValueError("Hash SHA-256 non valido per model.onnx.")
-
-    data_path = model_dir / "model.onnx.data"
-    if data_path.is_file():
-        expected_data = integrity.get("model.onnx.data", "")
-        if not expected_data or _sha256_file(data_path).lower() != str(expected_data).lower():
-            raise ValueError("Hash SHA-256 non valido per model.onnx.data.")
-
-    if require_signature:
-        pub_pem = _signing_key()
-        if pub_pem and not verify_manifest_ed25519(metadata, pub_pem):
-            raise ValueError("Firma Ed25519 del manifest non valida o assente.")
-    return metadata
+    """
+    Hash SHA-256 degli artefatti e, se richiesto, firma Ed25519 del manifest
+    (common/model_integrity.py). La firma si richiede per pubblicazione e messa in servizio;
+    la baseline dell'immagine al primo avvio può non essere firmata (la firma il deploy).
+    Senza chiave pubblica la verifica fallisce, salvo che nei test senza chiave.
+    """
+    pub_pem = _signing_key()
+    check_signature = require_signature and (bool(pub_pem) or SAAS_ENV != "test")
+    return verify_model_dir(model_dir, pub_pem, require_signature=check_signature)
 
 
 def _read_active() -> Dict[str, object]:
@@ -279,7 +253,7 @@ def bootstrap_repository() -> None:
 
 
 def _artifact_hashes(model_dir: Path) -> Dict[str, str]:
-    return {f: _sha256_file(model_dir / f) for f in ("model.onnx", "model.onnx.data") if (model_dir / f).is_file()}
+    return {f: sha256_file(model_dir / f) for f in ("model.onnx", "model.onnx.data") if (model_dir / f).is_file()}
 
 
 def publish_from_dir(staging: Path) -> Tuple[str, str]:
@@ -427,6 +401,8 @@ def list_versions() -> List[Dict[str, object]]:
 async def lifespan(_app: FastAPI):
     if SAAS_ENV != "test" and len(MODEL_REPO_UPLOAD_TOKEN) < 32:
         raise RuntimeError("[FAIL-CLOSED] MODEL_REPO_UPLOAD_TOKEN mancante o inferiore a 32 caratteri.")
+    if SAAS_ENV != "test" and "BEGIN PUBLIC KEY" not in _signing_key():
+        raise RuntimeError("[FAIL-CLOSED] MODEL_SIGNING_PUBLIC_KEY_PEM mancante: firme dei modelli non verificabili.")
     bootstrap_repository()
     yield
 
@@ -557,15 +533,6 @@ def publish_model(
         data_bytes = base64.b64decode(bundle.data_b64, validate=True) if bundle.data_b64 else None
         meta = json.loads(meta_bytes.decode("utf-8"))
         validate_version_name(meta.get("model_version"))
-        integrity = meta.get("artifacts_integrity", {})
-        if _sha256_bytes(onnx_bytes).lower() != str(integrity.get("model.onnx", "")).lower():
-            raise ValueError("Checksum model.onnx non corrispondente.")
-        if data_bytes is not None:
-            if _sha256_bytes(data_bytes).lower() != str(integrity.get("model.onnx.data", "")).lower():
-                raise ValueError("Checksum model.onnx.data non corrispondente.")
-        pub_pem = _signing_key()
-        if pub_pem and not verify_manifest_ed25519(meta, pub_pem):
-            raise ValueError("Firma Ed25519 del manifest non valida o assente.")
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
@@ -576,7 +543,11 @@ def publish_model(
         (staging / "model.onnx").write_bytes(onnx_bytes)
         if data_bytes is not None:
             (staging / "model.onnx.data").write_bytes(data_bytes)
+        # Hash e firma si verificano una volta sola, sui file scritti (publish_from_dir).
         version, outcome = publish_from_dir(staging)
+    except ModelIntegrityError as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except RepositoryError as exc:
         shutil.rmtree(staging, ignore_errors=True)
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc

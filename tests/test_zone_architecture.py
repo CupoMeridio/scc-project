@@ -616,7 +616,7 @@ def test_training_zone_splits_champion_eval_and_promotion_gate():
         TrainingRow,
         bootstrap_promotion_decision,
         build_temporal_splits_from_series,
-        evaluate_onnx_champion,
+        evaluate_onnx_champion_with_preds,
         should_promote_challenger,
     )
 
@@ -684,7 +684,7 @@ def test_training_zone_splits_champion_eval_and_promotion_gate():
     assert ok_few is False
 
     model_dir = Path(__file__).resolve().parent.parent / "model"
-    rmse, mae, acc, meta = evaluate_onnx_champion(model_dir, test)
+    rmse, mae, acc, meta, _ = evaluate_onnx_champion_with_preds(model_dir, test)
     assert rmse >= 0.0
     assert mae >= 0.0
     assert 0.0 <= acc <= 1.0
@@ -836,3 +836,52 @@ def test_seed_replay_timestamps_are_continuous_except_sensor_gaps():
     steps = [(b - a).total_seconds() / 60 for a, b in zip(ts, ts[1:])]
     assert ts[-1] == now
     assert steps == [5, 5, 35, 5]
+
+
+def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Firma del modello fail-closed: senza chiave pubblica nessun servizio accetta il modello."""
+    import shutil
+
+    from common.model_integrity import ModelIntegrityError, public_pem_from_private, verify_model_dir
+    from common.model_signing import sign_manifest_ed25519
+
+    priv_pem, pub_pem = _generate_ed25519_pair()
+    assert public_pem_from_private(priv_pem) == pub_pem
+
+    # Cartella modello firmata, copiata dalla baseline del repository.
+    model_dir = tmp_path / "signed"
+    model_dir.mkdir()
+    shutil.copy2(Path(ml_settings.MODEL_PATH), model_dir / "model.onnx")
+    meta = json.loads(Path(ml_settings.METADATA_PATH).read_text(encoding="utf-8"))
+    meta.pop("manifest_signature", None)
+    meta["manifest_signature"] = sign_manifest_ed25519(meta, priv_pem)
+    (model_dir / "model_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    # Verifica comune: firma valida, chiave mancante, chiave sbagliata, manifest alterato.
+    assert verify_model_dir(model_dir, pub_pem)["model_version"] == meta["model_version"]
+    with pytest.raises(ModelIntegrityError, match="non configurata"):
+        verify_model_dir(model_dir, "")
+    with pytest.raises(ModelIntegrityError, match="Firma"):
+        verify_model_dir(model_dir, _generate_ed25519_pair()[1])
+    tampered = dict(meta, trained_until="2030-01-01T00:00:00+00:00")
+    (model_dir / "model_metadata.json").write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(ModelIntegrityError, match="Firma"):
+        verify_model_dir(model_dir, pub_pem)  # così il trainer rifiuta un Champion alterato
+
+    # Servizio ML in produzione senza chiave: il modello non viene caricato.
+    monkeypatch.setattr(ml_settings, "ML_ENV", "production")
+    monkeypatch.setattr(ml_settings, "MODEL_SIGNING_PUBLIC_KEY_PEM", "")
+    assert ml_main.verify_artifacts_integrity(json.loads(Path(ml_settings.METADATA_PATH).read_text())) is False
+
+    # Model Repository in produzione senza chiave: non parte, e non attiva versioni.
+    monkeypatch.setattr(model_repo, "MODEL_REPO_DIR", tmp_path / "repo")
+    monkeypatch.setattr(model_repo, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
+    monkeypatch.setattr(model_repo, "MODEL_SIGNING_PUBLIC_KEY_PEM", "")
+    monkeypatch.delenv("MODEL_SIGNING_PUBLIC_KEY_PEM", raising=False)
+    monkeypatch.setattr(model_repo, "SAAS_ENV", "production")
+    with pytest.raises(RuntimeError, match="MODEL_SIGNING_PUBLIC_KEY_PEM"):
+        with TestClient(model_repo.app):
+            pass
+    (model_dir / "model_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(ModelIntegrityError, match="non configurata"):
+        model_repo._verify_dir_integrity(model_dir, require_signature=True)
