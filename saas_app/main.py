@@ -4,13 +4,19 @@ RUOLO: Applicazione FastAPI SaaS con validazione fail-fast dei segreti e header 
 """
 
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from sqlalchemy import text
 
 from common.http_security import apply_security_headers, request_id_from_header
-from saas_app.auth import _get_revocation_redis, reload_revocations_into_identity_store, reset_revocation_redis
+from saas_app.auth import (
+    _get_revocation_redis,
+    reload_revocations_into_identity_store,
+    reset_revocation_redis,
+    revocations_loaded,
+)
 from saas_app.config import configure_logging, saas_settings
 from saas_app.db import SessionLocal
 from saas_app.iam_client import close_iam_client
@@ -31,15 +37,26 @@ _ROUTERS_BY_MODE = {
 }
 
 
-def _reload_revocations() -> None:
-    """L'identity store non ha volume: all'avvio dell'IAM riprende le revoche da PostgreSQL."""
+# Ogni quanto l'IAM controlla che l'identity store abbia ancora il marcatore delle revoche.
+REVOCATION_WATCH_SECONDS = 5
+
+
+def _reload_revocations_if_needed() -> None:
+    """Identity store vuoto (avvio o riavvio di Redis): l'IAM riprende le revoche da PostgreSQL."""
     try:
+        if revocations_loaded():
+            return
         with SessionLocal() as db:
             count = reload_revocations_into_identity_store(db)
         logger.info("[✓] Revoche ancora valide ricaricate nell'identity store: %d.", count)
     except Exception as exc:
-        # Non blocca l'avvio: le revoche restano comunque verificate su PostgreSQL dall'IAM.
+        # Senza marcatore i servizi rifiutano le sessioni: si riprova al giro successivo.
         logger.error("Ricaricamento delle revoche nell'identity store fallito: %s", exc)
+
+
+def _watch_revocations(stop: threading.Event) -> None:
+    while not stop.wait(REVOCATION_WATCH_SECONDS):
+        _reload_revocations_if_needed()
 
 
 def create_app(service_mode: str | None = None) -> FastAPI:
@@ -57,9 +74,13 @@ def create_app(service_mode: str | None = None) -> FastAPI:
             saas_settings.SAAS_ENV,
             active_mode,
         )
+        stop_watch = threading.Event()
         if active_mode == "iam":
-            _reload_revocations()
+            _reload_revocations_if_needed()
+            threading.Thread(target=_watch_revocations, args=(stop_watch,), daemon=True,
+                             name="revocation-watch").start()
         yield
+        stop_watch.set()
         close_http_client()
         close_iam_client()
         close_sync_redis()

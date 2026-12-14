@@ -2,7 +2,7 @@
 FILE: saas_app/sla_monitor.py
 RUOLO: SLA monitor (Deployment, una replica): agente di polling sul percorso della previsione.
 
-- ogni 30 secondi il paziente di test dichiara un pasto attraverso il gateway: il percorso
+- ogni 30 secondi il paziente di test dichiara un pasto (senza carboidrati) attraverso il gateway: il percorso
   completo (gateway, IAM, servizio paziente, servizio di previsione, PostgreSQL), quello a
   cui si riferisce l'obiettivo sul tempo di risposta;
 - ogni 5 minuti il suo dispositivo simulato invia, sempre dal gateway, i campioni dell'ultima
@@ -48,6 +48,10 @@ CONSECUTIVE_FAILURES_ALERT = 2
 MAX_PENDING_MEASURES = 150
 STEP_MINUTES = 5
 HISTORY_SAMPLES = 13
+# Pasto senza carboidrati: percorre tutto il percorso della previsione (modello compreso) ma
+# non lascia code di assorbimento. Con pasti veri ogni 30 s la somma delle code delle ultime
+# 6 ore supererebbe il tasso fisiologico massimo e il modello rifiuterebbe l'input.
+SLA_MEAL = {"carbs_g": 0.0}
 
 
 def synthetic_glucose(at: datetime) -> float:
@@ -106,13 +110,13 @@ class SlaMonitor:
         return True
 
     def _declare_meal(self) -> httpx.Response:
-        resp = self._post("/api/patient/meals", json={"carbs_g": 30.0})
+        resp = self._post("/api/patient/meals", json=SLA_MEAL)
         if resp.status_code == 401:
             # Token di accesso scaduto: rinnovo con il refresh token, altrimenti nuovo login.
             refreshed = self._post("/api/auth/refresh")
             if refreshed.status_code != 200 and not self._login():
                 return resp
-            resp = self._post("/api/patient/meals", json={"carbs_g": 30.0})
+            resp = self._post("/api/patient/meals", json=SLA_MEAL)
         return resp
 
     def check_forecast(self) -> SlaMeasure:

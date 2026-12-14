@@ -13,6 +13,7 @@ class Gateway:
     def __init__(self):
         self.meal_codes = []          # codici da restituire ai prossimi pasti (poi 200)
         self.ingested = []
+        self.meals = []
         self.logins = 0
         self.refreshes = 0
 
@@ -25,6 +26,7 @@ class Gateway:
             self.refreshes += 1
             return httpx.Response(200, json={"status": "refreshed"})
         if path == "/api/patient/meals":
+            self.meals.append(json.loads(request.content))
             code = self.meal_codes.pop(0) if self.meal_codes else 200
             if code == 200:
                 return httpx.Response(200, json={"outcome_code": "PROCEED_REGULAR"})
@@ -56,6 +58,8 @@ def test_forecast_and_ingest_measures_and_session_renewal():
     monitor, gw, measures, alerts = _monitor()
     ok = monitor.check_forecast()
     assert ok.kind == "forecast" and ok.ok and ok.latency_ms is not None
+    # Nessun carboidrato: i pasti di test non accumulano assorbimento nell'input del modello.
+    assert gw.meals == [{"carbs_g": 0.0}]
 
     # Token di accesso scaduto: il monitor rinnova la sessione e ripete la richiesta.
     gw.meal_codes = [401]

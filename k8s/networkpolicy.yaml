@@ -109,7 +109,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app: diabetes-redis
+              app: diabetes-redis-identity
       ports:
         - protocol: TCP
           port: 6379
@@ -160,7 +160,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app: diabetes-redis
+              app: diabetes-redis-identity
       ports:
         - protocol: TCP
           port: 6379
@@ -204,7 +204,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app: diabetes-redis
+              app: diabetes-redis-identity
       ports:
         - protocol: TCP
           port: 6379
@@ -242,7 +242,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app: diabetes-redis
+              app: diabetes-redis-queue
       ports:
         - protocol: TCP
           port: 6379
@@ -311,15 +311,16 @@ spec:
         - protocol: TCP
           port: 8002
 ---
+# Identity store: IAM e servizi applicativi; l'endpoint di ingestione (DMZ) no. Nessuna uscita.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: redis-policy
+  name: redis-identity-policy
   namespace: default
 spec:
   podSelector:
     matchLabels:
-      app: diabetes-redis
+      app: diabetes-redis-identity
   policyTypes:
     - Ingress
     - Egress
@@ -334,6 +335,25 @@ spec:
         - podSelector:
             matchLabels:
               app: diabetes-manager-api
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+# Coda di ingestione: solo l'endpoint che accoda e il worker che consuma. Nessuna uscita.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-queue-policy
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      app: diabetes-redis-queue
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
         - podSelector:
             matchLabels:
               app: diabetes-ingest-api
@@ -360,7 +380,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app: diabetes-redis
+              app: diabetes-redis-queue
       ports:
         - protocol: TCP
           port: 6379

@@ -68,12 +68,13 @@ fi
 # Step 1: pod senza label -> traffico diretto verso IP dei pod bloccato
 say ""
 say "[+] Step 1: pod NON autorizzato (nessuna label) - tutte le connessioni dirette devono FALLIRE..."
-REDIS_POD_IP="$(kubectl get pod -l app=diabetes-redis -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
+REDIS_POD_IP="$(kubectl get pod -l app=diabetes-redis-identity -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
+QUEUE_POD_IP="$(kubectl get pod -l app=diabetes-redis-queue -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
 PG_POD_IP="$(kubectl get pod -l cnpg.io/cluster=diabetes-pg -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
 ML_POD_IP="$(kubectl get pod -l app=diabetes-forecasting-api -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
 REPO_POD_IP="$(kubectl get pod -l app=diabetes-model-repo -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
 IAM_POD_IP="$(kubectl get pod -l app=diabetes-iam-api -o jsonpath='{.items[0].status.podIP}' 2>/dev/null || true)"
-if [ -z "$REDIS_POD_IP" ] || [ -z "$PG_POD_IP" ] || [ -z "$ML_POD_IP" ] || [ -z "$REPO_POD_IP" ] || [ -z "$IAM_POD_IP" ]; then
+if [ -z "$REDIS_POD_IP" ] || [ -z "$QUEUE_POD_IP" ] || [ -z "$PG_POD_IP" ] || [ -z "$ML_POD_IP" ] || [ -z "$REPO_POD_IP" ] || [ -z "$IAM_POD_IP" ]; then
   say "    [FAIL] Impossibile rilevare i pod IP di destinazione."
   exit 1
 fi
@@ -82,7 +83,7 @@ UNAUTH_OUT="$(kubectl run np-test-unauth --rm -i --restart=Never --image=busybox
   --namespace "$NAMESPACE" --timeout=60s -- \
   sh -c "
     reach=0; blocked=0;
-    for pair in '${REDIS_POD_IP} 6379' '${PG_POD_IP} 5432' '${ML_POD_IP} 8000' '${REPO_POD_IP} 8002' '${IAM_POD_IP} 8001'; do
+    for pair in '${REDIS_POD_IP} 6379' '${QUEUE_POD_IP} 6379' '${PG_POD_IP} 5432' '${ML_POD_IP} 8000' '${REPO_POD_IP} 8002' '${IAM_POD_IP} 8001'; do
       set -- \$pair;
       if nc -w ${TIMEOUT} \"\$1\" \"\$2\" </dev/null >/dev/null 2>&1; then
         echo \"UNAUTH REACHABLE \$1:\$2\"; reach=\$((reach+1));
@@ -94,10 +95,10 @@ UNAUTH_OUT="$(kubectl run np-test-unauth --rm -i --restart=Never --image=busybox
   " 2>&1 || true)"
 say_cmd "$UNAUTH_OUT"
 UNAUTH_SUMMARY="$(printf '%s\n' "$UNAUTH_OUT" | grep 'UNAUTH SUMMARY' || true)"
-if [ "$UNAUTH_SUMMARY" = "UNAUTH SUMMARY reachable=0 blocked=5" ]; then
-  say "    [OK] tutte e 5 le connessioni dirette bloccate dal CNI."
+if [ "$UNAUTH_SUMMARY" = "UNAUTH SUMMARY reachable=0 blocked=6" ]; then
+  say "    [OK] tutte e 6 le connessioni dirette bloccate dal CNI."
 else
-  say "    [FAIL] atteso 'reachable=0 blocked=5', trovato: ${UNAUTH_SUMMARY:-nessun riepilogo}"
+  say "    [FAIL] atteso 'reachable=0 blocked=6', trovato: ${UNAUTH_SUMMARY:-nessun riepilogo}"
   FAILED=1
 fi
 
@@ -145,22 +146,29 @@ run_zone_probe() {
   fi
 }
 
-# Step 2: Clinical API -> accede IAM(provisioning)/PG/ML/Redis(revoca RO), bloccata da ModelRepo
+# Step 2: Clinical API -> accede IAM(provisioning)/PG/ML/identity store, bloccata da ModelRepo e coda
 run_zone_probe "np-test-clinical" "app=diabetes-clinical-api" \
-  "diabetes-iam-service:443 diabetes-pg-rw:5432 diabetes-forecasting-service:443 redis-service:6379" \
-  "diabetes-model-repo:443" \
-  "ZONE SUMMARY allow_ok=4 allow_fail=0 deny_ok=1 deny_fail=0"
+  "diabetes-iam-service:443 diabetes-pg-rw:5432 diabetes-forecasting-service:443 redis-identity:6379" \
+  "diabetes-model-repo:443 redis-queue:6379" \
+  "ZONE SUMMARY allow_ok=4 allow_fail=0 deny_ok=2 deny_fail=0"
 
 # Step 3: Manager API -> accede PG/ML/Redis(revoca RO); BLOCCATA da IAM e ModelRepo (V1)
 run_zone_probe "np-test-manager" "app=diabetes-manager-api" \
-  "diabetes-pg-rw:5432 diabetes-forecasting-service:443 redis-service:6379" \
-  "diabetes-iam-service:443 diabetes-model-repo:443" \
-  "ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=2 deny_fail=0"
+  "diabetes-pg-rw:5432 diabetes-forecasting-service:443 redis-identity:6379" \
+  "diabetes-iam-service:443 diabetes-model-repo:443 redis-queue:6379" \
+  "ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0"
 
 # Step 4: Training Zone -> accede PG/ModelRepo, bloccata da Redis/IAM/ML
 run_zone_probe "np-test-trainer" "app=diabetes-model-trainer" \
   "diabetes-pg-rw:5432 diabetes-model-repo:443" \
-  "redis-service:6379 diabetes-iam-service:443 diabetes-forecasting-service:443" \
+  "redis-identity:6379 redis-queue:6379 diabetes-iam-service:443 diabetes-forecasting-service:443" \
+  "ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=4 deny_fail=0"
+
+# Step 4b: endpoint di ingestione (DMZ) -> accoda e verifica il dispositivo; non raggiunge
+# l'identity store, l'IAM né il servizio di previsione.
+run_zone_probe "np-test-ingest" "app=diabetes-ingest-api" \
+  "redis-queue:6379 diabetes-pg-rw:5432" \
+  "redis-identity:6379 diabetes-iam-service:443 diabetes-forecasting-service:443" \
   "ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=3 deny_fail=0"
 
 # Step 5: Gateway F5 NGINX Ingress (namespace + label del controller) -> raggiunge i servizi
@@ -173,8 +181,8 @@ if kubectl get namespace nginx-ingress >/dev/null 2>&1; then
   # altrimenti non si risolvono e i DENY risulterebbero "bloccati" senza merito.
   run_zone_probe "np-test-gateway" "app.kubernetes.io/name=nginx-ingress" \
     "diabetes-frontend-service.default:80 diabetes-iam-service.default:443 diabetes-clinical-service.default:443 diabetes-manager-service.default:443 diabetes-ingest-service.default:443" \
-    "redis-service.default:6379 diabetes-pg-rw.default:5432" \
-    "ZONE SUMMARY allow_ok=5 allow_fail=0 deny_ok=2 deny_fail=0" \
+    "redis-identity.default:6379 redis-queue.default:6379 diabetes-pg-rw.default:5432" \
+    "ZONE SUMMARY allow_ok=5 allow_fail=0 deny_ok=3 deny_fail=0" \
     "nginx-ingress"
 else
   say "    [SKIP] namespace nginx-ingress assente: controller F5 non installato (gateway in fase di migrazione)."

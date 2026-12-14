@@ -57,6 +57,21 @@ class _FakeRevocationRedis:
     def setex(self, key: str, _ttl: int, value: str) -> None:
         self.store[key] = value
 
+    def set(self, key: str, value: str) -> None:
+        self.store[key] = value
+
+    def exists(self, key: str) -> int:
+        return int(key in self.store)
+
+    def info(self, _section: str) -> dict:
+        return {"run_id": "fake"}
+
+    def pipeline(self, transaction: bool = True):
+        return self
+
+    def execute(self) -> list:
+        return []
+
     def ping(self) -> bool:
         return True
 
@@ -948,3 +963,38 @@ def test_champion_quality_check_and_reports(tmp_path, monkeypatch: pytest.Monkey
         latest = tc.get("/reports/latest").json()
         assert latest["status"] == "alert" and latest["champion_version"] == "1.0.2"
         assert latest["retrain_outcome"] == "published_gate_failed"
+
+
+def test_identity_store_restart_refuses_sessions_until_revocations_reloaded(
+    isolated_db, monkeypatch: pytest.MonkeyPatch
+):
+    """Identity store riavviato vuoto: 503 finché l'IAM non ricarica le revoche; un token revocato resta revocato."""
+    from saas_app import main as saas_main
+
+    fake_redis = _FakeRevocationRedis()
+    monkeypatch.setattr(saas_auth, "_get_revocation_redis", lambda readonly=True: fake_redis)
+
+    with TestClient(create_app("iam")) as iam_tc:
+        assert fake_redis.exists(saas_auth.REVOCATIONS_LOADED_KEY)   # scritto all'avvio dell'IAM
+        cookies = []
+        for _ in range(2):
+            login = iam_tc.post("/api/auth/login", json={"username": "dr.rossi", "password": "TestDoctor-2026!"})
+            assert login.status_code == 200
+            cookies.append(login.cookies.get(saas_settings.COOKIE_NAME))
+            iam_tc.cookies.clear()
+        revoked_cookie, valid_cookie = cookies
+        iam_tc.cookies.set(saas_settings.COOKIE_NAME, revoked_cookie)
+        assert iam_tc.post("/api/auth/logout").status_code == 200
+
+    with TestClient(create_app("clinical")) as clin_tc:
+        monkeypatch.setattr(saas_settings, "SERVICE_MODE", "clinical")
+        clin_tc.cookies.set(saas_settings.COOKIE_NAME, valid_cookie)
+        assert clin_tc.get("/api/doctor/patients").status_code == 200
+
+        fake_redis.store.clear()                                       # riavvio: identity store vuoto
+        assert clin_tc.get("/api/doctor/patients").status_code == 503  # fail-closed
+
+        saas_main._reload_revocations_if_needed()                      # giro di controllo dell'IAM
+        assert clin_tc.get("/api/doctor/patients").status_code == 200
+        clin_tc.cookies.set(saas_settings.COOKIE_NAME, revoked_cookie)
+        assert clin_tc.get("/api/doctor/patients").status_code == 401  # revoca ricaricata da PostgreSQL

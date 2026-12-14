@@ -31,12 +31,12 @@ Ingress NGINX (Gateway: TLS, Rate Limiting, Path-Based Routing)
    ├── "/"                     ──▶ Frontend (2 repliche NGINX non-root, HTML/CSS/JS + Chart.js locale)
    ├── "/api/auth/*"           ──▶ IAM Zone (`diabetes-iam-api`, 2 repliche, ruolo `saas_iam`, firma Ed25519)
    ├── "/api/patient|doctor/*" ──▶ Clinical Zone (`diabetes-clinical-api`, 2 repliche, ruolo `saas_clinical`)
-   │                                  ├──▶ Verifica locale JWT EdDSA + Redis `revocation_ro` (TLS)
+   │                                  ├──▶ Verifica locale JWT EdDSA + identity store `redis-identity` (`revocation_ro`, TLS)
    │                                  └──▶ ML Inference (`diabetes-forecasting-service`, 3–6 repliche via HPA, HTTPS)
    └── "/api/manager/*"        ──▶ Manager Zone (`diabetes-manager-api`, 2 repliche, ruolo `saas_manager` su viste SQL)
 
 Solo Interni (NON esposti da Ingress):
-   ├── CGM Ingestion (`diabetes-ingest-service`, ruolo `saas_ingest`) ──▶ Coda Redis (`rediss://`) ──▶ Worker (`saas_worker`) ──┐
+   ├── CGM Ingestion (`diabetes-ingest-service`, ruolo `saas_ingest`) ──▶ Coda Redis (`redis-queue`, TLS) ──▶ Worker (`saas_worker`) ──┐
    ├── PostgreSQL HA (CNPG Primary + Standby, `verify-full` + `pg_dump` cifrato X25519/HKDF-SHA256/AES-256-GCM)              ◀┘
    └── Training Zone CronJob (`diabetes-model-trainer`, ruolo `saas_trainer` su `v_training_cgm_series`)
           └── Gate Champion/Challenger ──▶ Model Repository (`diabetes-model-repo`, PVC + SHA-256 + firma Ed25519)

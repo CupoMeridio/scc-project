@@ -258,7 +258,8 @@ try {
     Issue-InternalCert "ingest-internal-tls" "diabetes-ingest-service" "DNS:diabetes-ingest-service,DNS:diabetes-ingest-service.default.svc,DNS:localhost,IP:127.0.0.1"
     Issue-InternalCert "ml-internal-tls" "diabetes-forecasting-service" "DNS:diabetes-forecasting-service,DNS:diabetes-forecasting-service.default.svc,DNS:diabetes-forecasting-headless,DNS:diabetes-forecasting-headless.default.svc,DNS:localhost,IP:127.0.0.1"
     Issue-InternalCert "model-repo-internal-tls" "diabetes-model-repo" "DNS:diabetes-model-repo,DNS:diabetes-model-repo.default.svc,DNS:localhost,IP:127.0.0.1"
-    Issue-InternalCert "redis-internal-tls" "redis-service" "DNS:redis-service,DNS:redis-service.default.svc,DNS:localhost,IP:127.0.0.1"
+    Issue-InternalCert "redis-queue-tls" "redis-queue" "DNS:redis-queue,DNS:redis-queue.default.svc,DNS:localhost,IP:127.0.0.1"
+    Issue-InternalCert "redis-identity-tls" "redis-identity" "DNS:redis-identity,DNS:redis-identity.default.svc,DNS:localhost,IP:127.0.0.1"
 } finally {
     Remove-Item -Path $tmpTlsDir -Recurse -Force -ErrorAction SilentlyContinue
 }
@@ -281,6 +282,9 @@ $trainSalt      = Get-OrNew (Get-SecretField "migrator-secrets" "TRAINING_PSEUDO
 $redisPass      = Get-OrNew (Get-SecretField "redis-secrets" "REDIS_PASSWORD")
 $redisRevPass   = Get-OrNew (Get-SecretField "redis-secrets" "REDIS_REVOCATION_PASSWORD")
 $redisRlPass    = Get-OrNew (Get-SecretField "redis-secrets" "REDIS_RATELIMIT_PASSWORD")
+# Coda di ingestione: istanza Redis separata, un utente per chi accoda e uno per chi consuma.
+$queueIngestPass = Get-OrNew (Get-SecretField "redis-queue-secrets" "REDIS_QUEUE_INGEST_PASSWORD")
+$queueWorkerPass = Get-OrNew (Get-SecretField "redis-queue-secrets" "REDIS_QUEUE_WORKER_PASSWORD")
 $provisionToken = Get-OrNew (Get-SecretField "iam-secrets" "IAM_PROVISION_TOKEN") 32
 $modelRepoToken = Get-OrNew (Get-SecretField "training-secrets" "MODEL_REPO_UPLOAD_TOKEN") 32
 
@@ -352,25 +356,46 @@ Ensure-Secret "migrator-secrets" "generic" @(
 Ensure-Secret "iam-secrets" "generic" @(
     "--from-literal=DATABASE_URL=$(Get-PgUrl saas_iam $iamPw)",
     "--from-literal=JWT_PRIVATE_KEY_PEM=$jwtPriv",
-    "--from-literal=IAM_PROVISION_TOKEN=$provisionToken",
-    "--from-literal=REDIS_URL=rediss://:${redisPass}@redis-service:6379/0")
+    "--from-literal=IAM_PROVISION_TOKEN=$provisionToken")
 # Chiave AES-256 dei segreti TOTP: Secret a parte, montato solo nell'IAM.
 Ensure-Secret "iam-totp-key" "generic" @("--from-literal=TOTP_ENCRYPTION_KEY=$(New-RandomHex -Bytes 32)")
 Ensure-Secret "clinical-secrets" "generic" @(
     "--from-literal=DATABASE_URL=$(Get-PgUrl saas_clinical $clinicalPw)",
-    "--from-literal=IAM_PROVISION_TOKEN=$provisionToken",
-    "--from-literal=REDIS_REVOCATION_URL=rediss://revocation_ro:${redisRevPass}@redis-service:6379/0",
-    "--from-literal=REDIS_RATELIMIT_URL=rediss://ratelimit_rw:${redisRlPass}@redis-service:6379/0")
+    "--from-literal=IAM_PROVISION_TOKEN=$provisionToken")
 Ensure-Secret "manager-secrets" "generic" @(
-    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_manager $managerPw)",
-    "--from-literal=REDIS_REVOCATION_URL=rediss://revocation_ro:${redisRevPass}@redis-service:6379/0",
-    "--from-literal=REDIS_RATELIMIT_URL=rediss://ratelimit_rw:${redisRlPass}@redis-service:6379/0")
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_manager $managerPw)")
 Ensure-Secret "ingest-secrets" "generic" @(
-    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_ingest $ingestPw)",
-    "--from-literal=REDIS_URL=rediss://:${redisPass}@redis-service:6379/0")
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_ingest $ingestPw)")
 Ensure-Secret "worker-secrets" "generic" @(
-    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_worker $workerPw)",
-    "--from-literal=REDIS_URL=rediss://:${redisPass}@redis-service:6379/0")
+    "--from-literal=DATABASE_URL=$(Get-PgUrl saas_worker $workerPw)")
+Ensure-Secret "redis-queue-secrets" "generic" @(
+    "--from-literal=REDIS_QUEUE_INGEST_PASSWORD=$queueIngestPass",
+    "--from-literal=REDIS_QUEUE_WORKER_PASSWORD=$queueWorkerPass")
+
+# URL Redis di ogni componente: derivati dalle password, si riscrivono a ogni deploy così
+# seguono la topologia (coda e identity store in istanze separate). La patch passa da un
+# file per non dipendere dalle regole di quoting degli argomenti nativi di PowerShell.
+function Set-SecretValue {
+    param([string]$Secret, [string]$Key, [string]$Value)
+    $patchFile = New-TemporaryFile
+    try {
+        @{ stringData = @{ $Key = $Value } } | ConvertTo-Json -Compress | Set-Content -Path $patchFile -Encoding ascii
+        kubectl patch secret $Secret --type merge --patch-file $patchFile.FullName | Out-Null
+    } finally {
+        Remove-Item -Path $patchFile -Force -ErrorAction SilentlyContinue
+    }
+}
+function Get-RedisUrl {
+    param([string]$User, [string]$Password, [string]$Service)
+    return "rediss://${User}:${Password}@${Service}:6379/0"
+}
+Set-SecretValue "iam-secrets" "REDIS_URL" (Get-RedisUrl "" $redisPass "redis-identity")
+foreach ($s in @("clinical-secrets", "manager-secrets")) {
+    Set-SecretValue $s "REDIS_REVOCATION_URL" (Get-RedisUrl "revocation_ro" $redisRevPass "redis-identity")
+    Set-SecretValue $s "REDIS_RATELIMIT_URL" (Get-RedisUrl "ratelimit_rw" $redisRlPass "redis-identity")
+}
+Set-SecretValue "ingest-secrets" "REDIS_URL" (Get-RedisUrl "queue_ingest" $queueIngestPass "redis-queue")
+Set-SecretValue "worker-secrets" "REDIS_URL" (Get-RedisUrl "queue_worker" $queueWorkerPass "redis-queue")
 Ensure-Secret "aggregator-secrets" "generic" @(
     "--from-literal=DATABASE_URL=$(Get-PgUrl saas_aggregator $aggregatorPw)")
 Ensure-Secret "retention-secrets" "generic" @(
@@ -407,14 +432,17 @@ Write-Host "[+] Step 6: Redis, Model Repository, firma baseline Ed25519, Alembic
 # Redis non ha volume: un riavvio svuota coda e identity store, quindi lo si riavvia
 # solo quando i certificati sono stati rinnovati.
 kubectl apply -f k8s/redis.yaml
+# Istanza unica delle versioni precedenti (coda e identity store insieme, con volume).
+kubectl delete deployment/diabetes-redis service/redis-service pvc/redis-data secret/redis-internal-tls networkpolicy/redis-policy --ignore-not-found | Out-Null
 Apply-TaggedManifest k8s/model-repo.yaml
 if ($certsRenewed) {
-    kubectl rollout restart deployment/diabetes-redis
+    kubectl rollout restart deployment/diabetes-redis-queue deployment/diabetes-redis-identity
 }
 # Il Model Repository tiene le versioni sul PVC (strategia Recreate): il riavvio non perde
 # nulla e serve a caricare l'immagine appena ricompilata, che ha lo stesso tag.
 kubectl rollout restart deployment/diabetes-model-repo
-kubectl rollout status deployment/diabetes-redis --timeout=120s
+kubectl rollout status deployment/diabetes-redis-queue --timeout=120s
+kubectl rollout status deployment/diabetes-redis-identity --timeout=120s
 kubectl rollout status deployment/diabetes-model-repo --timeout=120s
 
 # Firma il manifest baseline 1.0.0 con Ed25519 e lo pubblica sul Model Repository.

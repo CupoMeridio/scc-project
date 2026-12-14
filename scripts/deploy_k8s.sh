@@ -179,7 +179,8 @@ issue_internal_cert "manager-internal-tls" "diabetes-manager-service" "DNS:diabe
 issue_internal_cert "ingest-internal-tls" "diabetes-ingest-service" "DNS:diabetes-ingest-service,DNS:diabetes-ingest-service.default.svc,DNS:localhost,IP:127.0.0.1"
 issue_internal_cert "ml-internal-tls" "diabetes-forecasting-service" "DNS:diabetes-forecasting-service,DNS:diabetes-forecasting-service.default.svc,DNS:diabetes-forecasting-headless,DNS:diabetes-forecasting-headless.default.svc,DNS:localhost,IP:127.0.0.1"
 issue_internal_cert "model-repo-internal-tls" "diabetes-model-repo" "DNS:diabetes-model-repo,DNS:diabetes-model-repo.default.svc,DNS:localhost,IP:127.0.0.1"
-issue_internal_cert "redis-internal-tls" "redis-service" "DNS:redis-service,DNS:redis-service.default.svc,DNS:localhost,IP:127.0.0.1"
+issue_internal_cert "redis-queue-tls" "redis-queue" "DNS:redis-queue,DNS:redis-queue.default.svc,DNS:localhost,IP:127.0.0.1"
+issue_internal_cert "redis-identity-tls" "redis-identity" "DNS:redis-identity,DNS:redis-identity.default.svc,DNS:localhost,IP:127.0.0.1"
 rm -rf "$TMP_TLS_DIR"
 echo "[✓] Certificati TLS interni verificati (CA + 7 servizi)."
 
@@ -204,6 +205,9 @@ TRAIN_SALT=$(secret_field migrator-secrets TRAINING_PSEUDO_SALT); TRAIN_SALT=${T
 REDIS_PASS=$(secret_field redis-secrets REDIS_PASSWORD);                 REDIS_PASS=${REDIS_PASS:-$(openssl rand -hex 16)}
 REDIS_REV_PASS=$(secret_field redis-secrets REDIS_REVOCATION_PASSWORD);  REDIS_REV_PASS=${REDIS_REV_PASS:-$(openssl rand -hex 16)}
 REDIS_RL_PASS=$(secret_field redis-secrets REDIS_RATELIMIT_PASSWORD);    REDIS_RL_PASS=${REDIS_RL_PASS:-$(openssl rand -hex 16)}
+# Coda di ingestione: istanza Redis separata, un utente per chi accoda e uno per chi consuma.
+QUEUE_INGEST_PASS=$(secret_field redis-queue-secrets REDIS_QUEUE_INGEST_PASSWORD); QUEUE_INGEST_PASS=${QUEUE_INGEST_PASS:-$(openssl rand -hex 16)}
+QUEUE_WORKER_PASS=$(secret_field redis-queue-secrets REDIS_QUEUE_WORKER_PASSWORD); QUEUE_WORKER_PASS=${QUEUE_WORKER_PASS:-$(openssl rand -hex 16)}
 PROVISION_TOKEN=$(secret_field iam-secrets IAM_PROVISION_TOKEN);         PROVISION_TOKEN=${PROVISION_TOKEN:-$(openssl rand -hex 32)}
 MODEL_REPO_TOKEN=$(secret_field training-secrets MODEL_REPO_UPLOAD_TOKEN); MODEL_REPO_TOKEN=${MODEL_REPO_TOKEN:-$(openssl rand -hex 32)}
 
@@ -310,8 +314,7 @@ ensure_secret migrator-secrets generic \
 ensure_secret iam-secrets generic \
   --from-literal=DATABASE_URL="$(pg_url saas_iam "$IAM_PW")" \
   --from-literal=JWT_PRIVATE_KEY_PEM="$JWT_PRIV_PEM" \
-  --from-literal=IAM_PROVISION_TOKEN="$PROVISION_TOKEN" \
-  --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0"
+  --from-literal=IAM_PROVISION_TOKEN="$PROVISION_TOKEN"
 
 # Chiave AES-256 dei segreti TOTP: Secret a parte, montato solo nell'IAM. Se andasse
 # persa, medici e responsabili dovrebbero riattivare il secondo fattore.
@@ -320,23 +323,35 @@ ensure_secret iam-totp-key generic \
 
 ensure_secret clinical-secrets generic \
   --from-literal=DATABASE_URL="$(pg_url saas_clinical "$CLINICAL_PW")" \
-  --from-literal=IAM_PROVISION_TOKEN="$PROVISION_TOKEN" \
-  --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${REDIS_REV_PASS}@redis-service:6379/0" \
-  --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${REDIS_RL_PASS}@redis-service:6379/0"
+  --from-literal=IAM_PROVISION_TOKEN="$PROVISION_TOKEN"
 
 # manager-secrets NON possiede alcuna credenziale IAM (V1)
 ensure_secret manager-secrets generic \
-  --from-literal=DATABASE_URL="$(pg_url saas_manager "$MANAGER_PW")" \
-  --from-literal=REDIS_REVOCATION_URL="rediss://revocation_ro:${REDIS_REV_PASS}@redis-service:6379/0" \
-  --from-literal=REDIS_RATELIMIT_URL="rediss://ratelimit_rw:${REDIS_RL_PASS}@redis-service:6379/0"
+  --from-literal=DATABASE_URL="$(pg_url saas_manager "$MANAGER_PW")"
 
 ensure_secret ingest-secrets generic \
-  --from-literal=DATABASE_URL="$(pg_url saas_ingest "$INGEST_PW")" \
-  --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0"
+  --from-literal=DATABASE_URL="$(pg_url saas_ingest "$INGEST_PW")"
 
 ensure_secret worker-secrets generic \
-  --from-literal=DATABASE_URL="$(pg_url saas_worker "$WORKER_PW")" \
-  --from-literal=REDIS_URL="rediss://:${REDIS_PASS}@redis-service:6379/0"
+  --from-literal=DATABASE_URL="$(pg_url saas_worker "$WORKER_PW")"
+
+ensure_secret redis-queue-secrets generic \
+  --from-literal=REDIS_QUEUE_INGEST_PASSWORD="$QUEUE_INGEST_PASS" \
+  --from-literal=REDIS_QUEUE_WORKER_PASSWORD="$QUEUE_WORKER_PASS"
+
+# URL Redis di ogni componente: derivati dalle password, si riscrivono a ogni deploy così
+# seguono la topologia (coda e identity store in istanze separate).
+set_secret_value() {
+  kubectl patch secret "$1" --type merge -p "{\"stringData\":{\"$2\":\"$3\"}}" >/dev/null
+}
+redis_url() { echo "rediss://$1:$2@$3:6379/0"; }
+set_secret_value iam-secrets REDIS_URL "$(redis_url "" "$REDIS_PASS" redis-identity)"
+for s in clinical-secrets manager-secrets; do
+  set_secret_value "$s" REDIS_REVOCATION_URL "$(redis_url revocation_ro "$REDIS_REV_PASS" redis-identity)"
+  set_secret_value "$s" REDIS_RATELIMIT_URL "$(redis_url ratelimit_rw "$REDIS_RL_PASS" redis-identity)"
+done
+set_secret_value ingest-secrets REDIS_URL "$(redis_url queue_ingest "$QUEUE_INGEST_PASS" redis-queue)"
+set_secret_value worker-secrets REDIS_URL "$(redis_url queue_worker "$QUEUE_WORKER_PASS" redis-queue)"
 
 ensure_secret aggregator-secrets generic \
   --from-literal=DATABASE_URL="$(pg_url saas_aggregator "$AGG_PW")"
@@ -387,14 +402,18 @@ echo "[+] Step 6: Avvio Redis TLS, Model Repository TLS, firma baseline Ed25519 
 # Redis non ha volume: un riavvio svuota coda e identity store, quindi lo si riavvia
 # solo quando i certificati sono stati rinnovati (al primo avvio i pod nascono gia' aggiornati).
 kubectl apply -f k8s/redis.yaml
+# Istanza unica delle versioni precedenti (coda e identity store insieme, con volume).
+kubectl delete deployment/diabetes-redis service/redis-service pvc/redis-data secret/redis-internal-tls networkpolicy/redis-policy \
+  --ignore-not-found >/dev/null
 apply_tagged k8s/model-repo.yaml
 if [ "$CERTS_RENEWED" = 1 ]; then
-  kubectl rollout restart deployment/diabetes-redis
+  kubectl rollout restart deployment/diabetes-redis-queue deployment/diabetes-redis-identity
 fi
 # Il Model Repository tiene le versioni sul PVC (strategia Recreate): il riavvio non perde
 # nulla e serve a caricare l'immagine appena ricompilata, che ha lo stesso tag.
 kubectl rollout restart deployment/diabetes-model-repo
-kubectl rollout status deployment/diabetes-redis --timeout=120s
+kubectl rollout status deployment/diabetes-redis-queue --timeout=120s
+kubectl rollout status deployment/diabetes-redis-identity --timeout=120s
 kubectl rollout status deployment/diabetes-model-repo --timeout=120s
 
 # Firma il manifest baseline 1.0.0 con Ed25519 e lo pubblica sul Model Repository

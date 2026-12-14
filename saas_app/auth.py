@@ -716,16 +716,38 @@ def rotate_refresh_token(db: Session, raw_refresh: Optional[str]) -> Tuple[User,
     return user, issued
 
 
+# Marcatore scritto dall'IAM quando le revoche sono state ricaricate nell'identity store.
+# Sta sotto il prefisso `revoked:` perché i servizi (utente revocation_ro) devono poterlo leggere.
+REVOCATIONS_LOADED_KEY = "revoked:loaded"
+
+
 def reload_revocations_into_identity_store(db: Session) -> int:
     """
-    All'avvio dell'IAM: le revoche ancora valide salvate in PostgreSQL tornano nell'identity
-    store, che non ha volume e dopo un riavvio è vuoto.
+    L'identity store non ha volume e dopo un riavvio è vuoto: le revoche ancora valide salvate
+    in PostgreSQL vi tornano, poi si scrive il marcatore. Se Redis si riavvia durante il
+    caricamento (cambia run_id) il marcatore non si scrive e il caricamento si ripete.
     """
+    r = _get_revocation_redis(readonly=False)
+    if r is None:
+        return 0
+    run_id = r.info("server").get("run_id")
     now = datetime.now(timezone.utc)
     rows = db.execute(select(RevokedToken.jti, RevokedToken.expires_at).where(RevokedToken.expires_at > now)).all()
+    pipe = r.pipeline(transaction=False)
     for jti, expires_at in rows:
-        publish_revoked_jti(jti, ensure_utc(expires_at))
+        ttl = max(60, int((ensure_utc(expires_at) - now).total_seconds()) + 60)
+        pipe.setex(f"revoked:jti:{jti}", ttl, "1")
+    pipe.execute()
+    if r.info("server").get("run_id") != run_id:
+        raise RuntimeError("identity store riavviato durante il caricamento delle revoche")
+    r.set(REVOCATIONS_LOADED_KEY, now.isoformat())
     return len(rows)
+
+
+def revocations_loaded() -> bool:
+    """True se l'identity store contiene il marcatore (o se non è configurato, nei test locali)."""
+    r = _get_revocation_redis(readonly=False)
+    return r is None or bool(r.exists(REVOCATIONS_LOADED_KEY))
 
 
 def _extract_raw_token(request: Request) -> Optional[str]:
@@ -740,11 +762,15 @@ def _check_redis_revocation(payload: dict) -> None:
     jti = str(payload.get("jti", ""))
     sub = str(payload.get("sub", ""))
     pwdv = str(payload.get("pwdv", ""))
-    keys = [f"revoked:jti:{jti}"]
+    keys = [REVOCATIONS_LOADED_KEY, f"revoked:jti:{jti}"]
     if pwdv:
         keys.append(f"revoked:pwdv:{sub}:{pwdv}")
     try:
-        values = r.mget(keys)
+        loaded, *values = r.mget(keys)
+        if loaded is None:
+            # Identity store appena riavviato: finché l'IAM non ha ricaricato le revoche un
+            # token revocato sembrerebbe valido, quindi si rifiuta come se fosse irraggiungibile.
+            raise RuntimeError("revoche non ancora ricaricate dall'IAM")
         if any(values):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,

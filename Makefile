@@ -355,7 +355,7 @@ cluster-start:
 	  kubectl wait --for=condition=Ready nodes --all --timeout=120s; \
 	  kubectl wait --namespace nginx-ingress --for=condition=ready pod --selector=app.kubernetes.io/name=nginx-ingress --timeout=120s; \
 	  kubectl wait --for=condition=Ready cluster/diabetes-pg --timeout=180s; \
-	  kubectl wait --for=condition=Available deployment/diabetes-redis deployment/diabetes-model-repo deployment/diabetes-forecasting-api deployment/diabetes-iam-api deployment/diabetes-clinical-api deployment/diabetes-manager-api deployment/diabetes-ingest-api deployment/diabetes-ingestion-worker deployment/diabetes-frontend --timeout=180s; \
+	  kubectl wait --for=condition=Available deployment/diabetes-redis-queue deployment/diabetes-redis-identity deployment/diabetes-model-repo deployment/diabetes-forecasting-api deployment/diabetes-iam-api deployment/diabetes-clinical-api deployment/diabetes-manager-api deployment/diabetes-ingest-api deployment/diabetes-ingestion-worker deployment/diabetes-frontend --timeout=180s; \
 	  echo "[✓] Cluster '\''$(CLUSTER_NAME)'\'' avviato e pronto (tutti i servizi Ready)."'
 
 # Ferma i container nodo KinD senza eliminare dati, PVC o segreti (disabilita restart automatico al boot).
