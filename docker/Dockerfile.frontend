@@ -2,20 +2,26 @@
 # RUOLO: Immagine NGINX non-root per la Web UI (Login + 3 Dashboard HTML/CSS/JS).
 
 # Base image fissata per digest (indice multi-arch): output di
-#   docker buildx imagetools inspect nginxinc/nginx-unprivileged:alpine-slim
+#   docker buildx imagetools inspect alpine:3.25
 # archiviato in docs/audit_reports/base_images_digests.txt.
-FROM nginxinc/nginx-unprivileged:alpine-slim@sha256:a8cb0f33d51fa107c96fd2bd3a71aaf564ec131e9d2bdf8700944f0ed8b170d7
+# Prima la base era nginxinc/nginx-unprivileged:alpine-slim, ferma ad Alpine 3.24: le
+# correzioni di musl (CVE-2026-107891) e busybox (CVE-2026-140044) esistono solo in
+# Alpine 3.25, quindi il frontend parte da alpine:3.25 con il pacchetto nginx ufficiale
+# di Alpine e la stessa configurazione non-root (vedi frontend/nginx-main.conf).
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
-# PATCH DI SICUREZZA DEL SISTEMA OPERATIVO (punto E della traccia, report Docker Scout):
-# l'immagine base resta fissata per digest, ma Alpine pubblica le correzioni (zlib 1.4 per
-# una CVE CRITICAL, OpenSSL 3.5.10, musl, busybox) prima che l'immagine nginx-unprivileged
-# venga ricostruita. Serve root solo per questo passo; subito dopo si torna all'utente 101.
-# Con la cache Docker attiva il layer 'apk upgrade' viene riusato: per applicare le patch serve
-# `make build DOCKER_BUILD_FLAGS=--no-cache` (o un nuovo digest della base).
-USER root
-RUN apk upgrade --no-cache
-USER 101:101
+# PATCH DI SICUREZZA E NGINX: apk upgrade applica le correzioni pubblicate dopo il digest
+# fissato; con la cache Docker attiva il layer viene riusato, quindi per le patch nuove
+# serve `make build DOCKER_BUILD_FLAGS=--no-cache` (o un nuovo digest della base).
+# Il pacchetto crea il gruppo nginx (GID 101); l'utente del processo è "web" con UID 101,
+# lo stesso UID/GID usato dal Deployment (runAsUser/runAsGroup 101).
+RUN apk upgrade --no-cache && \
+    apk add --no-cache nginx && \
+    adduser -S -D -H -u 101 -G nginx -s /sbin/nologin web && \
+    rm -f /etc/nginx/http.d/default.conf && \
+    mkdir -p /etc/nginx/conf.d /usr/share/nginx/html
 
+COPY frontend/nginx-main.conf /etc/nginx/nginx.conf
 COPY --chown=101:101 frontend/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --chown=101:101 frontend/index.html /usr/share/nginx/html/index.html
 COPY --chown=101:101 frontend/patient.html /usr/share/nginx/html/patient.html
@@ -28,3 +34,7 @@ COPY --chown=101:101 frontend/vendor/ /usr/share/nginx/html/vendor/
 
 USER 101:101
 EXPOSE 8080
+STOPSIGNAL SIGQUIT
+# -e: il log degli errori va su stderr fin dall'avvio, prima di leggere la configurazione
+# (il percorso predefinito del pacchetto non è scrivibile con filesystem in sola lettura).
+CMD ["nginx", "-e", "/dev/stderr", "-g", "daemon off;"]

@@ -3,7 +3,8 @@
 **Data:** 8 dicembre 2026
 **Punti della traccia:** D) *Check the vulnerabilities using Docker Scout* ed E) *Patch the WEB APP, detaching all the vulnerabilities that it is possible to remove*
 **Strumento:** Docker Scout CLI v1.28.0 su Docker Desktop (macOS, Apple Silicon)
-**Report grezzi:** `docs/audit_reports/` (vedi §7)
+**Report grezzi:** `docs/audit_reports/` (vedi §8)
+**Aggiornamento del 14 dicembre 2026:** eliminate anche le 2 HIGH del frontend e la HIGH e la MEDIUM rimaste nelle immagini Python; restano solo 25 LOW per immagine Python (vedi §9). I §1–§8 descrivono il lavoro dell'8 dicembre.
 
 ---
 
@@ -122,6 +123,8 @@ USER 101:101
 ## 5. Rischio residuo
 
 ### 5.1 Immagini del progetto
+
+*Situazione all'8 dicembre; le quattro righe HIGH/MEDIUM sono state risolte il 14 dicembre (§9).*
 
 | Immagine | Pacchetto | Gravità | Motivo per cui resta |
 |---|---|---|---|
@@ -258,7 +261,66 @@ In `docs/audit_reports/`:
 | `backup_restore_20261208-214800Z.txt` | Backup cifrato, ripristino e prova di manomissione su PostgreSQL 18.7 |
 | `netpol_20261208-214924.txt` | Verifica assertiva delle NetworkPolicy dopo l'aggiornamento (timestamp UTC) |
 | `scout_20261127-203631Z.txt` | Scansione precedente del 27 novembre, per confronto |
+| `scout_20261214-111324Z.txt` | Scansione del 14 dicembre **prima** delle correzioni del §9 |
+| `scout_20261214-115542Z.txt` | Scansione del 14 dicembre **dopo** le correzioni del §9 |
+| `netpol_20261214-115421.txt` | Verifica delle NetworkPolicy con il nuovo frontend |
 
 Per riprodurre: `make build DOCKER_BUILD_FLAGS=--no-cache` (altrimenti la cache riusa il layer
 `apt-get upgrade`/`apk upgrade` e le patch nuove non entrano) e poi `make scan`. Serve il login a
 Docker (`docker login` o Docker Desktop).
+
+---
+
+## 9. Aggiornamento del 14 dicembre 2026
+
+La scansione del 14 dicembre (`scout_20261214-111324Z.txt`) confermava la situazione del §5.1, con una HIGH nuova nelle immagini Python:
+
+| Immagine | Pacchetto | CVE | Correzione disponibile |
+|---|---|---|---|
+| Python (api, saas, trainer) | perl-base 5.40.1 | HIGH CVE-2026-148636 | No: Debian *not fixed* |
+| Python (api, saas, trainer) | tar 1.35 | MEDIUM CVE-2025-45582 | No: Debian *not fixed* |
+| frontend | busybox 1.37.0-r32 | HIGH CVE-2026-140044 | Solo in Alpine 3.25 (1.38.0-r9) |
+| frontend | musl 1.2.6-r3 | HIGH CVE-2026-107891 | Solo in Alpine 3.25 (1.2.6-r7) |
+
+### 9.1 Immagini Python: rimozione di `perl-base`, `tar` e `apt`
+
+Per le prime due non esiste una versione corretta da installare, ma i pacchetti **non servono all'applicazione**: restano nell'immagine solo perché Debian li marca come *Essential*. Nei tre Dockerfile Python, nello stesso `RUN` degli aggiornamenti e dopo di essi:
+
+```dockerfile
+dpkg --purge --force-remove-essential --force-depends apt perl-base tar
+```
+
+- Si toglie anche `apt`: serve solo a installare pacchetti, e senza di esso un container compromesso non può installarne.
+- La rimozione avviene **dopo** `apt-get upgrade` e dopo la creazione dell'utente (`adduser` è uno script Perl), quindi la build non ne ha più bisogno.
+- La base passa da `python:3.14.10-slim` a `python:3.14.11-slim` (nuovo digest in `base_images_digests.txt`).
+
+### 9.2 Frontend: base `alpine:3.25` con NGINX di Alpine
+
+Le correzioni di musl e busybox esistono solo in Alpine 3.25, e `nginxinc/nginx-unprivileged:alpine-slim` è ancora costruita su Alpine 3.24 (stesso digest dell'8 dicembre). Il frontend ora parte da `alpine:3.25` fissata per digest e installa il pacchetto `nginx` ufficiale di Alpine (1.30.9), con la stessa configurazione non-root dell'immagine precedente (`frontend/nginx-main.conf`):
+- processo con UID/GID 101, gli stessi del Deployment (`runAsUser`/`runAsGroup`);
+- file pid e temporanei in `/tmp`, log su stdout/stderr (filesystem in sola lettura);
+- `server_tokens off`; la configurazione del sito (`frontend/nginx.conf`) non cambia.
+
+È stata scartata la via di prendere i pacchetti di Alpine 3.25 dentro un'immagine 3.24, perché mescola due rami di distribuzione.
+
+### 9.3 Risultato e verifica
+
+| Immagine | 14 dicembre, prima (C / H / M / L) | 14 dicembre, dopo (C / H / M / L) |
+|---|---|---|
+| `diabetes-api` | 0 / 1 / 1 / 27 | 0 / **0** / **0** / 25 |
+| `diabetes-saas-api` | 0 / 1 / 1 / 27 | 0 / **0** / **0** / 25 |
+| `diabetes-trainer` | 0 / 1 / 1 / 27 | 0 / **0** / **0** / 25 |
+| `diabetes-frontend` | 0 / 2 / 0 / 0 | **0 / 0 / 0 / 0** |
+
+Le 25 LOW residue (glibc, systemd, coreutils, sqlite3, dash, openssl, shadow, pam, util-linux, diffutils, librerie di apt) sono tutte *not fixed* in Debian e restano come rischio accettato.
+
+| Verifica | Esito |
+|---|---|
+| `make deploy` sul cluster esistente | completato, 19 pod Running |
+| `make test-endpoint` | superato |
+| `verify_netpol.sh` | `allow_fail=0`, `deny_fail=0` su tutte le zone |
+| Pagine del frontend | `/`, `patient.html`, `doctor.html`, `manager.html`, `change-password.html` → 200; POST → 405; header di sicurezza presenti |
+| Processo del frontend | `uid=101(web) gid=101(nginx)`, nessun avviso all'avvio |
+| Immagine trainer | import di PyTorch, ONNX, ONNX Runtime e della pipeline riuscito |
+| Immagini Python | `perl`, `tar`, `apt` assenti |
+

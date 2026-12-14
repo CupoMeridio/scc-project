@@ -1,7 +1,7 @@
 # Runtime dependencies for the SaaS Application Backend & Ingestion Worker
 # Questo file è la SORGENTE (vincoli >=) usata per generare il lock con hash
 # requirements-saas.lock. Il Dockerfile installa il lock con --require-hashes.
-# Rigenerazione dentro python:3.14.10-slim:
+# Rigenerazione dentro python:3.14.11-slim:
 #   pip-compile --generate-hashes --strip-extras --output-file=requirements-saas.lock requirements-saas.txt
 fastapi>=0.165.0
 uvicorn[standard]>=0.54.0

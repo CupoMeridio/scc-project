@@ -13,14 +13,14 @@
 #   Per scaricare davvero le patch serve `make build DOCKER_BUILD_FLAGS=--no-cache` (oppure
 #   cambiare il digest della base, che invalida il layer). Dopo un build senza cache va rifatto
 #   `make scan`, perche' i conteggi CVE possono cambiare.
-# - python:3.14.10-slim: Versione ufficiale minimale basata su Debian 13 (trixie) slim.
+# - python:3.14.11-slim: Versione ufficiale minimale basata su Debian 13 (trixie) slim.
 #   Rispetto all'immagine standard 'python:3.14', 'slim' pesa molto meno
 #   e non contiene compilatori C, documentazione o utility inutilizzate, abbattendo le CVE rilevate da Docker Scout.
 #   Il digest è quello dell'indice multi-arch (output di `docker buildx imagetools inspect`,
 #   archiviato in docs/audit_reports/base_images_digests.txt): il tag da solo può essere ri-puntato.
 # - AS builder: Assegna un nome simbolico a questo stadio intermedio. I file generati qui
 #   potranno essere copiati nel secondo stadio; tutto il resto verrà automaticamente eliminato!
-FROM python:3.14.10-slim@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b AS builder
+FROM python:3.14.11-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS builder
 
 # WORKDIR /build: Imposta la cartella di lavoro corrente all'interno del container.
 # Se la cartella /build non esiste, Docker la crea automaticamente.
@@ -44,7 +44,7 @@ RUN pip install --no-cache-dir --require-hashes --user -r requirements.lock
 # STADIO 2: RUNNER (Ambiente di produzione finale: minimale, sicuro e non-root)
 # ------------------------------------------------------------------------------
 # Inizializzazione da un'immagine pulita, fissata per lo stesso digest dello stadio di build.
-FROM python:3.14.10-slim@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b AS runner
+FROM python:3.14.11-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS runner
 
 # ENV: Imposta variabili d'ambiente permanenti valide per tutti i processi del container.
 # - PYTHONDONTWRITEBYTECODE=1: Impedisce all'interprete Python di generare file compilati .pyc sul disco.
@@ -83,11 +83,17 @@ RUN addgroup --system --gid 10001 appgroup && \
 # Debian pubblica le correzioni (es. OpenSSL 3.5.10, 3 CVE HIGH) prima che l'immagine
 # python:slim venga ricostruita. apt-get upgrade applica solo gli aggiornamenti ufficiali
 # di Debian 13 (stable-security) e poi si cancella l'indice apt per non lasciarlo nell'immagine.
+# RIMOZIONE DI apt, perl-base E tar: Docker Scout segnala in perl-base una CVE HIGH
+# (CVE-2026-148636) e in tar una MEDIUM (CVE-2025-45582) per cui Debian non ha ancora una
+# correzione. L'applicazione non li usa: restano solo perché Debian li considera essenziali.
+# Si tolgono dopo gli aggiornamenti, insieme ad apt che serve solo a installare pacchetti;
+# dentro il container in esecuzione non si possono più installare pacchetti Debian.
 RUN apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
     rm -rf /var/lib/apt/lists/* && \
     python3 -m pip uninstall -y pip && \
-    rm -rf /usr/local/lib/python3.14/ensurepip/_bundled
+    rm -rf /usr/local/lib/python3.14/ensurepip/_bundled && \
+    dpkg --purge --force-remove-essential --force-depends apt perl-base tar
 
 # COPY --from=builder ...: Preleva file generati nello stadio 'builder'!
 # Copia la cartella /root/.local (dove pip ha installato FastAPI e ONNX Runtime) dentro /home/appuser/.local.

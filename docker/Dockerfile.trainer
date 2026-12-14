@@ -3,14 +3,14 @@
 #        Usa requirements-trainer.lock con --require-hashes contro dependency confusion (V6).
 #        Zero dataset nell'immagine: legge solo la vista pseudonimizzata PostgreSQL.
 
-FROM python:3.14.10-slim@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b AS builder
+FROM python:3.14.11-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS builder
 WORKDIR /build
 COPY requirements-trainer.lock .
 RUN pip install --no-cache-dir --require-hashes --user \
     --extra-index-url https://download.pytorch.org/whl/cpu \
     -r requirements-trainer.lock
 
-FROM python:3.14.10-slim@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b AS runner
+FROM python:3.14.11-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS runner
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/home/appuser/.local/bin:$PATH" \
@@ -26,11 +26,17 @@ RUN addgroup --system --gid 10001 appgroup && \
 # pip non serve a runtime e porta con sé copie vulnerabili di msgpack, urllib3 e setuptools
 # (6 CVE HIGH da Docker Scout); apt-get upgrade applica le patch di sicurezza Debian
 # (es. OpenSSL) non ancora incluse nell'immagine base: vedi docker/Dockerfile.
+# RIMOZIONE DI apt, perl-base E tar: Docker Scout segnala in perl-base una CVE HIGH
+# (CVE-2026-148636) e in tar una MEDIUM (CVE-2025-45582) per cui Debian non ha ancora una
+# correzione. L'applicazione non li usa: restano solo perché Debian li considera essenziali.
+# Si tolgono dopo gli aggiornamenti, insieme ad apt che serve solo a installare pacchetti;
+# dentro il container in esecuzione non si possono più installare pacchetti Debian.
 RUN apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
     rm -rf /var/lib/apt/lists/* && \
     python3 -m pip uninstall -y pip && \
-    rm -rf /usr/local/lib/python3.14/ensurepip/_bundled
+    rm -rf /usr/local/lib/python3.14/ensurepip/_bundled && \
+    dpkg --purge --force-remove-essential --force-depends apt perl-base tar
 
 COPY --from=builder --chown=appuser:appgroup /root/.local /home/appuser/.local
 COPY --chown=appuser:appgroup common/ /app/common/

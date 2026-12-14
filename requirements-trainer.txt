@@ -1,5 +1,5 @@
 # Runtime dependencies for Training Zone CronJob (Dockerfile.trainer)
-# Rigenerazione dentro python:3.14.10-slim con indice PyTorch CPU:
+# Rigenerazione dentro python:3.14.11-slim con indice PyTorch CPU:
 #   pip-compile --generate-hashes --allow-unsafe --strip-extras --extra-index-url https://download.pytorch.org/whl/cpu \
 #     --output-file=requirements-trainer.lock requirements-trainer.txt
 torch==2.15.0+cpu

@@ -275,8 +275,8 @@ La traccia definisce i seguenti livelli di servizio per l'Opzione 1:
 
 | Controllo di Sicurezza | Modello di Minaccia & Motivazione | Meccanismo di Implementazione |
 | :--- | :--- | :--- |
-| **Container Non-Root** | Previene Container Breakout ed escalation dei privilegi sul nodo host. | `USER 10001:10001` (`101` per NGINX unprivileged), `runAsNonRoot: true`, `readOnlyRootFilesystem: true`. |
-| **Multi-Stage Build** | Riduce la superficie d'attacco; compilatori e strumenti di build sono esclusi dall'immagine finale. | Dockerfile a doppio stadio (`builder` -> `runner`), base image fissata per digest (`python:3.14.10-slim@sha256:22eafb37…`). |
+| **Container Non-Root** | Previene Container Breakout ed escalation dei privilegi sul nodo host. | `USER 10001:10001` (`101` per NGINX non-root su Alpine), `runAsNonRoot: true`, `readOnlyRootFilesystem: true`. |
+| **Multi-Stage Build** | Riduce la superficie d'attacco; compilatori e strumenti di build sono esclusi dall'immagine finale. | Dockerfile a doppio stadio (`builder` -> `runner`), base image fissata per digest (`python:3.14.11-slim@sha256:03d49e06…`). |
 | **Scansione CVE con Docker Scout** | Identifica Common Vulnerabilities and Exposures nel sistema operativo e nelle librerie Python prima del rilascio. | `docker scout cves` & `docker scout quickview` (salvati in `docs/audit_reports/`). |
 | **Rate Limiting** | Previene attacchi Denial of Service (DoS) e garantisce la corretta ripartizione della capacità tra client concorrenti. | `Policy` del gateway (per IP, 429 al rifiuto): `api-rate-limit` 10 r/s burst 50, `login-rate-limit` 20 r/m burst 20, `frontend-rate-limit` 20 r/s burst 100. Applicazione per utente: `USER_RATE_LIMIT_PER_MIN=120`, `MEAL_RATE_LIMIT_PER_MIN=6`. |
 | **Connection Limiting** | Mitiga attacchi Slowloris e l'esaurimento della tabella dei socket/connessioni sul gateway. | `Policy` del gateway `api-conn-limit` (20 connessioni/IP) e `login-conn-limit` (5). |

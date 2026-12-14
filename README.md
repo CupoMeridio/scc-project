@@ -275,8 +275,8 @@ The official assignment specifies the following service levels for Option 1:
 
 | Security Control | Threat Model & Rationale | Implementation Mechanism |
 | :--- | :--- | :--- |
-| **Non-Root Container** | Prevents container breakout and privilege escalation onto the host kernel. | `USER 10001:10001` (`101` for NGINX unprivileged), `runAsNonRoot: true`, `readOnlyRootFilesystem: true`. |
-| **Multi-Stage Build** | Minimizes attack surface; compilers and build toolchains are purged from final image. | Two-stage Dockerfile (`builder` -> `runner`), base image pinned by digest (`python:3.14.10-slim@sha256:22eafb37…`). |
+| **Non-Root Container** | Prevents container breakout and privilege escalation onto the host kernel. | `USER 10001:10001` (`101` for non-root NGINX on Alpine), `runAsNonRoot: true`, `readOnlyRootFilesystem: true`. |
+| **Multi-Stage Build** | Minimizes attack surface; compilers and build toolchains are purged from final image. | Two-stage Dockerfile (`builder` -> `runner`), base image pinned by digest (`python:3.14.11-slim@sha256:03d49e06…`). |
 | **Docker Scout CVE Scanning** | Identifies Common Vulnerabilities and Exposures in OS and Python libraries prior to deployment. | `docker scout cves` & `docker scout quickview` (saved in `docs/audit_reports/`). |
 | **Rate Limiting** | Prevents Denial of Service (DoS) and ensures fair resource distribution under high concurrency. | Gateway `Policy` (per IP, 429 on reject): `api-rate-limit` 10 r/s burst 50, `login-rate-limit` 20 r/m burst 20, `frontend-rate-limit` 20 r/s burst 100. Application per user: `USER_RATE_LIMIT_PER_MIN=120`, `MEAL_RATE_LIMIT_PER_MIN=6`. |
 | **Connection Limiting** | Mitigates Slowloris attacks and socket table exhaustion on the ingress gateway. | Gateway `Policy` `api-conn-limit` (20 connections/IP) and `login-conn-limit` (5). |
