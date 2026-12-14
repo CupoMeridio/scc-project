@@ -3,7 +3,7 @@
 
 # .PHONY: Dichiara a Make che i nomi elencati NON sono file fisici su disco, ma "bersagli" (target) da eseguire sempre.
 # Senza .PHONY, la presenza di una directory omonima ai target ne impedirebbe la regolare esecuzione.
-.PHONY: help env env-cpu-minimal env-cpu-train train retrain model-versions model-rollback test test-pg build scan cluster-up cluster-start cluster-stop deploy reset verify-netpol verify-db-roles verify-backup seed-demo test-endpoint simulate-cgm simulate-cgm-ingest stress-test cluster-down logs clean
+.PHONY: help env env-cpu-minimal env-cpu-train train retrain model-versions model-show model-promote model-rollback test test-pg build scan cluster-up cluster-start cluster-stop deploy reset verify-netpol verify-db-roles verify-backup seed-demo test-endpoint simulate-cgm simulate-cgm-ingest stress-test cluster-down logs clean
 
 # VARIABILI:
 # ?= significa "assegna questo valore se la variabile non e gia stata definita esternamente".
@@ -30,8 +30,11 @@ help:
 	@echo "  make env-cpu-minimal  - Crea/attiva venv minimale: runtime, deploy e test (~100MB)"
 	@echo "  make env-cpu-train    - Crea/attiva venv con PyTorch CPU per riaddestrare offline"
 	@echo "  make train            - Esegue l'addestramento offline e genera l'artefatto model.onnx"
-	@echo "  make retrain          - Avvia il Job Training Zone Champion/Challenger su Kubernetes"
-	@echo "  make model-versions   - Elenca le versioni del modello nel Model Repository e quella attiva"
+	@echo "  make retrain          - Avvia il Job Champion/Challenger: pubblica il Challenger con l'esito del gate, senza metterlo in servizio"
+	@echo "  make model-versions   - Elenca le versioni del modello: in servizio (*) e in attesa di promozione (?)"
+	@echo "  make model-show       - Metriche ed esito del gate della versione più recente (o MODEL_VERSION=x.y.z)"
+	@echo "  make model-promote    - Mette in servizio la versione pubblicata (o MODEL_VERSION=x.y.z) e riavvia i pod ML;"
+	@echo "                          se non ha superato il gate servono FORCE=1 REASON=\"motivazione\""
 	@echo "  make model-rollback   - Ripristina la versione precedente (o MODEL_VERSION=x.y.z) e riavvia i pod ML"
 	@echo "  make test             - Esegue la suite di test automatizzati con pytest"
 	@echo "  make test-pg          - Esegue i test di sicurezza PostgreSQL 18 reali (ruoli, viste, trigger)"
@@ -258,7 +261,11 @@ retrain:
 	  REPORT="docs/audit_reports/retrain_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
 	  kubectl delete job diabetes-model-trainer-manual --ignore-not-found >/dev/null; \
 	  kubectl create job --from=cronjob/diabetes-model-trainer diabetes-model-trainer-manual >/dev/null; \
-	  kubectl wait --for=condition=complete job/diabetes-model-trainer-manual --timeout=600s; \
+	  for i in $$(seq 1 240); do \
+	    STATE=$$(kubectl get job diabetes-model-trainer-manual -o jsonpath="{.status.conditions[?(@.status==\"True\")].type}"); \
+	    case "$$STATE" in *Complete*|*Failed*) break;; esac; sleep 5; \
+	  done; \
+	  echo "Stato del job: $${STATE:-timeout dopo 20 minuti}"; \
 	  { \
 	    echo "=== Model Retrain & Champion/Challenger Report (V3/V4) ==="; \
 	    echo "Date (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
@@ -267,8 +274,11 @@ retrain:
 	    kubectl get deployment diabetes-forecasting-api -o wide; \
 	    echo "--- Trainer Job Logs ---"; \
 	    kubectl logs job/diabetes-model-trainer-manual; \
+	    echo "--- Versione pubblicata (esito del gate) ---"; \
+	    kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo show; \
 	  } | tee "$$REPORT"; \
-	  echo "[✓] Report retraining salvato in $$REPORT"'
+	  echo "[✓] Report retraining salvato in $$REPORT"; \
+	  case "$$STATE" in *Complete*) ;; *) echo "[-] Job di retraining non completato: vedi il report." >&2; exit 1;; esac'
 
 # 10c. VERSIONI DEL MODELLO E ROLLBACK (Model Repository):
 # Il rollback è un'azione dell'operatore con accesso al cluster: gira dentro il pod del
@@ -276,6 +286,38 @@ retrain:
 # attiva. Poi il rolling update dei pod di predizione carica la versione ripristinata.
 model-versions:
 	kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo versions
+
+# Metriche ed esito del gate di una versione (default: la più recente, oppure MODEL_VERSION=x.y.z).
+model-show:
+	kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo show $(MODEL_VERSION)
+
+# Promozione: l'amministratore mette in servizio la versione pubblicata dal retraining
+# (per default la più recente, oppure MODEL_VERSION=x.y.z), dopo aver letto il report di
+# `make retrain` o `make model-show`. Hash e firma vengono riverificati prima del cambio.
+# Una versione che non ha superato il gate richiede FORCE=1 e REASON="motivazione",
+# che restano nel registro del repository. La motivazione passa come variabile d'ambiente,
+# non dentro il comando, così virgolette o caratteri speciali non lo alterano.
+model-promote: export PROMOTE_REASON = $(REASON)
+model-promote:
+	@bash -euo pipefail -c '\
+	  mkdir -p docs/audit_reports; \
+	  REPORT="docs/audit_reports/model_promote_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
+	  { \
+	    echo "=== Model Promotion Report ==="; \
+	    echo "Date (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	    if [ "$(FORCE)" = "1" ]; then \
+	      kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo promote $(if $(MODEL_VERSION),--to $(MODEL_VERSION)) --force --reason "$$PROMOTE_REASON"; \
+	    else \
+	      kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo promote $(if $(MODEL_VERSION),--to $(MODEL_VERSION)); \
+	    fi; \
+	    kubectl rollout restart deployment/diabetes-forecasting-api; \
+	    kubectl rollout status deployment/diabetes-forecasting-api --timeout=180s; \
+	    echo "--- Versioni nel repository ---"; \
+	    kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo versions; \
+	    echo "--- Registro ---"; \
+	    kubectl exec deploy/diabetes-model-repo -- python -m saas_app.model_repo history; \
+	  } | tee "$$REPORT"; \
+	  echo "[✓] Report promozione salvato in $$REPORT"'
 
 model-rollback:
 	@bash -euo pipefail -c '\

@@ -361,8 +361,11 @@ echo "[+] Step 6: Avvio Redis TLS, Model Repository TLS, firma baseline Ed25519 
 kubectl apply -f k8s/redis.yaml
 apply_tagged k8s/model-repo.yaml
 if [ "$CERTS_RENEWED" = 1 ]; then
-  kubectl rollout restart deployment/diabetes-redis deployment/diabetes-model-repo
+  kubectl rollout restart deployment/diabetes-redis
 fi
+# Il Model Repository tiene le versioni sul PVC (strategia Recreate): il riavvio non perde
+# nulla e serve a caricare l'immagine appena ricompilata, che ha lo stesso tag.
+kubectl rollout restart deployment/diabetes-model-repo
 kubectl rollout status deployment/diabetes-redis --timeout=120s
 kubectl rollout status deployment/diabetes-model-repo --timeout=120s
 
@@ -397,6 +400,8 @@ kubectl apply -f k8s/frontend-pdb.yaml
 
 kubectl apply -f k8s/hpa.yaml
 apply_tagged k8s/training-cronjob.yaml
+# Permesso di rollout del trainer delle versioni precedenti: il job ora pubblica soltanto.
+kubectl delete role,rolebinding diabetes-trainer-ml-rollout --ignore-not-found >/dev/null
 kubectl apply -f k8s/ingress.yaml
 
 for dep in diabetes-forecasting-api diabetes-iam-api diabetes-clinical-api diabetes-manager-api diabetes-ingest-api diabetes-ingestion-worker diabetes-frontend; do

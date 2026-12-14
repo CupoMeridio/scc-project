@@ -384,8 +384,11 @@ Write-Host "[+] Step 6: Redis, Model Repository, firma baseline Ed25519, Alembic
 kubectl apply -f k8s/redis.yaml
 Apply-TaggedManifest k8s/model-repo.yaml
 if ($certsRenewed) {
-    kubectl rollout restart deployment/diabetes-redis deployment/diabetes-model-repo
+    kubectl rollout restart deployment/diabetes-redis
 }
+# Il Model Repository tiene le versioni sul PVC (strategia Recreate): il riavvio non perde
+# nulla e serve a caricare l'immagine appena ricompilata, che ha lo stesso tag.
+kubectl rollout restart deployment/diabetes-model-repo
 kubectl rollout status deployment/diabetes-redis --timeout=120s
 kubectl rollout status deployment/diabetes-model-repo --timeout=120s
 
@@ -426,6 +429,8 @@ Apply-TaggedManifest k8s/frontend-deployment.yaml
 kubectl apply -f k8s/frontend-service.yaml
 kubectl apply -f k8s/frontend-pdb.yaml
 Apply-TaggedManifest k8s/training-cronjob.yaml
+# Permesso di rollout del trainer delle versioni precedenti: il job ora pubblica soltanto.
+kubectl delete role,rolebinding diabetes-trainer-ml-rollout --ignore-not-found | Out-Null
 kubectl apply -f k8s/ingress.yaml
 
 foreach ($dep in @("diabetes-forecasting-api", "diabetes-iam-api", "diabetes-clinical-api", "diabetes-manager-api", "diabetes-ingest-api", "diabetes-ingestion-worker", "diabetes-frontend")) {

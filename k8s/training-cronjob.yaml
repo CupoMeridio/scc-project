@@ -1,36 +1,15 @@
 # FILE: k8s/training-cronjob.yaml
 # RUOLO: Training Zone isolata — retraining periodico Champion/Challenger con bootstrap CI e firma Ed25519 (V4).
 
+# Il job pubblica soltanto nel Model Repository: la messa in servizio è un'azione
+# dell'amministratore (make model-promote). Per questo il ServiceAccount non ha alcun
+# permesso sull'orchestratore e il token non viene montato nel pod.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: diabetes-trainer-sa
   namespace: default
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: diabetes-trainer-ml-rollout
-  namespace: default
-rules:
-  - apiGroups: ["apps"]
-    resources: ["deployments"]
-    resourceNames: ["diabetes-forecasting-api"]
-    verbs: ["get", "patch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: diabetes-trainer-ml-rollout
-  namespace: default
-subjects:
-  - kind: ServiceAccount
-    name: diabetes-trainer-sa
-    namespace: default
-roleRef:
-  kind: Role
-  name: diabetes-trainer-ml-rollout
-  apiGroup: rbac.authorization.k8s.io
+automountServiceAccountToken: false
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -55,7 +34,7 @@ spec:
             zone: training
         spec:
           serviceAccountName: diabetes-trainer-sa
-          automountServiceAccountToken: true
+          automountServiceAccountToken: false
           restartPolicy: Never
           securityContext:
             runAsNonRoot: true

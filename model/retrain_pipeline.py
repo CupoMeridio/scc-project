@@ -13,9 +13,16 @@ RUOLO: Pipeline di retraining nella Training Zone con regola Champion vs Challen
   training), quindi per il retraining sono dati nuovi. La seconda metà di ogni CSV di
   testing (held-out) non entra mai nel cluster: nessun Challenger si addestra sul benchmark
   usato da `train_lstm.py` per `heldout_test_metrics`.
-- Applica bootstrap appaiato sulle finestre di test (IC 95%) prima di promuovere:
-    RMSE_gain_CI_lo >= MIN_RMSE_IMPROVEMENT AND Acc_diff_CI_lo >= -MAX_ACC_REGRESSION.
+- Il Challenger non parte da zero: è il Champion (ricostruito dal suo ONNX firmato) con
+  un fine-tuning sui dati nuovi, con la stessa normalizzazione. Addestrato da zero sui soli
+  dati del cluster, poche migliaia di finestre, sarebbe sempre peggiore del Champion.
+- Applica bootstrap appaiato sulle finestre di test (IC 95%) prima di pubblicare:
+    RMSE_gain_CI_lo >= MIN_RMSE_IMPROVEMENT AND Acc_diff_CI_lo >= -MAX_ACC_REGRESSION,
+  e il Challenger non deve riconoscere peggio le ipoglicemie (MAX_HYPO_SENSITIVITY_DROP).
 - Firma il manifest JSON con chiave privata Ed25519 (presente SOLO nella Training Zone).
+- Pubblica soltanto: la versione resta in attesa nel Model Repository finché l'amministratore
+  non la mette in servizio (`make model-promote`). Il job non ha permessi sull'orchestratore
+  né accesso di rete al kube-apiserver.
 """
 
 import argparse
@@ -56,7 +63,13 @@ logger = logging.getLogger("training-zone")
 
 SEQ_HISTORY_STEPS = 13
 HORIZON_STEPS = 6
-WINDOW_GAP_STEPS = HORIZON_STEPS
+# Una finestra copre 19 letture (12 di storia, l'attuale e 6 di orizzonte): fra l'ultima
+# finestra di un insieme e la prima del successivo si saltano 18 finestre, così nessuna
+# lettura (nemmeno un target) compare in due insiemi diversi.
+WINDOW_GAP_STEPS = SEQ_HISTORY_STEPS - 1 + HORIZON_STEPS
+# Fine-tuning del Champion: passo piccolo, per adattare il modello ai dati nuovi senza
+# dimenticare quanto appreso sull'intero dataset di training (che non è nel cluster).
+FINETUNE_LR = 1e-4
 STEP_SECONDS = 300
 STEP_TOLERANCE_SECONDS = 65
 
@@ -211,6 +224,26 @@ def should_promote_challenger(
     )
 
 
+# Ipoglicemie (classi 1-2, glicemia futura < 3,9 mmol/L): sono rare, quindi un Challenger
+# può migliorare RMSE e accuratezza medie riconoscendole peggio. Non è ammessa una perdita
+# di sensibilità superiore a 2 punti, e servono almeno 30 ipoglicemie nel test per valutarla.
+MAX_HYPO_SENSITIVITY_DROP = 0.02
+MIN_HYPO_WINDOWS = 30
+
+
+def hypoglycemia_sensitivity(pred_glucose: np.ndarray, target_classes: np.ndarray) -> Tuple[int, float]:
+    """
+    (numero di ipoglicemie vere, quota di queste previste come ipoglicemia): una finestra è
+    un'ipoglicemia se la classe a +30 min è 1 o 2, ed è riconosciuta se anche la classe
+    prevista è 1 o 2, cioè se il paziente avrebbe ricevuto l'allerta.
+    """
+    hypo = np.asarray(target_classes) <= 2
+    n_hypo = int(hypo.sum())
+    if n_hypo == 0:
+        return 0, 0.0
+    return n_hypo, float(np.mean(to_class(np.asarray(pred_glucose)[hypo]) <= 2))
+
+
 def bootstrap_promotion_decision(
     g_true: np.ndarray,
     champ_pred: np.ndarray,
@@ -220,13 +253,28 @@ def bootstrap_promotion_decision(
     max_acc_regression: float = 0.01,
     min_test_windows: int = 50,
     n_boot: int = 500,
+    max_hypo_sensitivity_drop: float = MAX_HYPO_SENSITIVITY_DROP,
+    min_hypo_windows: int = MIN_HYPO_WINDOWS,
 ) -> Tuple[bool, Dict[str, float]]:
     """
     Verifica la regola di promozione tramite bootstrap appaiato (IC 95%, seed 42):
-    promuove SOLO se il test ha abbastanza finestre, le metriche puntuali migliorano
-    e il limite inferiore dell'IC 95% su `RMSE_champ - RMSE_chal` supera la soglia.
+    promuove SOLO se il test ha abbastanza finestre, le metriche puntuali migliorano,
+    il limite inferiore dell'IC 95% su `RMSE_champ - RMSE_chal` supera la soglia e il
+    Challenger non riconosce peggio le ipoglicemie (vedi `hypoglycemia_sensitivity`).
     """
     n = len(g_true)
+    hypo_n, champ_sens = hypoglycemia_sensitivity(champ_pred, target_classes)
+    _, chal_sens = hypoglycemia_sensitivity(chal_pred, target_classes)
+    # Fail-closed: senza abbastanza ipoglicemie nel test non si può dire che il Challenger
+    # le riconosca almeno quanto il Champion, quindi non si pubblica.
+    hypo_ok = bool(
+        hypo_n >= min_hypo_windows and chal_sens >= champ_sens - max_hypo_sensitivity_drop
+    )
+    hypo_stats = {
+        "hypo_windows": float(hypo_n),
+        "hypo_sensitivity_champion": champ_sens,
+        "hypo_sensitivity_challenger": chal_sens,
+    }
     champ_rmse = float(np.sqrt(np.mean((champ_pred - g_true) ** 2)))
     chal_rmse = float(np.sqrt(np.mean((chal_pred - g_true) ** 2)))
     champ_cls = to_class(champ_pred)
@@ -243,6 +291,7 @@ def bootstrap_promotion_decision(
             "acc_diff": chal_acc - champ_acc,
             "acc_diff_ci_lo": float("-inf"),
             "acc_diff_ci_hi": float("inf"),
+            **hypo_stats,
         }
 
     rng = np.random.default_rng(42)
@@ -274,8 +323,30 @@ def bootstrap_promotion_decision(
         "acc_diff": float(chal_acc - champ_acc),
         "acc_diff_ci_lo": float(acc_lo),
         "acc_diff_ci_hi": float(acc_hi),
+        **hypo_stats,
     }
-    return bool(point_ok and ci_ok), stats
+    return bool(point_ok and ci_ok and hypo_ok), stats
+
+
+def build_gate_record(
+    passed: bool,
+    stats: Dict[str, float],
+    champion_version: str,
+    min_rmse_improvement: float,
+    max_acc_regression: float,
+) -> Dict[str, Any]:
+    """Esito del gate scritto nel manifest firmato: è ciò che l'amministratore valuta."""
+    return {
+        "passed": bool(passed),
+        "champion_version": str(champion_version),
+        "criteria": {
+            "min_rmse_improvement_ci_lo": min_rmse_improvement,
+            "max_acc_regression_ci_lo": max_acc_regression,
+            "max_hypo_sensitivity_drop": MAX_HYPO_SENSITIVITY_DROP,
+            "min_hypo_windows": MIN_HYPO_WINDOWS,
+        },
+        "results": {k: (round(float(v), 4) if np.isfinite(v) else None) for k, v in stats.items()},
+    }
 
 
 def _bump_patch_version(current_version: str) -> str:
@@ -333,6 +404,91 @@ def evaluate_onnx_champion_with_preds(
     return rmse, mae, acc, meta, g_pred
 
 
+def load_champion_torch(model_dir: Path, hidden_dim: int = 64, atol: float = 1e-4) -> nn.Module:
+    """
+    Ricostruisce in PyTorch il Champion a partire dal suo `model.onnx`, cioè dall'unico
+    artefatto firmato che il repository distribuisce (punto di partenza del fine-tuning).
+
+    I nodi LSTM di ONNX tengono i gate nell'ordine (i, o, f, c) e i bias W|R concatenati;
+    PyTorch usa (i, f, g, o) con bias separati. W, R e B di ogni nodo LSTM sono letti dal
+    grafo (anche quando l'esportatore li ricava con nodi intermedi) e riordinati. Fail-closed:
+    se il modello ricostruito non riproduce ONNX Runtime entro `atol`, solleva RuntimeError.
+    """
+    import onnx
+    import onnxruntime as ort
+    from onnx import helper, numpy_helper
+
+    onnx_path = str(model_dir / "model.onnx")
+    graph_model = onnx.load(onnx_path)
+    values: Dict[str, np.ndarray] = {
+        init.name: numpy_helper.to_array(init) for init in graph_model.graph.initializer
+    }
+    lstm_nodes = [n for n in graph_model.graph.node if n.op_type == "LSTM"]
+    gemm_nodes = [n for n in graph_model.graph.node if n.op_type == "Gemm"]
+    if len(lstm_nodes) != 2 or len(gemm_nodes) != 3:
+        raise RuntimeError(
+            f"Grafo ONNX inatteso: {len(lstm_nodes)} LSTM e {len(gemm_nodes)} Gemm (attesi 2 e 3)."
+        )
+    for node in gemm_nodes:
+        attrs = {a.name: helper.get_attribute_value(a) for a in node.attribute}
+        if attrs.get("transA", 0) != 0 or attrs.get("transB", 0) != 1:
+            raise RuntimeError(f"Gemm {node.name} con trasposizioni inattese: {attrs}.")
+
+    # Tensori W, R, B calcolati da nodi intermedi: si espongono come uscite e si leggono
+    # con un'esecuzione a vuoto (sono costanti, non dipendono dall'input).
+    computed = [
+        name for node in lstm_nodes for name in node.input[1:4] if name and name not in values
+    ]
+    if computed:
+        for name in computed:
+            graph_model.graph.output.append(
+                helper.make_tensor_value_info(name, onnx.TensorProto.FLOAT, None)
+            )
+        probe = ort.InferenceSession(graph_model.SerializeToString(), providers=["CPUExecutionProvider"])
+        outs = probe.run(
+            computed,
+            {
+                "seq": np.zeros((1, SEQ_HISTORY_STEPS, 2), dtype=np.float32),
+                "exog": np.zeros((1, len(EXOG)), dtype=np.float32),
+            },
+        )
+        values.update(dict(zip(computed, outs)))
+
+    h = hidden_dim
+    # ONNX (i, o, f, c) -> PyTorch (i, f, g, o)
+    perm = np.concatenate([np.arange(0, h), np.arange(2 * h, 3 * h), np.arange(3 * h, 4 * h), np.arange(h, 2 * h)])
+    state: Dict[str, np.ndarray] = {}
+    for layer, node in enumerate(lstm_nodes):
+        w = values[node.input[1]][0]
+        r = values[node.input[2]][0]
+        b = values[node.input[3]][0]
+        state[f"lstm.weight_ih_l{layer}"] = w[perm]
+        state[f"lstm.weight_hh_l{layer}"] = r[perm]
+        state[f"lstm.bias_ih_l{layer}"] = b[: 4 * h][perm]
+        state[f"lstm.bias_hh_l{layer}"] = b[4 * h:][perm]
+    for node, prefix in zip(gemm_nodes, ("exog_net.0", "head.0", "head.2")):
+        state[f"{prefix}.weight"] = values[node.input[1]]
+        state[f"{prefix}.bias"] = values[node.input[2]]
+
+    model = GlucoseHybridLSTM(hidden_dim=hidden_dim)
+    model.load_state_dict({k: torch.tensor(np.asarray(v, dtype=np.float32)) for k, v in state.items()})
+    model.eval()
+
+    rng = np.random.default_rng(0)
+    seq = rng.normal(size=(64, SEQ_HISTORY_STEPS, 2)).astype(np.float32)
+    exog = rng.normal(size=(64, len(EXOG))).astype(np.float32)
+    ref = ort.InferenceSession(onnx_path, providers=["CPUExecutionProvider"]).run(
+        None, {"seq": seq, "exog": exog}
+    )[0].reshape(-1)
+    with torch.no_grad():
+        got = model(torch.from_numpy(seq), torch.from_numpy(exog)).numpy()
+    max_diff = float(np.abs(ref - got).max())
+    if max_diff > atol:
+        raise RuntimeError(f"Champion ricostruito diverso da ONNX Runtime (max diff {max_diff:.2e}).")
+    logger.info("Champion ricostruito da ONNX in PyTorch (max diff %.1e).", max_diff)
+    return model
+
+
 def train_and_export_challenger(
     train: SplitTensors,
     val: SplitTensors,
@@ -343,17 +499,32 @@ def train_and_export_challenger(
     signing_private_pem: str = "",
     epochs: int = 12,
     batch_size: int = 128,
+    champion_dir: Optional[Path] = None,
+    champion_scaler: Optional[Dict[str, Any]] = None,
 ) -> Tuple[float, float, float, Dict[str, Any], np.ndarray]:
-    """Addestra il Challenger su `train`, esporta in ONNX e firma il manifest Ed25519."""
+    """
+    Addestra il Challenger su `train`, esporta in ONNX e firma il manifest Ed25519.
+
+    Con `champion_dir` e `champion_scaler` (il caso del job) il Challenger è un fine-tuning
+    del Champion con la sua normalizzazione; senza, è addestrato da zero con uno scaler
+    calcolato su `train`.
+    """
     torch.manual_seed(42)
     np.random.seed(42)
 
-    scaler = {
-        "seq_mean": train.seq.mean(axis=(0, 1)).astype(float).tolist(),
-        "seq_std": (train.seq.std(axis=(0, 1)) + 1e-6).astype(float).tolist(),
-        "exog_mean": train.exog.mean(axis=0).astype(float).tolist(),
-        "exog_std": (train.exog.std(axis=0) + 1e-6).astype(float).tolist(),
-    }
+    if champion_dir is not None and champion_scaler is not None:
+        model = load_champion_torch(champion_dir)
+        scaler = {k: list(champion_scaler[k]) for k in ("seq_mean", "seq_std", "exog_mean", "exog_std")}
+        lr = FINETUNE_LR
+    else:
+        model = GlucoseHybridLSTM()
+        scaler = {
+            "seq_mean": train.seq.mean(axis=(0, 1)).astype(float).tolist(),
+            "seq_std": (train.seq.std(axis=(0, 1)) + 1e-6).astype(float).tolist(),
+            "exog_mean": train.exog.mean(axis=0).astype(float).tolist(),
+            "exog_std": (train.exog.std(axis=0) + 1e-6).astype(float).tolist(),
+        }
+        lr = 1e-3
     s_tr, e_tr = _normalize(train.seq, train.exog, scaler)
     s_va, e_va = _normalize(val.seq, val.exog, scaler)
     s_te, e_te = _normalize(test.seq, test.exog, scaler)
@@ -363,12 +534,13 @@ def train_and_export_challenger(
         batch_size=batch_size,
         shuffle=True,
     )
-    model = GlucoseHybridLSTM()
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3, weight_decay=1e-5)
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=1e-5)
     criterion = nn.MSELoss()
 
-    best_rmse = np.inf
-    best_state = None
+    # Il punto di partenza è già un candidato: il fine-tuning tiene solo le epoche che
+    # migliorano la validazione rispetto al Champion stesso.
+    best_rmse, _, _, _ = evaluate_model(model, s_va, e_va, val.y_delta, val.g_now, val.risk_classes)
+    best_state = {k: v.clone() for k, v in model.state_dict().items()}
     for _epoch in range(1, epochs + 1):
         model.train()
         for b_seq, b_exog, b_y in loader:
@@ -510,40 +682,11 @@ def publish_challenger_artifacts(repo_url: str, token: str, challenger_dir: Path
         verify=verify_opt,
         timeout=20.0,
     )
+    if resp.is_error:
+        # Il repository spiega il rifiuto (checksum, firma, versione esistente): va nel log del job.
+        logger.error("Pubblicazione rifiutata dal Model Repository (HTTP %s): %s", resp.status_code, resp.text[:500])
     resp.raise_for_status()
     return resp.json()
-
-
-def trigger_ml_rollout_restart(namespace: str = "default", deployment: str = "diabetes-forecasting-api") -> None:
-    """Attiva il rolling update uno-alla-volta su Kubernetes usando il token RBAC minimo del Job."""
-    token_path = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
-    ca_path = Path("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
-    if not token_path.is_file() or not ca_path.is_file():
-        logger.info("ServiceAccount Kubernetes assente: rollout restart saltato (esecuzione locale).")
-        return
-
-    api_host = os.getenv("KUBERNETES_SERVICE_HOST", "kubernetes.default.svc")
-    api_port = os.getenv("KUBERNETES_SERVICE_PORT", "443")
-    url = f"https://{api_host}:{api_port}/apis/apps/v1/namespaces/{namespace}/deployments/{deployment}"
-    sa_token = token_path.read_text(encoding="utf-8").strip()
-    restarted_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    body = json.dumps(
-        {"spec": {"template": {"metadata": {"annotations": {"retrain.diabetes.io/restartedAt": restarted_at}}}}}
-    ).encode("utf-8")
-
-    ctx = ssl.create_default_context(cafile=str(ca_path))
-    req = urllib.request.Request(
-        url,
-        data=body,
-        method="PATCH",
-        headers={
-            "Authorization": f"Bearer {sa_token}",
-            "Content-Type": "application/strategic-merge-patch+json",
-            "Accept": "application/json",
-        },
-    )
-    with urllib.request.urlopen(req, context=ctx, timeout=10.0) as resp:  # nosec B310
-        logger.info("[✓] Rolling update di %s attivato (HTTP %s).", deployment, resp.status)
 
 
 def run_retrain_job(
@@ -607,6 +750,9 @@ def run_retrain_job(
             # conservata, perché le versioni pubblicate sono immutabili e non si riusano.
             str(repo_manifest.get("latest_version") or champ_meta.get("model_version", "1.0.0")),
             trained_until=max_ts, signing_private_pem=signing_private_pem, epochs=epochs,
+            # Fine-tuning del Champion con la sua normalizzazione.
+            champion_dir=champion_dir,
+            champion_scaler=champ_meta["scaler"],
         )
         logger.info(
             "Challenger candidato (%s): RMSE=%.4f mmol/L | MAE=%.4f | RiskAcc=%.2f%%",
@@ -617,7 +763,7 @@ def run_retrain_job(
         )
 
         g_true = test.g_now + test.y_delta
-        promote, ci = bootstrap_promotion_decision(
+        publishable, ci = bootstrap_promotion_decision(
             g_true=g_true,
             champ_pred=champ_pred,
             chal_pred=chal_pred,
@@ -632,15 +778,36 @@ def run_retrain_job(
             ci["rmse_gain"], ci["rmse_gain_ci_lo"], ci["rmse_gain_ci_hi"],
             ci["acc_diff"], ci["acc_diff_ci_lo"], ci["acc_diff_ci_hi"],
         )
+        logger.info(
+            "Ipoglicemie riconosciute (n=%d): Champion %.1f%% | Challenger %.1f%% (perdita massima %.0f punti)",
+            int(ci["hypo_windows"]),
+            ci["hypo_sensitivity_champion"] * 100.0,
+            ci["hypo_sensitivity_challenger"] * 100.0,
+            MAX_HYPO_SENSITIVITY_DROP * 100.0,
+        )
 
-        if promote:
-            res = publish_challenger_artifacts(model_repo_url, repo_upload_token, challenger_dir)
-            logger.info("[✓] Challenger PROMOSSO: %s", res)
-            trigger_ml_rollout_restart()
-            return "promoted"
+        # Il Challenger viene pubblicato in ogni caso, con l'esito del gate nel manifest firmato:
+        # la decisione finale è dell'amministratore (make model-promote). Una versione che non
+        # ha superato il gate si promuove solo con conferma esplicita e motivazione.
+        meta_path = challenger_dir / "model_metadata.json"
+        chal_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        chal_meta["promotion_gate"] = build_gate_record(
+            publishable, ci, champ_meta.get("model_version", "unknown"),
+            min_rmse_improvement=min_rmse_improvement, max_acc_regression=max_acc_regression,
+        )
+        chal_meta.pop("manifest_signature", None)
+        chal_meta["manifest_signature"] = sign_manifest_ed25519(chal_meta, signing_private_pem)
+        meta_path.write_text(json.dumps(chal_meta, indent=2, ensure_ascii=False), encoding="utf-8")
 
-        logger.info("Challenger NON promosso (IC 95%% o soglie puntuali non superate).")
-        return "kept_champion"
+        res = publish_challenger_artifacts(model_repo_url, repo_upload_token, challenger_dir)
+        if publishable:
+            logger.info("[✓] Challenger PUBBLICATO, gate SUPERATO: in attesa di promozione (%s).", res)
+            return "published_gate_passed"
+        logger.info(
+            "[!] Challenger PUBBLICATO, gate NON superato (IC 95%%, soglie puntuali o ipoglicemie): "
+            "resta in attesa e si promuove solo con conferma esplicita dell'amministratore (%s).", res,
+        )
+        return "published_gate_failed"
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 

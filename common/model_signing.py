@@ -22,6 +22,9 @@ _SIGNED_KEYS = (
     "model_sha256",
     "artifacts_integrity",
     "scaler",
+    # Esito del gate Champion/Challenger: firmato, così chi può scrivere sul PVC del
+    # repository non può far passare per "superato" un modello che non lo è.
+    "promotion_gate",
 )
 
 

@@ -385,8 +385,8 @@ spec:
         - protocol: TCP
           port: 8000
 ---
-# Training Zone (CronJob): ingresso negato, uscita solo verso PG (vista pseudonimizzata),
-# Model Repository (publish) e kube-apiserver (rollout restart di diabetes-forecasting-api).
+# Training Zone (CronJob): ingresso negato, uscita solo verso PG (vista pseudonimizzata) e
+# Model Repository (publish). Nessun accesso al kube-apiserver: il job pubblica e basta.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -414,18 +414,6 @@ spec:
       ports:
         - protocol: TCP
           port: 8002
-    - to:
-        - ipBlock:
-            cidr: 10.96.0.1/32
-      ports:
-        - protocol: TCP
-          port: 443
-    - to:
-        - ipBlock:
-            cidr: 172.18.0.0/16
-      ports:
-        - protocol: TCP
-          port: 6443
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

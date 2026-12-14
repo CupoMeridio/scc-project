@@ -332,7 +332,11 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
 
         meta_bytes = (repo_root / "model_metadata.json").read_bytes()
         onnx_bytes = (repo_root / "model.onnx").read_bytes()
-        data_bytes = (repo_root / "model.onnx.data").read_bytes()
+        # Pesi esterni facoltativi: l'esportazione attuale li tiene dentro model.onnx.
+        data_path = repo_root / "model.onnx.data"
+        data_extra = (
+            {"data_b64": base64.b64encode(data_path.read_bytes()).decode("ascii")} if data_path.is_file() else {}
+        )
 
         bad_auth = repo_tc.put(
             "/models/publish",
@@ -353,7 +357,7 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
             json={
                 "metadata_b64": base64.b64encode(json.dumps(unsigned_meta).encode("utf-8")).decode("ascii"),
                 "onnx_b64": base64.b64encode(onnx_bytes).decode("ascii"),
-                "data_b64": base64.b64encode(data_bytes).decode("ascii"),
+                **data_extra,
             },
         )
         assert unsigned_res.status_code == 422
@@ -368,7 +372,7 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
             json={
                 "metadata_b64": base64.b64encode(json.dumps(signed_meta).encode("utf-8")).decode("ascii"),
                 "onnx_b64": base64.b64encode(b"corrupted-onnx").decode("ascii"),
-                "data_b64": base64.b64encode(data_bytes).decode("ascii"),
+                **data_extra,
             },
         )
         assert tampered.status_code == 422
@@ -380,10 +384,16 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
             json={
                 "metadata_b64": base64.b64encode(json.dumps(signed_meta).encode("utf-8")).decode("ascii"),
                 "onnx_b64": base64.b64encode(onnx_bytes).decode("ascii"),
-                "data_b64": base64.b64encode(data_bytes).decode("ascii"),
+                **data_extra,
             },
         )
         assert pub_ok.status_code == 200
+        # Pubblicata ma non in servizio finché l'amministratore non la promuove.
+        assert repo_tc.get("/ready").json()["model_version"] != "2.0.0-challenger"
+        # Manifest senza esito del gate: fail-closed, serve la promozione forzata con motivazione.
+        with pytest.raises(model_repo.RepositoryError):
+            model_repo.promote("2.0.0-challenger")
+        assert model_repo.promote("2.0.0-challenger", force=True, reason="test di sincronizzazione ML")[1] == "2.0.0-challenger"
         assert repo_tc.get("/ready").json()["model_version"] == "2.0.0-challenger"
 
         orig_model_path = ml_settings.MODEL_PATH
@@ -435,12 +445,17 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
         assert ml_main.initialize_model_state() is True
 
 
-def _signed_bundle(priv_pem: str, version: str, onnx_bytes: bytes, base_meta: dict) -> dict:
+def _signed_bundle(
+    priv_pem: str, version: str, onnx_bytes: bytes, base_meta: dict, gate_passed: bool | None = True
+) -> dict:
     """Bundle di pubblicazione firmato per una versione con pesi arbitrari (solo test del repository)."""
     from common.model_signing import sign_manifest_ed25519
 
     meta = dict(base_meta)
     meta.pop("manifest_signature", None)
+    meta.pop("promotion_gate", None)
+    if gate_passed is not None:
+        meta["promotion_gate"] = {"passed": gate_passed, "champion_version": "1.0.0", "results": {}}
     meta["model_version"] = version
     meta["model_sha256"] = hashlib.sha256(onnx_bytes).hexdigest()
     meta["artifacts_integrity"] = {"model.onnx": meta["model_sha256"]}
@@ -476,13 +491,22 @@ def test_model_repo_keeps_versions_and_restores_previous(tmp_path, monkeypatch: 
         resign = tc.put("/models/publish", headers=headers, json={
             "metadata_b64": base64.b64encode(json.dumps(signed_base).encode("utf-8")).decode("ascii"),
             "onnx_b64": base64.b64encode((repo_root / "model.onnx").read_bytes()).decode("ascii"),
-            "data_b64": base64.b64encode((repo_root / "model.onnx.data").read_bytes()).decode("ascii"),
-        })
+        } | ({"data_b64": base64.b64encode((repo_root / "model.onnx.data").read_bytes()).decode("ascii")}
+             if (repo_root / "model.onnx.data").is_file() else {}))
         assert resign.status_code == 200 and resign.json()["status"] == "resigned"
 
-        # Pubblicazione di 1.0.1: diventa attiva, 1.0.0 resta conservata e scaricabile per versione.
-        assert tc.put("/models/publish", headers=headers,
-                      json=_signed_bundle(priv_pem, "1.0.1", b"weights-101", base_meta)).status_code == 200
+        # Pubblicazione di 1.0.1: resta in attesa, la versione in servizio non cambia.
+        pub = tc.put("/models/publish", headers=headers,
+                     json=_signed_bundle(priv_pem, "1.0.1", b"weights-101", base_meta))
+        assert pub.status_code == 200 and pub.json()["active_version"] == "1.0.0"
+        assert tc.get("/models/current/manifest").json()["model_version"] == "1.0.0"
+        listed = {v["model_version"]: v for v in tc.get("/models/versions").json()["versions"]}
+        assert listed["1.0.1"]["pending"] and not listed["1.0.1"]["active"]
+
+        # Promozione dell'amministratore (default: la più recente): 1.0.1 entra in servizio,
+        # 1.0.0 resta conservata e scaricabile per versione.
+        assert model_repo.main(["promote"]) == 0
+        assert "1.0.0 -> 1.0.1" in capsys.readouterr().out
         manifest = tc.get("/models/current/manifest").json()
         assert manifest["model_version"] == "1.0.1"
         assert manifest["latest_version"] == "1.0.1"
@@ -490,6 +514,8 @@ def test_model_repo_keeps_versions_and_restores_previous(tmp_path, monkeypatch: 
         assert tc.get("/models/versions/1.0.0/model.onnx").content == (repo_root / "model.onnx").read_bytes()
         listed = {v["model_version"]: v for v in tc.get("/models/versions").json()["versions"]}
         assert set(listed) == {"1.0.0", "1.0.1"} and listed["1.0.1"]["active"] and listed["1.0.0"]["signed"]
+        assert not listed["1.0.1"]["pending"]
+        assert model_repo.main(["promote"]) == 1  # già in servizio
 
         # Le versioni pubblicate sono immutabili; i nomi non possono uscire dalla directory.
         conflict = tc.put("/models/publish", headers=headers,
@@ -511,17 +537,44 @@ def test_model_repo_keeps_versions_and_restores_previous(tmp_path, monkeypatch: 
         # Una versione alterata sul PVC non torna in servizio.
         (storage_dir / "versions" / "1.0.1" / "model.onnx").write_bytes(b"tampered")
         assert model_repo.main(["rollback", "--to", "1.0.1"]) == 1
-        assert "non ripristinabile" in capsys.readouterr().err
+        assert "non attivabile" in capsys.readouterr().err
+        assert model_repo.main(["promote", "--to", "1.0.1"]) == 1
         assert model_repo.active_version() == "1.0.0"
 
-        # Conservazione: al massimo 3 versioni; attiva, precedente e baseline non si rimuovono.
-        for v in ("1.0.2", "1.0.3", "1.0.4"):
+        # Gate non superato: pubblicata e in attesa, ma promuovibile solo con --force e motivazione.
+        assert tc.put("/models/publish", headers=headers,
+                      json=_signed_bundle(priv_pem, "1.0.2", b"w-102", base_meta, gate_passed=False)).status_code == 200
+        listed = {v["model_version"]: v for v in tc.get("/models/versions").json()["versions"]}
+        assert listed["1.0.2"]["pending"] and listed["1.0.2"]["gate"] == "failed"
+        assert model_repo.main(["promote"]) == 1
+        assert "non ha superato il gate" in capsys.readouterr().err
+        assert model_repo.main(["promote", "--force"]) == 1  # motivazione obbligatoria
+        assert model_repo.main(["promote", "--force", "--reason", "ipoglicemie riconosciute 26% -> 44%"]) == 0
+        assert model_repo.active_version() == "1.0.2"
+        forced = [e for e in model_repo.read_history() if e.get("action") == "promote"][-1]
+        assert forced["forced"] is True and forced["gate"] == "failed" and "44%" in forced["reason"]
+        assert model_repo.main(["show", "1.0.2"]) == 0
+        assert '"passed": false' in capsys.readouterr().out
+        assert model_repo.main(["rollback"]) == 0
+
+        # L'esito del gate è firmato: cambiarlo sul PVC invalida la versione.
+        meta_102 = storage_dir / "versions" / "1.0.2" / "model_metadata.json"
+        tampered_meta = json.loads(meta_102.read_text(encoding="utf-8"))
+        tampered_meta["promotion_gate"]["passed"] = True
+        meta_102.write_text(json.dumps(tampered_meta), encoding="utf-8")
+        assert model_repo.main(["promote", "--to", "1.0.2"]) == 1
+        assert "non attivabile" in capsys.readouterr().err
+
+        # Conservazione: al massimo 3 versioni; attiva, precedente, baseline e la più recente
+        # (in attesa di promozione) non si rimuovono.
+        for v in ("1.0.3", "1.0.4", "1.0.5"):
             assert tc.put("/models/publish", headers=headers,
                           json=_signed_bundle(priv_pem, v, f"w-{v}".encode(), base_meta)).status_code == 200
-        assert model_repo.stored_versions() == ["1.0.0", "1.0.3", "1.0.4"]
+        assert model_repo.active_version() == "1.0.0"
+        assert model_repo.stored_versions() == ["1.0.0", "1.0.2", "1.0.5"]
         actions = [e["action"] for e in model_repo.read_history()]
-        assert actions[:4] == ["bootstrap", "resign", "publish", "rollback"]
-        assert actions.count("prune") == 2
+        assert actions[:5] == ["bootstrap", "resign", "publish", "promote", "rollback"]
+        assert actions.count("prune") == 3
 
 
 def test_backup_asymmetric_encryption_and_tamper_rejection(tmp_path):
@@ -587,7 +640,7 @@ def test_training_zone_splits_champion_eval_and_promotion_gate():
             insulin_u=1.2 if i % 12 == 0 else 0.0,
             cho_rate=4.0 if i % 24 == 0 else 0.0,
         )
-        for i in range(90)
+        for i in range(200)
     ]
     train, val, test = build_temporal_splits_from_series(rows, trained_until=cutoff)
     assert len(train.y_delta) > 0
@@ -604,6 +657,9 @@ def test_training_zone_splits_champion_eval_and_promotion_gate():
     rng = np.random.default_rng(7)
     g_true = np.full(120, 6.5, dtype=np.float32)
     target_cls = np.full(120, 4, dtype=np.int64)
+    # 40 ipoglicemie vere (2,0 mmol/L, classe 1), per il controllo sulle ipoglicemie.
+    g_true[:40] = 2.0
+    target_cls[:40] = 1
     champ_pred = g_true + rng.normal(0.0, 1.1, size=120).astype(np.float32)
     worse_chal = g_true + rng.normal(0.0, 1.25, size=120).astype(np.float32)
     better_chal = g_true + rng.normal(0.0, 0.45, size=120).astype(np.float32)
@@ -615,6 +671,17 @@ def test_training_zone_splits_champion_eval_and_promotion_gate():
     assert ok_tie is False
     assert ok_good is True
     assert ci_good["rmse_gain_ci_lo"] >= 0.005
+    assert ci_good["hypo_windows"] == 40
+
+    # Migliore in media ma cieco sulle ipoglicemie (le prevede tutte a 4,5): non pubblicato.
+    hypo_blind = better_chal.copy()
+    hypo_blind[:40] = 4.5
+    ok_blind, ci_blind = bootstrap_promotion_decision(g_true, champ_pred, hypo_blind, target_cls)
+    assert ok_blind is False
+    assert ci_blind["hypo_sensitivity_challenger"] == 0.0
+    # Senza abbastanza ipoglicemie nel test il controllo non è valutabile: fail-closed.
+    ok_few, _ = bootstrap_promotion_decision(g_true[40:], champ_pred[40:], better_chal[40:], target_cls[40:])
+    assert ok_few is False
 
     model_dir = Path(__file__).resolve().parent.parent / "model"
     rmse, mae, acc, meta = evaluate_onnx_champion(model_dir, test)
@@ -731,3 +798,41 @@ def test_ingress_routes_each_role_through_iam_verification():
     login_cl = policies.get("login-conn-limit", {}).get("spec", {}).get("connectionLimit", {})
     assert login_cl.get("connections") == 5
     assert login_cl.get("rejectCode") == 429
+
+
+def test_champion_rebuilt_from_onnx_matches_runtime():
+    """Il fine-tuning parte dal Champion ricostruito dal suo ONNX: uscite identiche a ONNX Runtime."""
+    pytest.importorskip("torch")
+    pytest.importorskip("onnx")
+    import numpy as np
+    import onnxruntime as ort
+    import torch
+    from pathlib import Path
+    from model.retrain_pipeline import load_champion_torch
+
+    model_dir = Path(__file__).resolve().parent.parent / "model"
+    model = load_champion_torch(model_dir)
+    rng = np.random.default_rng(1)
+    seq = rng.normal(size=(32, 13, 2)).astype(np.float32)
+    exog = rng.normal(size=(32, 14)).astype(np.float32)
+    ref = ort.InferenceSession(str(model_dir / "model.onnx"), providers=["CPUExecutionProvider"]).run(
+        None, {"seq": seq, "exog": exog}
+    )[0].reshape(-1)
+    with torch.no_grad():
+        got = model(torch.from_numpy(seq), torch.from_numpy(exog)).numpy()
+    assert np.abs(ref - got).max() < 1e-4
+
+
+def test_seed_replay_timestamps_are_continuous_except_sensor_gaps():
+    """Seed: una lettura ogni 5 min fino a now; un buco del CSV diventa un buco nel tempo."""
+    from saas_app.seed import replay_timestamps
+
+    def row(g_prev, g_now, cho_now=0.0, cho_next=0.0):
+        return {"G(t-1)": str(g_prev), "G(t)": str(g_now), "CHO(t)": str(cho_now), "CHO(t+1)": str(cho_next)}
+
+    rows = [row(5.0, 5.1), row(5.1, 5.2), row(5.2, 5.3), row(9.0, 9.1), row(9.1, 9.2)]
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    ts = replay_timestamps(rows, now)
+    steps = [(b - a).total_seconds() / 60 for a, b in zip(ts, ts[1:])]
+    assert ts[-1] == now
+    assert steps == [5, 5, 35, 5]

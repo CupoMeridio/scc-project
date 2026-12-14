@@ -9,13 +9,18 @@ componenti) e permette di ripristinare una versione precedente (cloud_mechanisms
 Layout su PVC:
     versions/<model_version>/   artefatti ONNX + metadati, immutabili dopo la pubblicazione
     active.json                 versione servita ai pod di predizione (cambio atomico)
-    history.jsonl               registro di bootstrap, pubblicazioni, nuove firme e rollback
+    history.jsonl               registro di bootstrap, pubblicazioni, promozioni, nuove firme e rollback
 
-Interfacce:
-- HTTP in sola lettura per i pod di predizione e il retraining (manifest, artefatti, elenco versioni);
-- PUT /models/publish autenticato, solo dal CronJob della Training Zone;
-- rollback solo da riga di comando dentro il pod (`kubectl exec`, vedi `make model-rollback`):
-  è un'azione dell'operatore con accesso al cluster, quindi non è esposta via HTTP.
+Pubblicare e mettere in servizio sono due passi separati:
+- PUT /models/publish (autenticato, solo dal CronJob della Training Zone) conserva una nuova
+  versione, che resta in attesa: la versione servita ai pod non cambia;
+- promozione e rollback sono azioni dell'amministratore da riga di comando dentro il pod
+  (`kubectl exec`, vedi `make model-promote` e `make model-rollback`), non esposte via HTTP.
+  Così una Training Zone compromessa può al massimo pubblicare una versione firmata, ma non
+  metterla in servizio.
+
+Interfacce HTTP in sola lettura per i pod di predizione e il retraining (manifest, artefatti,
+elenco versioni).
 """
 
 import argparse
@@ -217,7 +222,11 @@ def _baseline_version() -> Optional[str]:
 def _prune_old_versions() -> None:
     """Mantiene al massimo MODEL_REPO_MAX_VERSIONS versioni, rimuovendo le più vecchie pubblicate."""
     active = _read_active()
-    keep = {active.get("model_version"), active.get("previous_version"), _baseline_version()}
+    stored_now = stored_versions()
+    # Oltre ad attiva, precedente e baseline si conserva la più recente: è quella in attesa
+    # della decisione dell'amministratore.
+    latest = max(stored_now, key=version_key) if stored_now else None
+    keep = {active.get("model_version"), active.get("previous_version"), _baseline_version(), latest}
     order = [str(e["model_version"]) for e in read_history() if e.get("action") in ("bootstrap", "publish")]
     stored = set(stored_versions())
     excess = len(stored) - MODEL_REPO_MAX_VERSIONS
@@ -275,11 +284,12 @@ def _artifact_hashes(model_dir: Path) -> Dict[str, str]:
 
 def publish_from_dir(staging: Path) -> Tuple[str, str]:
     """
-    Registra gli artefatti già verificati in `staging` e li rende attivi.
+    Registra gli artefatti già verificati in `staging` come nuova versione, senza metterla
+    in servizio: la versione attiva cambia solo con `promote` (azione dell'amministratore).
 
     Ritorna (versione, esito). Una versione esistente non viene sovrascritta (409), con
     un'eccezione: se i pesi sono identici si aggiorna solo il manifest (nuova firma della
-    stessa baseline al deploy) e la versione attiva non cambia.
+    stessa baseline al deploy).
     """
     meta = _verify_dir_integrity(staging, require_signature=True)
     version = validate_version_name(str(meta.get("model_version", "")))
@@ -296,47 +306,106 @@ def publish_from_dir(staging: Path) -> Tuple[str, str]:
             logger.info("[✓] Manifest della versione %s aggiornato (stessi pesi).", version)
             return version, "resigned"
 
-        previous = active_version()
         _install_version(staging, version)
-        _write_active(version, previous, "publish")
-        _append_history("publish", model_version=version, previous_version=previous,
+        _append_history("publish", model_version=version, active_version=active_version(),
                         model_sha256=meta.get("model_sha256"))
         _prune_old_versions()
-    logger.info("[✓] Pubblicata e attivata la versione %s (precedente: %s).", version, previous)
+    logger.info("[✓] Pubblicata la versione %s, in attesa di promozione (in servizio: %s).",
+                version, active_version())
     return version, "published"
+
+
+def gate_status(meta: Dict[str, object]) -> str:
+    """Esito del gate Champion/Challenger scritto (e firmato) dal retraining: passed, failed o none."""
+    gate = meta.get("promotion_gate")
+    if not isinstance(gate, dict):
+        return "none"
+    return "passed" if gate.get("passed") is True else "failed"
+
+
+def _activate(target: str, action: str, **history_fields: object) -> Tuple[str, str]:
+    """
+    Mette in servizio una versione conservata, dopo aver riverificato hash e firma: una
+    versione alterata sul PVC non entra mai in servizio. Ritorna (versione precedente, nuova).
+    """
+    current = _read_active().get("model_version")
+    target = validate_version_name(str(target))
+    if target == current:
+        raise RepositoryError(f"La versione {target} è già attiva.")
+    if not (_versions_dir() / target).is_dir():
+        raise RepositoryError(f"Versione {target} non presente nel repository.")
+    try:
+        meta = _verify_dir_integrity(_version_dir(target), require_signature=True)
+    except ValueError as exc:
+        raise RepositoryError(f"Versione {target} non attivabile: {exc}") from exc
+    if action == "promote":
+        status_ = gate_status(meta)
+        if status_ != "passed" and not history_fields.get("forced"):
+            raise RepositoryError(
+                f"La versione {target} non ha superato il gate Champion/Challenger (esito: {status_}): "
+                "per promuoverla comunque servono --force e --reason \"motivazione\"."
+            )
+        history_fields["gate"] = status_
+    _write_active(target, str(current) if current else None, action)
+    _append_history(action, model_version=target, previous_version=current, **history_fields)
+    return str(current), target
+
+
+def promote(
+    to_version: Optional[str] = None,
+    force: bool = False,
+    reason: Optional[str] = None,
+) -> Tuple[str, str]:
+    """
+    Azione dell'amministratore: mette in servizio una versione pubblicata (per default la
+    più recente, cioè quella appena proposta dal retraining). Ritorna (precedente, promossa).
+
+    Una versione che non ha superato il gate (o senza esito, fail-closed) si promuove solo
+    con `force` e una motivazione, che restano nel registro.
+    """
+    reason = (reason or "").strip()
+    if force and len(reason) < 10:
+        raise RepositoryError("Una promozione forzata richiede una motivazione (--reason, almeno 10 caratteri).")
+    with _repo_lock():
+        target = to_version
+        if not target:
+            stored = stored_versions()
+            target = max(stored, key=version_key) if stored else None
+        if not target:
+            raise RepositoryError("Nessuna versione nel repository.")
+        extra: Dict[str, object] = {"forced": True, "reason": reason} if force else {}
+        previous, promoted = _activate(str(target), "promote", **extra)
+    logger.warning("[PROMOZIONE%s] Versione attiva: %s (era %s).", " FORZATA" if force else "", promoted, previous)
+    return previous, promoted
 
 
 def rollback(to_version: Optional[str] = None) -> Tuple[str, str]:
     """
     Riattiva una versione conservata (per default quella attiva prima dell'attuale).
-    Hash e firma vengono riverificati prima del cambio: una versione alterata sul PVC
-    non torna mai in servizio. Ritorna (versione precedente, versione ripristinata).
+    Ritorna (versione precedente, versione ripristinata).
     """
     with _repo_lock():
-        active = _read_active()
-        current = active.get("model_version")
-        target = to_version or active.get("previous_version")
+        target = to_version or _read_active().get("previous_version")
         if not target:
             raise RepositoryError("Nessuna versione precedente da ripristinare: indicare --to <versione>.")
-        target = validate_version_name(str(target))
-        if target == current:
-            raise RepositoryError(f"La versione {target} è già attiva.")
-        if not (_versions_dir() / target).is_dir():
-            raise RepositoryError(f"Versione {target} non presente nel repository.")
-        try:
-            _verify_dir_integrity(_version_dir(target), require_signature=True)
-        except ValueError as exc:
-            raise RepositoryError(f"Versione {target} non ripristinabile: {exc}") from exc
-        _write_active(target, str(current) if current else None, "rollback")
-        _append_history("rollback", model_version=target, previous_version=current)
-    logger.warning("[ROLLBACK] Versione attiva: %s (era %s).", target, current)
-    return str(current), target
+        previous, restored = _activate(str(target), "rollback")
+    logger.warning("[ROLLBACK] Versione attiva: %s (era %s).", restored, previous)
+    return previous, restored
 
 
 def list_versions() -> List[Dict[str, object]]:
     active = active_version()
+    stored = stored_versions()
+    latest = max(stored, key=version_key) if stored else None
+    # In attesa: la più recente, se è più nuova di quella in servizio e non è mai stata attiva.
+    ever_active = {str(e.get("model_version")) for e in read_history()
+                   if e.get("action") in ("bootstrap", "promote", "rollback")}
+    pending = (
+        latest if latest and active and latest not in ever_active
+        and version_key(latest) > version_key(active) else None
+    )
     out: List[Dict[str, object]] = []
-    for version in stored_versions():
+    for version in stored:
         try:
             meta = json.loads((_version_dir(version) / "model_metadata.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -344,10 +413,12 @@ def list_versions() -> List[Dict[str, object]]:
         out.append({
             "model_version": version,
             "active": version == active,
+            "pending": version == pending,
             "created_at": meta.get("created_at"),
             "trained_until": meta.get("trained_until"),
             "model_sha256": meta.get("model_sha256"),
             "signed": bool(meta.get("manifest_signature")),
+            "gate": gate_status(meta),
         })
     return out
 
@@ -517,32 +588,65 @@ def publish_model(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """CLI dell'operatore: `python -m saas_app.model_repo versions|history|rollback [--to X]`."""
-    parser = argparse.ArgumentParser(description="Model Repository: versioni e rollback.")
+    """
+    CLI dell'amministratore: `python -m saas_app.model_repo versions|history|show [X]|rollback [--to X]`
+    e `promote [--to X] [--force --reason "..."]`.
+    """
+    parser = argparse.ArgumentParser(description="Model Repository: versioni, promozione e rollback.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("versions", help="Elenca le versioni conservate e quella attiva.")
-    sub.add_parser("history", help="Mostra il registro di pubblicazioni e rollback.")
+    sub.add_parser("history", help="Mostra il registro di pubblicazioni, promozioni e rollback.")
+    pr = sub.add_parser("promote", help="Mette in servizio una versione pubblicata.")
+    pr.add_argument("--to", dest="to_version", default=None,
+                    help="Versione da mettere in servizio (default: la più recente).")
+    pr.add_argument("--force", action="store_true",
+                    help="Promuove anche una versione che non ha superato il gate (richiede --reason).")
+    pr.add_argument("--reason", default=None, help="Motivazione della promozione forzata (resta nel registro).")
+    sv = sub.add_parser("show", help="Mostra metriche ed esito del gate di una versione.")
+    sv.add_argument("version", nargs="?", default=None, help="Versione (default: la più recente).")
     rb = sub.add_parser("rollback", help="Riattiva una versione precedente.")
     rb.add_argument("--to", dest="to_version", default=None,
                     help="Versione da riattivare (default: quella attiva prima dell'attuale).")
     args = parser.parse_args(argv)
 
     if args.command == "versions":
+        print("* in servizio   ? in attesa di promozione")
         for v in list_versions():
-            mark = "*" if v["active"] else " "
+            mark = "*" if v["active"] else ("?" if v["pending"] else " ")
             signed = "firmata" if v["signed"] else "NON firmata"
-            print(f"{mark} {v['model_version']:<20} {signed:<12} creata {v['created_at']}  sha256 {v['model_sha256']}")
+            gate = {"passed": "gate superato", "failed": "gate NON superato", "none": "-"}[str(v["gate"])]
+            print(f"{mark} {v['model_version']:<20} {signed:<12} {gate:<18} creata {v['created_at']}  sha256 {v['model_sha256']}")
         return 0
     if args.command == "history":
         for entry in read_history():
             print(json.dumps(entry, ensure_ascii=False))
         return 0
+    if args.command == "show":
+        stored = stored_versions()
+        version = args.version or (max(stored, key=version_key) if stored else None)
+        try:
+            meta = json.loads((_version_dir(str(version)) / "model_metadata.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, RepositoryError):
+            print(f"[ERRORE] Versione {version} non presente.", file=sys.stderr)
+            return 1
+        print(json.dumps({
+            "model_version": meta.get("model_version"),
+            "created_at": meta.get("created_at"),
+            "trained_until": meta.get("trained_until"),
+            "test_metrics": meta.get("test_metrics"),
+            "promotion_gate": meta.get("promotion_gate"),
+        }, indent=2, ensure_ascii=False))
+        return 0
     try:
-        previous, restored = rollback(args.to_version)
+        if args.command == "promote":
+            previous, current = promote(args.to_version, force=args.force, reason=args.reason)
+        else:
+            previous, current = rollback(args.to_version)
     except RepositoryError as exc:
         print(f"[ERRORE] {exc}", file=sys.stderr)
         return 1
-    print(f"[✓] Rollback eseguito: {previous} -> {restored}. Riavviare i pod di predizione per caricarla.")
+    label = "Promozione eseguita" if args.command == "promote" else "Rollback eseguito"
+    print(f"[✓] {label}: {previous} -> {current}. Riavviare i pod di predizione per caricarla.")
     return 0
 
 
