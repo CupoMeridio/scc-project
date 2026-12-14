@@ -8,7 +8,7 @@
 #   - Target 'fullpath': esegue il login su https://localhost/api/auth/login e
 #     lancia `wrk` sul percorso end-to-end gateway (VirtualServer nella dmz, VirtualServerRoute nella zona app) -> servizio paziente -> ML -> PostgreSQL
 #     (/api/patient/meals) con cookie HttpOnly.
-#   - Salva l'output grezzo in docs/audit_reports/wrk_<data>.txt.
+#   - Salva l'output grezzo in evidence/audit_reports/wrk_<data>.txt.
 #   - Gateway F5 NGINX Ingress: routing e limiti sono definiti dalle CRD VirtualServer
 #     `diabetes-gateway`, VirtualServerRoute e Policy (`api-rate-limit`, `api-conn-limit`, `patient-auth`), non più
 #     da annotazioni. Lo script modifica le CRD e le ripristina all'uscita.
@@ -236,9 +236,9 @@ if [ -n "$PREFLIGHT_URL" ]; then
     echo "[✓] Pre-flight completato con successo (HTTP 200 OK)."
 fi
 
-mkdir -p docs/audit_reports
+mkdir -p evidence/audit_reports
 REPORT_TS=$(date -u +%Y%m%d-%H%M%SZ)
-REPORT_FILE="docs/audit_reports/wrk_${TARGET_HOST}_${REPORT_TS}.txt"
+REPORT_FILE="evidence/audit_reports/wrk_${TARGET_HOST}_${REPORT_TS}.txt"
 TMP_OUTPUT=$(mktemp)
 HPA_LOG=$(mktemp)
 

@@ -17,7 +17,7 @@
 #   Rispetto all'immagine standard 'python:3.14', 'slim' pesa molto meno
 #   e non contiene compilatori C, documentazione o utility inutilizzate, abbattendo le CVE rilevate da Docker Scout.
 #   Il digest è quello dell'indice multi-arch (output di `docker buildx imagetools inspect`,
-#   archiviato in docs/audit_reports/base_images_digests.txt): il tag da solo può essere ri-puntato.
+#   archiviato in evidence/audit_reports/base_images_digests.txt): il tag da solo può essere ri-puntato.
 # - AS builder: Assegna un nome simbolico a questo stadio intermedio. I file generati qui
 #   potranno essere copiati nel secondo stadio; tutto il resto verrà automaticamente eliminato!
 FROM python:3.14.11-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS builder

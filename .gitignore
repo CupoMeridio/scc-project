@@ -152,3 +152,12 @@ Thumbs.db
 docs/mappa_corrispondenza_architettura.md
 docs/feature_spec.md
 Diabetes/dataset_description.md
+
+# ------------------------------------------------------------------------------
+# REPORT DELLE VERIFICHE
+# ------------------------------------------------------------------------------
+# Gli script (verify_*, stress test, scan, retrain, promote/rollback) scrivono un report a
+# ogni esecuzione. Nel repository restano solo quelli già versionati (ultima esecuzione per
+# controllo e scansioni citate da evidence/report_sicurezza_immagini.md); per conservarne
+# uno nuovo: git add -f evidence/audit_reports/<file>.
+evidence/audit_reports/*

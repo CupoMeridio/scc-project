@@ -4,7 +4,7 @@
 #        In modalita' 'internal' (default) esegue il pre-flight via port-forward
 #        e lancia `wrk` in-cluster (pod con label app=diabetes-saas-api) contro
 #        svc/diabetes-forecasting-service per bilanciare su tutte e 3 le repliche ML.
-#        Salva l'output grezzo in docs/audit_reports/wrk_<data>.txt.
+#        Salva l'output grezzo in evidence/audit_reports/wrk_<data>.txt.
 # ==============================================================================
 
 param(
@@ -18,7 +18,7 @@ $ErrorActionPreference = "Stop"
 $ProjectRootPath = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $ProjectRoot = $ProjectRootPath.Replace('\', '/')
 $LuaScript = Join-Path $PSScriptRoot "test_predict.lua"
-$ReportDir = Join-Path $ProjectRootPath "docs/audit_reports"
+$ReportDir = Join-Path $ProjectRootPath "evidence/audit_reports"
 New-Item -ItemType Directory -Force -Path $ReportDir | Out-Null
 $ReportTs = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmssZ")
 $ReportFile = Join-Path $ReportDir "wrk_$ReportTs.txt"

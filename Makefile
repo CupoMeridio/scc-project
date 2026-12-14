@@ -111,11 +111,11 @@ build:
 	docker build $(DOCKER_BUILD_FLAGS) -t $(TRAINER_IMAGE_NAME) -f docker/Dockerfile.trainer .
 
 # 5. AUDIT DI SICUREZZA (DOCKER SCOUT):
-# Salva l'output grezzo in docs/audit_reports/scout_<data>.txt con comando, data e versione immagini.
+# Salva l'output grezzo in evidence/audit_reports/scout_<data>.txt con comando, data e versione immagini.
 scan:
 	@bash -euo pipefail -c '\
-	  mkdir -p docs/audit_reports; \
-	  REPORT="docs/audit_reports/scout_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
+	  mkdir -p evidence/audit_reports; \
+	  REPORT="evidence/audit_reports/scout_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
 	  { \
 	    echo "=== Docker Scout CVE Report ==="; \
 	    echo "Date (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
@@ -172,7 +172,7 @@ reset:
 
 # 7b. VERIFICA ENFORCEMENT NETWORKPOLICY (P4):
 # Esegue lo script assertivo: fallisce (exit 1) se le policy non sono applicate dal CNI.
-# L'output grezzo viene salvato in docs/audit_reports/netpol_<data>.txt.
+# L'output grezzo viene salvato in evidence/audit_reports/netpol_<data>.txt.
 verify-netpol:
 	./scripts/verify_netpol.sh
 
@@ -258,8 +258,8 @@ stress-test:
 # 10b. RETRAINING IN-CLUSTER (Training Zone Champion/Challenger):
 retrain:
 	@bash -euo pipefail -c '\
-	  mkdir -p docs/audit_reports; \
-	  REPORT="docs/audit_reports/retrain_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
+	  mkdir -p evidence/audit_reports; \
+	  REPORT="evidence/audit_reports/retrain_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
 	  kubectl delete job diabetes-model-trainer-manual -n training --ignore-not-found >/dev/null; \
 	  kubectl create job -n training --from=cronjob/diabetes-model-trainer diabetes-model-trainer-manual >/dev/null; \
 	  for i in $$(seq 1 240); do \
@@ -305,8 +305,8 @@ model-show:
 model-promote: export PROMOTE_REASON = $(REASON)
 model-promote:
 	@bash -euo pipefail -c '\
-	  mkdir -p docs/audit_reports; \
-	  REPORT="docs/audit_reports/model_promote_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
+	  mkdir -p evidence/audit_reports; \
+	  REPORT="evidence/audit_reports/model_promote_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
 	  { \
 	    echo "=== Model Promotion Report ==="; \
 	    echo "Date (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
@@ -326,8 +326,8 @@ model-promote:
 
 model-rollback:
 	@bash -euo pipefail -c '\
-	  mkdir -p docs/audit_reports; \
-	  REPORT="docs/audit_reports/model_rollback_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
+	  mkdir -p evidence/audit_reports; \
+	  REPORT="evidence/audit_reports/model_rollback_$$(date -u +%Y%m%d-%H%M%SZ).txt"; \
 	  { \
 	    echo "=== Model Rollback Report ==="; \
 	    echo "Date (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \

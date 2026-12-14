@@ -3,7 +3,7 @@
 
 # Base image fissata per digest (indice multi-arch): output di
 #   docker buildx imagetools inspect alpine:3.25
-# archiviato in docs/audit_reports/base_images_digests.txt.
+# archiviato in evidence/audit_reports/base_images_digests.txt.
 # Prima la base era nginxinc/nginx-unprivileged:alpine-slim, ferma ad Alpine 3.24: le
 # correzioni di musl (CVE-2026-107891) e busybox (CVE-2026-140044) esistono solo in
 # Alpine 3.25, quindi il frontend parte da alpine:3.25 con il pacchetto nginx ufficiale

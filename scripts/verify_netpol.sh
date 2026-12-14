@@ -17,13 +17,13 @@
 #     port-mapping), quindi l'enforcement L3/L4 sul suo traffico reale può essere esentato dal CNI.
 #     La prova con pod etichettato verifica la CORRETTEZZA della regola di uscita; la reachability
 #     end-to-end del gateway reale è coperta da `make test-endpoint`.
-# Esce con codice 1 se qualunque assert fallisce. Output in docs/audit_reports/netpol_<data>.txt.
+# Esce con codice 1 se qualunque assert fallisce. Output in evidence/audit_reports/netpol_<data>.txt.
 
 set -euo pipefail
 
 NAMESPACE="${NAMESPACE:-app}"
 TIMEOUT=3
-REPORT_DIR="docs/audit_reports"
+REPORT_DIR="evidence/audit_reports"
 REPORT="${REPORT_DIR}/netpol_$(date -u +%Y%m%d-%H%M%S).txt"
 FAILED=0
 

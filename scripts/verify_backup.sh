@@ -19,9 +19,9 @@ if [ ! -f "$PRIV_FILE" ]; then
 fi
 BK_PRIV_B64="$(tr -d '[:space:]' < "$PRIV_FILE")"
 
-mkdir -p docs/audit_reports
+mkdir -p evidence/audit_reports
 TS="$(date -u +%Y%m%d-%H%M%SZ)"
-REPORT="docs/audit_reports/backup_restore_${TS}.txt"
+REPORT="evidence/audit_reports/backup_restore_${TS}.txt"
 TMP_DIR="$(mktemp -d)"
 RESTORE_CID=""
 cleanup() {

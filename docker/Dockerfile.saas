@@ -8,7 +8,7 @@
 #   'RUN apt-get upgrade' piu' sotto cambiano solo se il layer non viene ripreso dalla cache:
 #   serve `make build DOCKER_BUILD_FLAGS=--no-cache` (vedi docker/Dockerfile).
 #   L'output di: docker buildx imagetools inspect python:3.14.11-slim
-#   e' archiviato in docs/audit_reports/base_images_digests.txt.
+#   e' archiviato in evidence/audit_reports/base_images_digests.txt.
 FROM python:3.14.11-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS builder
 WORKDIR /build
 COPY requirements-saas.lock .

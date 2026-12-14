@@ -3,7 +3,7 @@
 **Data:** 8 dicembre 2026
 **Punti della traccia:** D) *Check the vulnerabilities using Docker Scout* ed E) *Patch the WEB APP, detaching all the vulnerabilities that it is possible to remove*
 **Strumento:** Docker Scout CLI v1.28.0 su Docker Desktop (macOS, Apple Silicon)
-**Report grezzi:** `docs/audit_reports/` (vedi §8)
+**Report grezzi:** `evidence/audit_reports/` (vedi §8)
 **Aggiornamento del 14 dicembre 2026:** eliminate anche le 2 HIGH del frontend e la HIGH e la MEDIUM rimaste nelle immagini Python; restano solo 25 LOW per immagine Python (vedi §9). I §1–§8 descrivono il lavoro dell'8 dicembre.
 
 ---
@@ -165,9 +165,9 @@ Queste immagini non sono costruite dal progetto: sono scaricate già pronte e fi
 
 Misure rifatte l'8 dicembre 2026 dopo l'aggiornamento, con `docker scout quickview` e
 `docker scout cves --only-severity critical,high`; output grezzo in
-`docs/audit_reports/scout_thirdparty_20261208-215026Z.txt`. Il conteggio del controller F5 è stato
+`evidence/audit_reports/scout_thirdparty_20261208-215026Z.txt`. Il conteggio del controller F5 è stato
 riacquisito il **9 dicembre 2026** sullo stesso digest dell'immagine in uso (`sha256:2eaf40bb…`);
-output grezzo in `docs/audit_reports/scout_f5_nginx-ingress_5.8.1-alpine_20261209-000245Z.txt`.
+output grezzo in `evidence/audit_reports/scout_f5_nginx-ingress_5.8.1-alpine_20261209-000245Z.txt`.
 
 > **Prima delle correzioni** (scansione del 27 novembre, `scout_thirdparty_20261208-180216Z.txt`):
 > `postgresql:16.4` 10 C / 97 H / 76 M / 14 L e `postgres:16-alpine` 4 / 42 / 34 / 8.
@@ -248,7 +248,7 @@ Durante il primo deploy su Docker Desktop per macOS sono emersi due problemi, co
 
 ## 8. Report grezzi (evidenze)
 
-In `docs/audit_reports/`:
+In `evidence/audit_reports/` (dei controlli ripetibili resta solo l'ultima esecuzione):
 
 | File | Contenuto |
 |---|---|
@@ -257,13 +257,12 @@ In `docs/audit_reports/`:
 | `scout_20261208-200753Z.txt` | Scansione delle immagini del progetto dopo gli aggiornamenti (api, saas, trainer, frontend) |
 | `scout_thirdparty_20261208-180216Z.txt` | Immagini di terze parti **prima** (PostgreSQL 16.4, client 16) |
 | `scout_thirdparty_20261208-215026Z.txt` | Immagini di terze parti **dopo** (PostgreSQL 18.7-minimal-trixie, client 18, Redis, Ingress) |
-| `db_roles_20261208-214754Z.txt` | Verifica dei 6 ruoli DB e del trigger append-only su PostgreSQL 18.7 |
-| `backup_restore_20261208-214800Z.txt` | Backup cifrato, ripristino e prova di manomissione su PostgreSQL 18.7 |
-| `netpol_20261208-214924.txt` | Verifica assertiva delle NetworkPolicy dopo l'aggiornamento (timestamp UTC) |
+| `db_roles_20261214-173231Z.txt` | Verifica dei ruoli DB e del trigger append-only su PostgreSQL 18.7 (ultima esecuzione) |
+| `backup_restore_20261214-174045Z.txt` | Backup cifrato, ripristino e prova di manomissione su PostgreSQL 18.7 (ultima esecuzione) |
+| `netpol_20261214-173528.txt` | Verifica assertiva delle NetworkPolicy per zona (ultima esecuzione) |
 | `scout_20261127-203631Z.txt` | Scansione precedente del 27 novembre, per confronto |
 | `scout_20261214-111324Z.txt` | Scansione del 14 dicembre **prima** delle correzioni del §9 |
 | `scout_20261214-115542Z.txt` | Scansione del 14 dicembre **dopo** le correzioni del §9 |
-| `netpol_20261214-115421.txt` | Verifica delle NetworkPolicy con il nuovo frontend |
 
 Per riprodurre: `make build DOCKER_BUILD_FLAGS=--no-cache` (altrimenti la cache riusa il layer
 `apt-get upgrade`/`apk upgrade` e le patch nuove non entrano) e poi `make scan`. Serve il login a

@@ -9,14 +9,14 @@
 #   4. Nessun pod del progetto monta il token del service account (eccezione dichiarata: le
 #      istanze PostgreSQL, a cui l'operatore CloudNativePG dà un token limitato al loro cluster).
 #   5. Quota di risorse in ogni namespace del progetto.
-# Esce con codice 1 se un controllo fallisce. Report in docs/audit_reports/cluster_security_<data>.txt.
+# Esce con codice 1 se un controllo fallisce. Report in evidence/audit_reports/cluster_security_<data>.txt.
 
 set -euo pipefail
 
 CLUSTER_NAME="${CLUSTER_NAME:-scc-cluster}"
 CONTROL_NODE="${CLUSTER_NAME}-control-plane"
 PROJECT_NAMESPACES="dmz identity app data training monitoring"
-REPORT_DIR="docs/audit_reports"
+REPORT_DIR="evidence/audit_reports"
 REPORT="${REPORT_DIR}/cluster_security_$(date -u +%Y%m%d-%H%M%S).txt"
 FAILED=0
 mkdir -p "$REPORT_DIR"

@@ -1,0 +1,154 @@
+=== Verifica enforcement NetworkPolicy per Zone | 2026-12-14T17:35:28Z ===
+
+[+] Versione kind:
+kind v0.33.0 go1.26.7 linux/amd64
+
+[+] Pod in kube-system (identificazione CNI):
+NAME                                                READY   STATUS    RESTARTS      AGE   IP           NODE                        NOMINATED NODE   READINESS GATES
+coredns-66bc5c9577-c575m                            1/1     Running   0             26m   10.244.0.3   scc-cluster-control-plane   <none>           <none>
+coredns-66bc5c9577-lqnjj                            1/1     Running   0             26m   10.244.0.2   scc-cluster-control-plane   <none>           <none>
+etcd-scc-cluster-control-plane                      1/1     Running   0             26m   172.18.0.4   scc-cluster-control-plane   <none>           <none>
+kindnet-gzt4w                                       1/1     Running   0             26m   172.18.0.3   scc-cluster-worker2         <none>           <none>
+kindnet-n9nfp                                       1/1     Running   0             26m   172.18.0.4   scc-cluster-control-plane   <none>           <none>
+kindnet-svv9v                                       1/1     Running   0             26m   172.18.0.2   scc-cluster-worker          <none>           <none>
+kube-apiserver-scc-cluster-control-plane            1/1     Running   0             26m   172.18.0.4   scc-cluster-control-plane   <none>           <none>
+kube-controller-manager-scc-cluster-control-plane   1/1     Running   1 (11m ago)   26m   172.18.0.4   scc-cluster-control-plane   <none>           <none>
+kube-proxy-gsx57                                    1/1     Running   0             26m   172.18.0.2   scc-cluster-worker          <none>           <none>
+kube-proxy-rhtvb                                    1/1     Running   0             26m   172.18.0.3   scc-cluster-worker2         <none>           <none>
+kube-proxy-zpnh2                                    1/1     Running   0             26m   172.18.0.4   scc-cluster-control-plane   <none>           <none>
+kube-scheduler-scc-cluster-control-plane            1/1     Running   1 (11m ago)   26m   172.18.0.4   scc-cluster-control-plane   <none>           <none>
+metrics-server-9564dd5f6-ml9nk                      1/1     Running   0             18m   10.244.2.2   scc-cluster-worker          <none>           <none>
+
+[+] CNI riconosciuto:
+kindnet-gzt4w                                       1/1   Running   0             26m
+kindnet-n9nfp                                       1/1   Running   0             26m
+kindnet-svv9v                                       1/1   Running   0             26m
+
+[+] Step 0b: verifica IP cablati in k8s/networkpolicy.yaml...
+    kube-apiserver ClusterIP rilevato: 10.96.0.1
+    rete docker kind rilevata (IPv4): 172.18.0.0/16
+    [OK] 10.96.0.1/32 presente in k8s/networkpolicy.yaml.
+    [OK] 172.18.0.0/16 presente in k8s/networkpolicy.yaml.
+
+[+] Step 1: pod NON autorizzato (nessuna label, zona app) - tutte le connessioni dirette devono FALLIRE...
+All commands and output from this session will be recorded in container logs, including credentials and sensitive information passed through the command prompt.
+If you don't see a command prompt, try pressing enter.
+UNAUTH BLOCKED 10.244.2.7:6379
+UNAUTH BLOCKED 10.244.1.9:6379
+UNAUTH BLOCKED 10.244.1.5:5432
+UNAUTH BLOCKED 10.244.1.21:8000
+UNAUTH BLOCKED 10.244.1.20:8002
+UNAUTH BLOCKED 10.244.2.19:8001
+UNAUTH SUMMARY reachable=0 blocked=6
+pod "np-test-unauth" deleted from app namespace
+    [OK] tutte e 6 le connessioni dirette bloccate dal CNI.
+
+[+] Probe zona 'app=diabetes-patient-api' (namespace dmz)...
+All commands and output from this session will be recorded in container logs, including credentials and sensitive information passed through the command prompt.
+If you don't see a command prompt, try pressing enter.
+DENY BLOCKED diabetes-forecasting-service.app.svc:443
+DENY BLOCKED diabetes-pg-rw.data.svc:5432
+DENY BLOCKED redis-identity.identity.svc:6379
+ZONE SUMMARY allow_ok=0 allow_fail=0 deny_ok=3 deny_fail=0
+pod "np-test-spoof" deleted from dmz namespace
+    [OK] dmz/app=diabetes-patient-api: ZONE SUMMARY allow_ok=0 allow_fail=0 deny_ok=3 deny_fail=0
+
+[+] Probe zona 'app=diabetes-patient-api' (namespace app)...
+All commands and output from this session will be recorded in container logs, including credentials and sensitive information passed through the command prompt.
+If you don't see a command prompt, try pressing enter.
+ALLOW OK diabetes-pg-rw.data.svc:5432
+ALLOW OK diabetes-forecasting-service.app.svc:443
+ALLOW OK redis-identity.identity.svc:6379
+DENY BLOCKED diabetes-iam-service.identity.svc:443
+DENY BLOCKED diabetes-model-repo.data.svc:443
+DENY BLOCKED redis-queue.app.svc:6379
+ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0
+pod "np-test-patient" deleted from app namespace
+    [OK] app/app=diabetes-patient-api: ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0
+
+[+] Probe zona 'app=diabetes-doctor-api' (namespace app)...
+All commands and output from this session will be recorded in container logs, including credentials and sensitive information passed through the command prompt.
+If you don't see a command prompt, try pressing enter.
+ALLOW OK diabetes-iam-service.identity.svc:443
+ALLOW OK diabetes-pg-rw.data.svc:5432
+ALLOW OK redis-identity.identity.svc:6379
+DENY BLOCKED diabetes-forecasting-service.app.svc:443
+DENY BLOCKED diabetes-model-repo.data.svc:443
+DENY BLOCKED redis-queue.app.svc:6379
+ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0
+pod "np-test-doctor" deleted from app namespace
+    [OK] app/app=diabetes-doctor-api: ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0
+
+[+] Probe zona 'app=diabetes-manager-api' (namespace app)...
+All commands and output from this session will be recorded in container logs, including credentials and sensitive information passed through the command prompt.
+If you don't see a command prompt, try pressing enter.
+ALLOW OK diabetes-pg-rw.data.svc:5432
+ALLOW OK diabetes-forecasting-service.app.svc:443
+ALLOW OK redis-identity.identity.svc:6379
+DENY BLOCKED diabetes-iam-service.identity.svc:443
+DENY BLOCKED diabetes-model-repo.data.svc:443
+DENY BLOCKED redis-queue.app.svc:6379
+ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0
+pod "np-test-manager" deleted from app namespace
+    [OK] app/app=diabetes-manager-api: ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0
+
+[+] Probe zona 'app=diabetes-model-trainer' (namespace training)...
+All commands and output from this session will be recorded in container logs, including credentials and sensitive information passed through the command prompt.
+If you don't see a command prompt, try pressing enter.
+ALLOW OK diabetes-pg-rw.data.svc:5432
+ALLOW OK diabetes-model-repo.data.svc:443
+DENY BLOCKED redis-identity.identity.svc:6379
+DENY BLOCKED redis-queue.app.svc:6379
+DENY BLOCKED diabetes-iam-service.identity.svc:443
+DENY BLOCKED diabetes-forecasting-service.app.svc:443
+ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=4 deny_fail=0
+pod "np-test-trainer" deleted from training namespace
+    [OK] training/app=diabetes-model-trainer: ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=4 deny_fail=0
+
+[+] Probe zona 'app=diabetes-ingest-api' (namespace dmz)...
+All commands and output from this session will be recorded in container logs, including credentials and sensitive information passed through the command prompt.
+If you don't see a command prompt, try pressing enter.
+ALLOW OK redis-queue.app.svc:6379
+ALLOW OK diabetes-pg-rw.data.svc:5432
+DENY BLOCKED redis-identity.identity.svc:6379
+DENY BLOCKED diabetes-iam-service.identity.svc:443
+DENY BLOCKED diabetes-forecasting-service.app.svc:443
+ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=3 deny_fail=0
+pod "np-test-ingest" deleted from dmz namespace
+    [OK] dmz/app=diabetes-ingest-api: ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=3 deny_fail=0
+
+[+] Probe zona 'app=diabetes-sla-monitor' (namespace monitoring)...
+ALLOW OK nginx-ingress-controller.nginx-ingress.svc:443
+All commands and output from this session will be recorded in container logs, including credentials and sensitive information passed through the command prompt.
+If you don't see a command prompt, try pressing enter.
+ALLOW OK diabetes-pg-rw.data.svc:5432
+ALLOW OK diabetes-model-repo.data.svc:443
+DENY BLOCKED diabetes-iam-service.identity.svc:443
+DENY BLOCKED redis-identity.identity.svc:6379
+DENY BLOCKED diabetes-forecasting-service.app.svc:443
+ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0
+pod "np-test-sla" deleted from monitoring namespace
+    [OK] monitoring/app=diabetes-sla-monitor: ZONE SUMMARY allow_ok=3 allow_fail=0 deny_ok=3 deny_fail=0
+
+[+] Step 5: controller F5 NGINX Ingress (namespace nginx-ingress)...
+NAME                                        READY   STATUS    RESTARTS   AGE   IP           NODE                        NOMINATED NODE   READINESS GATES
+nginx-ingress-controller-6f95c7d977-sgfrm   1/1     Running   0          21m   10.244.0.5   scc-cluster-control-plane   <none>           <none>
+
+[+] Probe zona 'app.kubernetes.io/name=nginx-ingress' (namespace nginx-ingress)...
+All commands and output from this session will be recorded in container logs, including credentials and sensitive information passed through the command prompt.
+If you don't see a command prompt, try pressing enter.
+ALLOW OK diabetes-frontend-service.dmz.svc:80
+ALLOW OK diabetes-iam-service.identity.svc:443
+ALLOW OK diabetes-patient-service.app.svc:443
+ALLOW OK diabetes-doctor-service.app.svc:443
+ALLOW OK diabetes-manager-service.app.svc:443
+ALLOW OK diabetes-ingest-service.dmz.svc:443
+DENY BLOCKED redis-identity.identity.svc:6379
+DENY BLOCKED redis-queue.app.svc:6379
+DENY BLOCKED diabetes-pg-rw.data.svc:5432
+ZONE SUMMARY allow_ok=6 allow_fail=0 deny_ok=3 deny_fail=0
+pod "np-test-gateway" deleted from nginx-ingress namespace
+    [OK] nginx-ingress/app.kubernetes.io/name=nginx-ingress: ZONE SUMMARY allow_ok=6 allow_fail=0 deny_ok=3 deny_fail=0
+
+[✓] NetworkPolicy per zone enforce correttamente.
+[✓] Report salvato in docs/audit_reports/netpol_20261214-173528.txt.

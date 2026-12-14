@@ -1,25 +1,42 @@
 === PostgreSQL Least-Privilege Roles & Append-Only Trigger Report (V3) ===
-Date (UTC): 2026-12-14T15:48:49Z
-Command: scripts/verify_db_roles.sh
+Date (UTC): 2026-12-14T17:32:31Z
+Command: ./scripts/verify_db_roles.sh
 NAME          AGE   INSTANCES   READY   STATUS                     PRIMARY
-diabetes-pg   14h   2           2       Cluster in healthy state   diabetes-pg-1
+diabetes-pg   14m   2           2       Cluster in healthy state   diabetes-pg-1
 [OK]   ALLOW saas_manager: SELECT total_patients, total_doctors FROM v_manager_overview; -> 12|2
 [OK]   DENY  saas_manager: SELECT count(*) FROM users; (ERROR:  permission denied for table users)
 [OK]   DENY  saas_manager: SELECT count(*) FROM patients; (ERROR:  permission denied for table patients)
 [OK]   DENY  saas_manager: SELECT count(*) FROM cgm_readings; (ERROR:  permission denied for table cgm_readings)
 [OK]   DENY  saas_manager: SELECT actor_username, detail_json FROM audit_logs; (ERROR:  column "actor_username" does not exist)
 [OK]   DENY  saas_manager: REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_overview; (ERROR:  permission denied for materialized view v_manager_overview)
-[OK]   ALLOW saas_manager: SELECT generated_at FROM v_manager_overview; -> 2026-12-14 15:45:13.343909+00
+[OK]   ALLOW saas_manager: SELECT generated_at FROM v_manager_overview; -> 2026-12-14 17:32:20.659084+00
 [OK]   DENY  saas_manager: SELECT count(*) FROM v_training_cgm_series; (ERROR:  permission denied for view v_training_cgm_series)
-[OK]   ALLOW saas_clinical: SELECT count(*) FROM patients; -> 13
-[OK]   ALLOW saas_clinical: SELECT count(*) FROM doctor_profiles; -> 2
-[OK]   DENY  saas_clinical: SELECT count(*) FROM users; (ERROR:  permission denied for table users)
-[OK]   DENY  saas_clinical: SELECT count(*) FROM revoked_tokens; (ERROR:  permission denied for table revoked_tokens)
-[OK]   DENY  saas_clinical: SELECT count(*) FROM refresh_tokens; (ERROR:  permission denied for table refresh_tokens)
+[OK]   ALLOW saas_doctor: SELECT count(*) FROM patients; -> 13
+[OK]   ALLOW saas_doctor: SELECT count(full_name) FROM patients; -> 13
+[OK]   ALLOW saas_doctor: SELECT count(*) FROM doctor_profiles; -> 2
+[OK]   ALLOW saas_doctor: SELECT count(*) FROM interventions; -> 8
+[OK]   DENY  saas_doctor: SELECT count(*) FROM users; (ERROR:  permission denied for table users)
+[OK]   DENY  saas_doctor: SELECT count(*) FROM revoked_tokens; (ERROR:  permission denied for table revoked_tokens)
+[OK]   DENY  saas_doctor: SELECT count(*) FROM refresh_tokens; (ERROR:  permission denied for table refresh_tokens)
+[OK]   DENY  saas_doctor: SELECT count(*) FROM devices; (ERROR:  permission denied for table devices)
+[OK]   DENY  saas_doctor: INSERT INTO meals_predictions (patient_id, carbs_g) SELECT id, 1 FROM patients WHERE false; (ERROR:  permission denied for table meals_predictions)
+[OK]   DENY  saas_doctor: UPDATE patients SET doctor_id = doctor_id WHERE false; (ERROR:  permission denied for table patients)
 [OK]   DENY  saas_manager: SELECT count(*) FROM refresh_tokens; (ERROR:  permission denied for table refresh_tokens)
-[OK]   DENY  saas_clinical: SELECT count(*) FROM devices; (ERROR:  permission denied for table devices)
+[OK]   ALLOW saas_patient: SELECT count(patient_code) FROM patients; -> 13
+[OK]   ALLOW saas_patient: SELECT count(full_name) FROM doctor_profiles; -> 2
+[OK]   ALLOW saas_patient: SELECT count(*) FROM cgm_readings; -> 14923
+[OK]   ALLOW saas_patient: SELECT count(*) FROM meals_predictions; -> 106
+[OK]   DENY  saas_patient: SELECT count(full_name) FROM patients; (ERROR:  permission denied for table patients)
+[OK]   DENY  saas_patient: SELECT count(email) FROM patients; (ERROR:  permission denied for table patients)
+[OK]   DENY  saas_patient: SELECT count(email) FROM doctor_profiles; (ERROR:  permission denied for table doctor_profiles)
+[OK]   DENY  saas_patient: SELECT count(*) FROM users; (ERROR:  permission denied for table users)
+[OK]   DENY  saas_patient: SELECT count(*) FROM interventions; (ERROR:  permission denied for table interventions)
+[OK]   DENY  saas_patient: SELECT count(*) FROM devices; (ERROR:  permission denied for table devices)
+[OK]   DENY  saas_patient: UPDATE patients SET diet_carb_limit_g = 1 WHERE false; (ERROR:  permission denied for table patients)
+[OK]   DENY  saas_patient: UPDATE meals_predictions SET flag_reviewed_at = now() WHERE false; (ERROR:  permission denied for table meals_predictions)
+[OK]   saas_clinical rimosso
 [OK]   ALLOW saas_iam: SELECT count(*) FROM users; -> 17
-[OK]   ALLOW saas_iam: SELECT count(token_hash) FROM refresh_tokens; -> 6
+[OK]   ALLOW saas_iam: SELECT count(token_hash) FROM refresh_tokens; -> 3
 [OK]   ALLOW saas_iam: SELECT count(totp_secret_enc) FROM users; -> 0
 [OK]   ALLOW saas_iam: SELECT count(patient_code) FROM patients; -> 13
 [OK]   DENY  saas_iam: SELECT full_name FROM patients LIMIT 1; (ERROR:  permission denied for table patients)
@@ -32,7 +49,7 @@ diabetes-pg   14h   2           2       Cluster in healthy state   diabetes-pg-1
 [OK]   DENY  saas_ingest: SELECT diet_carb_limit_g FROM patients LIMIT 1; (ERROR:  permission denied for table patients)
 [OK]   DENY  saas_ingest: SELECT count(*) FROM users; (ERROR:  permission denied for table users)
 [OK]   DENY  saas_ingest: SELECT count(*) FROM cgm_readings; (ERROR:  permission denied for table cgm_readings)
-[OK]   ALLOW saas_worker: SELECT count(*) FROM cgm_readings; -> 14937
+[OK]   ALLOW saas_worker: SELECT count(*) FROM cgm_readings; -> 14923
 [OK]   ALLOW saas_worker: SELECT count(patient_code) FROM patients; -> 13
 [OK]   DENY  saas_worker: SELECT full_name FROM patients LIMIT 1; (ERROR:  permission denied for table patients)
 [OK]   DENY  saas_worker: SELECT email FROM patients LIMIT 1; (ERROR:  permission denied for table patients)
@@ -58,7 +75,7 @@ diabetes-pg   14h   2           2       Cluster in healthy state   diabetes-pg-1
 [OK]   DENY  saas_sla: SELECT count(*) FROM patients; (ERROR:  permission denied for table patients)
 [OK]   DENY  saas_sla: SELECT glucose_mmol FROM cgm_readings LIMIT 1; (ERROR:  permission denied for table cgm_readings)
 [OK]   DENY  saas_sla: DELETE FROM sla_measures WHERE false; (ERROR:  permission denied for table sla_measures)
-[OK]   ALLOW saas_manager: SELECT count(*) FROM sla_measures; -> 61
+[OK]   ALLOW saas_manager: SELECT count(*) FROM sla_measures; -> 17
 [OK]   DENY  saas_worker: REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_overview; (ERROR:  permission denied for materialized view v_manager_overview)
 [OK]   ALLOW saas_aggregator: REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_overview; -> REFRESH MATERIALIZED VIEW
 [OK]   ALLOW saas_aggregator: REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_risk_distribution; -> REFRESH MATERIALIZED VIEW
@@ -67,15 +84,15 @@ diabetes-pg   14h   2           2       Cluster in healthy state   diabetes-pg-1
 [OK]   DENY  saas_aggregator: SELECT count(*) FROM patients; (ERROR:  permission denied for table patients)
 [OK]   DENY  saas_aggregator: SELECT count(*) FROM meals_predictions; (ERROR:  permission denied for table meals_predictions)
 [OK]   DENY  saas_worker: SELECT * FROM v_manager_overview; (ERROR:  permission denied for materialized view v_manager_overview)
-[OK]   ALLOW saas_trainer: SELECT count(*) FROM v_training_cgm_series; -> 14918
+[OK]   ALLOW saas_trainer: SELECT count(*) FROM v_training_cgm_series; -> 14908
 [OK]   ALLOW saas_trainer: SELECT count(*) FROM v_training_forecasts; -> 92
 [OK]   DENY  saas_trainer: SELECT count(*) FROM meals_predictions; (ERROR:  permission denied for table meals_predictions)
 [OK]   DENY  saas_manager: SELECT count(*) FROM v_training_forecasts; (ERROR:  permission denied for view v_training_forecasts)
 [OK]   DENY  saas_trainer: SELECT count(*) FROM users; (ERROR:  permission denied for table users)
 [OK]   DENY  saas_trainer: SELECT count(*) FROM patients; (ERROR:  permission denied for table patients)
-[OK]   DENY  saas_clinical: UPDATE audit_logs SET action='TAMPER'; (ERROR:  permission denied for table audit_logs)
-[OK]   DENY  saas_clinical: DELETE FROM audit_logs; (ERROR:  permission denied for table audit_logs)
-[OK]   DENY  saas_clinical: TRUNCATE TABLE audit_logs; (ERROR:  permission denied for table audit_logs)
-[OK]   DENY  saas_clinical: DROP TRIGGER audit_log_no_modification ON audit_logs; (ERROR:  must be owner of relation audit_logs)
+[OK]   DENY  saas_doctor: UPDATE audit_logs SET action='TAMPER'; (ERROR:  permission denied for table audit_logs)
+[OK]   DENY  saas_doctor: DELETE FROM audit_logs; (ERROR:  permission denied for table audit_logs)
+[OK]   DENY  saas_patient: TRUNCATE TABLE audit_logs; (ERROR:  permission denied for table audit_logs)
+[OK]   DENY  saas_patient: DROP TRIGGER audit_log_no_modification ON audit_logs; (ERROR:  must be owner of relation audit_logs)
 [OK]   DENY  saas_migrator: DELETE FROM audit_logs; (ERROR:  audit_logs è append-only: UPDATE, DELETE e TRUNCATE non consentiti)
-[✓] Tutti i controlli sui 6 ruoli DB e sul trigger append-only sono passati. Report: docs/audit_reports/db_roles_20261214-154849Z.txt
+[✓] Tutti i controlli sui ruoli DB e sul trigger append-only sono passati. Report: docs/audit_reports/db_roles_20261214-173231Z.txt

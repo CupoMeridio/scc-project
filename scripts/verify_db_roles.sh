@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # FILE: scripts/verify_db_roles.sh
 # RUOLO: Prova assertiva (V3) dei ruoli DB minimi (uno per servizio) e trigger append-only su PostgreSQL HA reale.
-#        Esce con codice != 0 se un permesso o un trigger è rotto; salva output grezzo in docs/audit_reports/.
+#        Esce con codice != 0 se un permesso o un trigger è rotto; salva output grezzo in evidence/audit_reports/.
 
 set -euo pipefail
 
 NAMESPACE="${NAMESPACE:-data}"
-mkdir -p docs/audit_reports
+mkdir -p evidence/audit_reports
 TS="$(date -u +%Y%m%d-%H%M%SZ)"
-REPORT="docs/audit_reports/db_roles_${TS}.txt"
+REPORT="evidence/audit_reports/db_roles_${TS}.txt"
 
 say() { printf '%s\n' "$*" | tee -a "$REPORT"; }
 
