@@ -95,8 +95,8 @@ if kind get clusters 2>/dev/null | grep -q "^${CLUSTER_NAME}$"; then
     exit 1
   fi
 else
-  echo "[+] Creazione cluster KinD (1 Master + 2 Workers)..."
-  kind create cluster --name "$CLUSTER_NAME" --config k8s/kind-config.yaml
+  echo "[+] Creazione cluster KinD (1 Master + 2 Workers, Secret cifrati in etcd, audit log)..."
+  CLUSTER_NAME="$CLUSTER_NAME" bash scripts/create_cluster.sh
 fi
 # Evita che i nodi KinD ripartano automaticamente all'avvio del PC di sviluppo (restart policy no).
 docker update --restart=no $(kind get nodes --name "$CLUSTER_NAME") >/dev/null

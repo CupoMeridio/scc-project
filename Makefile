@@ -3,7 +3,7 @@
 
 # .PHONY: Dichiara a Make che i nomi elencati NON sono file fisici su disco, ma "bersagli" (target) da eseguire sempre.
 # Senza .PHONY, la presenza di una directory omonima ai target ne impedirebbe la regolare esecuzione.
-.PHONY: help env env-cpu-minimal env-cpu-train train retrain model-versions model-reports model-show model-promote model-rollback test test-pg build scan cluster-up cluster-start cluster-stop deploy reset verify-netpol verify-db-roles verify-backup seed-demo test-endpoint simulate-cgm simulate-cgm-ingest stress-test cluster-down logs clean
+.PHONY: help env env-cpu-minimal env-cpu-train train retrain model-versions model-reports model-show model-promote model-rollback test test-pg build scan cluster-up cluster-start cluster-stop deploy reset verify-netpol verify-db-roles verify-cluster-security verify-backup seed-demo test-endpoint simulate-cgm simulate-cgm-ingest stress-test cluster-down logs clean
 
 # VARIABILI:
 # ?= significa "assegna questo valore se la variabile non e gia stata definita esternamente".
@@ -48,6 +48,7 @@ help:
 	@echo "  make reset            - DISTRUTTIVO: elimina il cluster e i suoi dati, poi esegue make deploy"
 	@echo "  make verify-netpol    - Verifica assertiva dell'enforcement delle NetworkPolicy (P4)"
 	@echo "  make verify-db-roles  - Verifica assertiva sul cluster dei ruoli PostgreSQL e dei permessi"
+	@echo "  make verify-cluster-security - Secret cifrati in etcd, audit log, Pod Security e quote"
 	@echo "  make verify-backup    - Verifica assertiva di backup cifrato X25519+AES-GCM e restore"
 	@echo "  make seed-demo        - (OPT-IN) Carica dati demo con password casuali e le stampa a schermo"
 	@echo "  make test-endpoint    - Invia richieste curl di prova (/health e /predict)"
@@ -138,7 +139,7 @@ scan:
 # sono preconfigurati nel manifest (helm template con valori KinD).
 # Richiede Docker attivo e i comandi kind/kubectl/sha256sum disponibili nel PATH.
 cluster-up:
-	kind create cluster --name $(CLUSTER_NAME) --config k8s/kind-config.yaml
+	CLUSTER_NAME=$(CLUSTER_NAME) bash scripts/create_cluster.sh
 	docker update --restart=no $$(kind get nodes --name $(CLUSTER_NAME)) >/dev/null
 	sha256sum -c k8s/vendor/nginx-ingress-f5-v5.8.1.yaml.sha256
 	kubectl apply -f k8s/vendor/nginx-ingress-f5-v5.8.1.yaml
@@ -177,6 +178,9 @@ verify-netpol:
 
 verify-db-roles:
 	./scripts/verify_db_roles.sh
+
+verify-cluster-security:
+	./scripts/verify_cluster_security.sh
 
 verify-backup:
 	./scripts/verify_backup.sh

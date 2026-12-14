@@ -1,5 +1,13 @@
 # FILE: k8s/kind-config.yaml
 # RUOLO: File di configurazione per la creazione del cluster Kubernetes locale tramite KinD.
+#        Si usa tramite scripts/create_cluster.sh (o deploy_k8s.ps1), che sostituisce
+#        __SCC_CONTROL_PLANE_DIR__ con la cartella, fuori dal repository, che contiene la
+#        chiave di cifratura dei Secret e la policy dell'audit log.
+#
+# SECRET CIFRATI IN ETCD E AUDIT LOG: l'API server cifra i Secret (secretbox) prima di
+# scriverli in etcd, con una chiave che è un file sul nodo di controllo e non sta in etcd, e
+# scrive l'audit log in /var/log/kubernetes/audit sul nodo di controllo (rotazione: 100 MB
+# per file, 10 file, 30 giorni).
 
 # kind: Specifica il tipo di risorsa da creare. In questo caso è un 'Cluster' KinD.
 # NOTA CNI: kind usa kindnet come CNI predefinito. L'enforcement delle NetworkPolicy
@@ -38,6 +46,29 @@ nodes:
             # Questo dice al controller NGINX Ingress di installarsi fisicamente su questa macchina,
             # così potrà ricevere il traffico proveniente dall'esterno.
             node-labels: "ingress-ready=true"
+      # Cifratura dei Secret in etcd e audit log dell'API server: i file arrivano nel nodo
+      # tramite l'extraMount /etc/kubernetes/scc qui sotto.
+      - |
+        kind: ClusterConfiguration
+        apiServer:
+          extraArgs:
+            encryption-provider-config: /etc/kubernetes/scc/encryption-config.yaml
+            audit-policy-file: /etc/kubernetes/scc/audit-policy.yaml
+            audit-log-path: /var/log/kubernetes/audit/audit.log
+            audit-log-maxage: "30"
+            audit-log-maxbackup: "10"
+            audit-log-maxsize: "100"
+          extraVolumes:
+            - name: scc-config
+              hostPath: /etc/kubernetes/scc
+              mountPath: /etc/kubernetes/scc
+              readOnly: true
+              pathType: Directory
+            - name: audit-log
+              hostPath: /var/log/kubernetes/audit
+              mountPath: /var/log/kubernetes/audit
+              readOnly: false
+              pathType: DirectoryOrCreate
             
     # extraPortMappings: Mappatura delle porte di rete tra il sistema host e il container del nodo master.
     # Corrisponde alla funzionalità del flag '-p 80:80' di Docker.
@@ -62,6 +93,10 @@ nodes:
     extraMounts:
       - hostPath: Diabetes/GlucoseClassification
         containerPath: /mnt/ohiot1dm
+        readOnly: true
+      # Chiave di cifratura dei Secret e policy dell'audit log (generate da create_cluster.sh).
+      - hostPath: __SCC_CONTROL_PLANE_DIR__
+        containerPath: /etc/kubernetes/scc
         readOnly: true
 
   # ----------------------------------------------------------------------------

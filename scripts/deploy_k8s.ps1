@@ -137,8 +137,38 @@ if ($existingClusters -contains $ClusterName) {
         throw "Trovata un'installazione precedente nel namespace default (database compreso). Le zone ora hanno ciascuna il proprio namespace: ricrea il cluster con -Reset."
     }
 } else {
-    Write-Host "[+] Creazione cluster KinD (1 Master + 2 Workers)..." -ForegroundColor Yellow
-    kind create cluster --name $ClusterName --config k8s/kind-config.yaml
+    Write-Host "[+] Creazione cluster KinD (1 Master + 2 Workers, Secret cifrati in etcd, audit log)..." -ForegroundColor Yellow
+    # Chiave di cifratura dei Secret (generata alla prima creazione, fuori dal repository) e
+    # policy dell'audit log, montate sul nodo di controllo (come scripts/create_cluster.sh).
+    $cpDir = Join-Path $env:USERPROFILE ".config/scc-cluster/control-plane"
+    New-Item -ItemType Directory -Force -Path $cpDir | Out-Null
+    $encFile = Join-Path $cpDir "encryption-config.yaml"
+    if (-not (Test-Path $encFile)) {
+        $encKey = New-Object byte[] 32
+        [System.Security.Cryptography.RandomNumberGenerator]::Fill($encKey)
+        @(
+            "apiVersion: apiserver.config.k8s.io/v1",
+            "kind: EncryptionConfiguration",
+            "resources:",
+            "  - resources:",
+            "      - secrets",
+            "    providers:",
+            "      - secretbox:",
+            "          keys:",
+            "            - name: key1",
+            "              secret: $([Convert]::ToBase64String($encKey))",
+            "      - identity: {}"
+        ) | Set-Content -Path $encFile -Encoding ASCII
+        Write-Host "[+] Chiave di cifratura dei Secret generata in $encFile."
+    }
+    Copy-Item k8s/control-plane/audit-policy.yaml (Join-Path $cpDir "audit-policy.yaml") -Force
+    $kindConfig = New-TemporaryFile
+    try {
+        (Get-Content -Raw k8s/kind-config.yaml) -replace "__SCC_CONTROL_PLANE_DIR__", ($cpDir -replace "\\", "/") | Set-Content -Path $kindConfig -Encoding UTF8
+        kind create cluster --name $ClusterName --config $kindConfig.FullName
+    } finally {
+        Remove-Item $kindConfig -Force -ErrorAction SilentlyContinue
+    }
 }
 $kindNodes = kind get nodes --name $ClusterName
 if ($kindNodes) {

@@ -1,0 +1,42 @@
+# FILE: k8s/control-plane/audit-policy.yaml
+# RUOLO: policy dell'audit log dell'API server (montata sul nodo di controllo da
+#        scripts/create_cluster.sh). Registra chi ha letto o cambiato un Secret, chi ha aperto
+#        una shell in un pod o ne ha inoltrato una porta, e ogni modifica ai carichi e alla
+#        configurazione del cluster: utente, ora, oggetto. Livello Metadata ovunque: il corpo
+#        delle richieste e delle risposte non viene scritto, quindi il log non contiene segreti.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages:
+  - RequestReceived
+rules:
+  # Secret: letture e modifiche (non i watch continui dei controller, che non indicano un
+  # accesso nuovo). Mai il contenuto.
+  - level: Metadata
+    verbs: ["get", "list", "create", "update", "patch", "delete", "deletecollection"]
+    resources:
+      - group: ""
+        resources: ["secrets"]
+  # Accesso diretto ai pod: shell, attach, port-forward, proxy. Sono le vie con cui un
+  # amministratore potrebbe raggiungere i dati sanitari aggirando le API del servizio.
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: ["pods/exec", "pods/attach", "pods/portforward", "pods/proxy", "services/proxy"]
+  # Modifiche ai carichi, alla rete, ai permessi e alle risorse dei componenti del progetto.
+  - level: Metadata
+    verbs: ["create", "update", "patch", "delete", "deletecollection"]
+    resources:
+      - group: ""
+        resources: ["pods", "services", "configmaps", "serviceaccounts", "namespaces",
+                    "persistentvolumes", "persistentvolumeclaims", "resourcequotas", "limitranges"]
+      - group: "apps"
+      - group: "batch"
+      - group: "autoscaling"
+      - group: "policy"
+      - group: "networking.k8s.io"
+      - group: "rbac.authorization.k8s.io"
+      - group: "admissionregistration.k8s.io"
+      - group: "k8s.nginx.org"
+      - group: "postgresql.cnpg.io"
+  # Tutto il resto (letture di routine, heartbeat dei nodi, lease) non viene registrato.
+  - level: None
