@@ -27,7 +27,7 @@ import datetime  # Generazione di timestamp per tracciare la data esatta di adde
 import inspect  # Ispezione firma torch.onnx.export (compatibilità PyTorch >=2.9 dynamo=False)
 import json  # Serializzazione e salvataggio dei metadati e dei parametri di normalizzazione
 import os  # Modulo standard per la manipolazione di cartelle e percorsi nel filesystem
-from typing import Any, Dict
+from typing import Any, Dict, NamedTuple, Tuple
 
 import numpy as np  # Libreria fondamentale per il calcolo scientifico e la manipolazione di tensori
 import pandas as pd  # Manipolazione e analisi strutturata di dati tabulari (DataFrames)
@@ -317,31 +317,23 @@ def evaluate_model(model: nn.Module, seq: np.ndarray, exog: np.ndarray,
 # 5. PIPELINE DI TRAINING ED ESPORTAZIONE ONNX (TASK A)
 # =============================================================================
 
-def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_size: int = 256):
+class SplitArrays(NamedTuple):
+    """Matrici di uno split: sequenza glicemica, ingressi esogeni, target delta, G(t) e classe reale."""
+    seq: np.ndarray
+    exog: np.ndarray
+    y: np.ndarray
+    g_now: np.ndarray
+    cls: np.ndarray
+
+
+def _load_chronological_splits(data_dir: str) -> Dict[str, pd.DataFrame]:
     """
-    Esegue l'intera sequenza di addestramento, validazione ed esportazione dell'artefatto:
-    - Caricamento dati dei 12 pazienti.
-    - Split cronologico temporale per paziente (minimizza il data leakage autoregressivo).
-    - Normalizzazione standard con statistiche calcolate solo sul set di train.
-    - Addestramento con Early Stopping basato sulla validation loss.
-    - Esportazione in formato aperto ONNX.
-    - Creazione del manifesto di metadati JSON con impronta di audit SHA-256.
+    FASE 1: Caricamento e Split Cronologico per Paziente.
+    Per ciascuno dei 12 pazienti, le registrazioni del file training sono ordinate cronologicamente.
+    Adottiamo uno split temporale ordinato: i primi 80% dei campioni per il training e il restante
+    20% per la validation interna, evitando lo shuffle casuale che contaminerebbe la sequenza.
+    Il test set ufficiale (*-testing) è invece completamente disgiunto nel tempo (giorni successivi).
     """
-    # Fissa il seed per garantire che l'addestramento sia scientificamente riproducibile al 100%
-    torch.manual_seed(42)
-    np.random.seed(42)
-    
-    print("\n" + "=" * 75)
-    print(" AVVIO ADDESTRAMENTO MODELLO CLINICO (OhioT1DM - Task A)")
-    print("=" * 75)
-    
-    # -------------------------------------------------------------------------
-    # FASE 1: Caricamento e Split Cronologico per Paziente
-    # -------------------------------------------------------------------------
-    # Per ciascuno dei 12 pazienti, le registrazioni del file training sono ordinate cronologicamente.
-    # Adottiamo uno split temporale ordinato: i primi 80% dei campioni per il training e il restante
-    # 20% per la validation interna, evitando lo shuffle casuale che contaminerebbe la sequenza.
-    # Il test set ufficiale (*-testing) è invece completamente disgiunto nel tempo (giorni successivi).
     train_frames, val_frames = [], []
     for df_patient in load_patient_csvs(data_dir, "training"):
         split_idx = int(len(df_patient) * 0.8)
@@ -350,71 +342,60 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
         # (12 di storia, l'attuale e 6 di orizzonte), quindi saltandone 18 nessuna lettura
         # dell'ultima finestra di train, target compreso, compare in una finestra di validazione.
         val_frames.append(df_patient.iloc[split_idx + SPLIT_GAP_ROWS:])
-        
-    df_train = pd.concat(train_frames, ignore_index=True)
-    df_val = pd.concat(val_frames, ignore_index=True)
-    
+
     # Caricamento del test set ufficiale (fornito dal professore nei file *-testing)
     test_patient_frames = load_patient_csvs(data_dir, "testing")
-    df_test = pd.concat(test_patient_frames, ignore_index=True)
-    # Parte held-out (punto 4, common/dataset_split.py): la seconda metà di ogni CSV di testing
-    # non entra mai nel cluster, quindi nessun Challenger riaddestrato la vede. È il benchmark
-    # su cui confrontare il Champion con qualsiasi modello riaddestrato.
-    df_heldout = pd.concat(
-        [df.iloc[heldout_start(len(df)):] for df in test_patient_frames], ignore_index=True
-    )
-    
-    print(f"Campioni estratti -> Training: {len(df_train)} | Validazione: {len(df_val)} | Test: {len(df_test)}")
-    
-    # Estrazione delle matrici numeriche
-    S_train, E_train, y_train, _, _ = extract_features_and_targets(df_train)
-    S_val, E_val, y_val, g_now_val, cls_val = extract_features_and_targets(df_val)
-    S_test, E_test, y_test, g_now_test, cls_test = extract_features_and_targets(df_test)
-    S_ho, E_ho, y_ho, g_now_ho, cls_ho = extract_features_and_targets(df_heldout)
-    
-    # -------------------------------------------------------------------------
-    # FASE 2: Normalizzazione Statistica (StandardScaler)
-    # -------------------------------------------------------------------------
-    # Le reti neurali e le LSTM convergono molto più rapidamente e stabilmente
-    # se le feature in ingresso hanno media = 0 e deviazione standard = 1.
-    # FONDAMENTALE: Le statistiche (media e std) DEVONO essere calcolate
-    # esclusivamente sul training set e poi applicate a validazione, test e serving!
-    scaler_metadata = build_zscore_scaler(S_train, E_train)
+    return {
+        "train": pd.concat(train_frames, ignore_index=True),
+        "val": pd.concat(val_frames, ignore_index=True),
+        "test": pd.concat(test_patient_frames, ignore_index=True),
+        # Parte held-out (punto 4, common/dataset_split.py): la seconda metà di ogni CSV di testing
+        # non entra mai nel cluster, quindi nessun Challenger riaddestrato la vede. È il benchmark
+        # su cui confrontare il Champion con qualsiasi modello riaddestrato.
+        "heldout": pd.concat(
+            [df.iloc[heldout_start(len(df)):] for df in test_patient_frames], ignore_index=True
+        ),
+    }
 
-    S_train_n, E_train_n = normalize_zscore(S_train, E_train, scaler_metadata)
-    S_val_n, E_val_n = normalize_zscore(S_val, E_val, scaler_metadata)
-    S_test_n, E_test_n = normalize_zscore(S_test, E_test, scaler_metadata)
-    S_ho_n, E_ho_n = normalize_zscore(S_ho, E_ho, scaler_metadata)
-    
-    # -------------------------------------------------------------------------
-    # FASE 3: Addestramento della Rete Neurale con PyTorch
-    # -------------------------------------------------------------------------
+
+def _normalized(split: SplitArrays, scaler: Dict[str, Any]) -> SplitArrays:
+    seq, exog = normalize_zscore(split.seq, split.exog, scaler)
+    return split._replace(seq=seq, exog=exog)
+
+
+def _train_with_early_stopping(
+    train: SplitArrays, val: SplitArrays, epochs: int, batch_size: int, max_patience: int = 5
+) -> nn.Module:
+    """
+    FASE 3: Addestramento della Rete Neurale con PyTorch, con Early Stopping sulla RMSE di
+    validazione: se non migliora per max_patience epoche di fila l'addestramento si ferma e
+    il modello torna ai pesi dell'epoca migliore.
+    """
     # Creazione del DataLoader di PyTorch per scorrere i dati in mini-batch da 256 campioni
     train_dataset = TensorDataset(
-        torch.from_numpy(S_train_n),
-        torch.from_numpy(E_train_n),
-        torch.from_numpy(y_train)
+        torch.from_numpy(train.seq),
+        torch.from_numpy(train.exog),
+        torch.from_numpy(train.y)
     )
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-    
+
     model = GlucoseHybridLSTM()
-    
+
     # Ottimizzatore Adam (Adaptive Moment Estimation) con Learning Rate = 0.001
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3, weight_decay=1e-5)
-    
+
     # Criterio di costo: Mean Squared Error (MSE Loss) sulla variazione delta_y
     criterion = nn.MSELoss()
-    
+
     best_rmse = np.inf
     best_state_dict = None
     patience = 0
-    max_patience = 5 # Se la validation RMSE non migliora per 5 epoche di fila, ferma l'addestramento
-    
+
     print("\nInizio epoche di addestramento:")
     for epoch in range(1, epochs + 1):
         model.train()
         running_loss = 0.0
-        
+
         for batch_seq, batch_exog, batch_y in train_loader:
             optimizer.zero_grad() # Resetta i gradienti accumulati nella batch precedente
             preds = model(batch_seq, batch_exog)
@@ -422,20 +403,18 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
             loss.backward() # Retro-propagazione del gradiente (Backpropagation)
             optimizer.step() # Aggiornamento dei pesi sinaptici
             running_loss += loss.item() * len(batch_y)
-            
-        epoch_loss = running_loss / len(S_train_n)
-        
+
+        epoch_loss = running_loss / len(train.seq)
+
         # Valutazione sulle metriche di validazione
-        val_rmse, val_mae, val_acc, _ = evaluate_model(
-            model, S_val_n, E_val_n, y_val, g_now_val, cls_val
-        )
-        
+        val_rmse, val_mae, val_acc, _ = evaluate_model(model, val.seq, val.exog, val.y, val.g_now, val.cls)
+
         print(
             f"Epoca {epoch:2d}/{epochs:2d} | Train Loss: {epoch_loss:.4f} | "
             f"Val RMSE: {val_rmse:.3f} mmol/L ({val_rmse * MMOL_TO_MGDL:.1f} mg/dL) | "
             f"Val MAE: {val_mae:.3f} | Acc Classi: {val_acc * 100:.1f}%"
         )
-        
+
         # Logica di Early Stopping e salvataggio del modello migliore
         if val_rmse < best_rmse:
             best_rmse = val_rmse
@@ -446,48 +425,53 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
             if patience >= max_patience:
                 print(f"[!] Early Stopping attivato dopo l'epoca {epoch}: nessun miglioramento per {max_patience} epoche.")
                 break
-                
+
     # Ripristina lo stato con le migliori prestazioni sul validation set
     if best_state_dict is not None:
         model.load_state_dict(best_state_dict)
-        
-    # -------------------------------------------------------------------------
-    # FASE 4: Valutazione Finale su Test Set Ufficiale & Confronto Baseline
-    # -------------------------------------------------------------------------
-    test_rmse, test_mae, test_acc, _ = evaluate_model(
-        model, S_test_n, E_test_n, y_test, g_now_test, cls_test
-    )
-    
-    # Baseline di persistenza: ipotizza ingenuamente che tra 30 minuti la glicemia
-    # rimanga identica a quella attuale G(t+6) = G(t), ovvero delta_y = 0.
-    baseline_rmse = float(np.sqrt(np.mean(y_test ** 2)))
-    baseline_acc = float(np.mean(to_class(g_now_test) == cls_test))
-    
-    print("\n" + "=" * 75)
-    print(" RISULTATI FINALI SUL TEST SET UFFICIALE (OhioT1DM - Finestre Temporali Successive):")
-    print(f" Modello LSTM -> RMSE: {test_rmse:.3f} mmol/L ({test_rmse * MMOL_TO_MGDL:.1f} mg/dL) | Acc Classi: {test_acc * 100:.1f}%")
-    print(f" Baseline Persistenza -> RMSE: {baseline_rmse:.3f} mmol/L ({baseline_rmse * MMOL_TO_MGDL:.1f} mg/dL) | Acc Classi: {baseline_acc * 100:.1f}%")
-    print("=" * 75)
+    return model
 
-    ho_rmse, ho_mae, ho_acc, _ = evaluate_model(model, S_ho_n, E_ho_n, y_ho, g_now_ho, cls_ho)
-    ho_baseline_rmse = float(np.sqrt(np.mean(y_ho ** 2)))
-    ho_baseline_acc = float(np.mean(to_class(g_now_ho) == cls_ho))
-    print(f" Held-out (seconda metà del testing, mai nel cluster, {len(y_ho)} finestre) -> "
-          f"RMSE: {ho_rmse:.3f} mmol/L ({ho_rmse * MMOL_TO_MGDL:.1f} mg/dL) | Acc Classi: {ho_acc * 100:.1f}%")
-    print("=" * 75)
-    
-    # -------------------------------------------------------------------------
-    # FASE 5: Esportazione in Formato ONNX (Open Neural Network Exchange)
-    # -------------------------------------------------------------------------
-    # MOTIVAZIONE ARCHITETTURALE CLOUD:
-    # ONNX permette al container di produzione di utilizzare il runtime in C++ ultra-leggero
-    # 'onnxruntime' senza richiedere l'intera libreria PyTorch.
-    # Questo riduce la dimensione dell'immagine da ~2 GB a soli ~150 MB,
-    # abbattendo i tempi di cold start e riducendo drasticamente le CVE di sicurezza.
+
+def _evaluate_with_baseline(model: nn.Module, split: SplitArrays) -> Dict[str, float]:
+    """
+    Metriche del modello e della baseline di persistenza: questa ipotizza ingenuamente che tra
+    30 minuti la glicemia rimanga identica a quella attuale G(t+6) = G(t), ovvero delta_y = 0.
+    """
+    rmse, mae, acc, _ = evaluate_model(model, split.seq, split.exog, split.y, split.g_now, split.cls)
+    return {
+        "rmse": rmse,
+        "mae": mae,
+        "acc": acc,
+        "baseline_rmse": float(np.sqrt(np.mean(split.y ** 2))),
+        "baseline_acc": float(np.mean(to_class(split.g_now) == split.cls)),
+    }
+
+
+def _metrics_record(m: Dict[str, float]) -> Dict[str, float]:
+    """Metriche arrotondate come compaiono in model_metadata.json."""
+    return {
+        "test_rmse_mmol_l": round(m["rmse"], 4),
+        "test_rmse_mg_dl": round(m["rmse"] * MMOL_TO_MGDL, 2),
+        "test_mae_mmol_l": round(m["mae"], 4),
+        "test_risk_class_accuracy": round(m["acc"], 4),
+        "baseline_persistence_rmse_mmol_l": round(m["baseline_rmse"], 4),
+        "baseline_persistence_accuracy": round(m["baseline_acc"], 4),
+    }
+
+
+def _export_artifacts(model: nn.Module, output_dir: str) -> Tuple[str, Dict[str, str]]:
+    """
+    FASE 5: Esportazione in Formato ONNX (Open Neural Network Exchange).
+    MOTIVAZIONE ARCHITETTURALE CLOUD:
+    ONNX permette al container di produzione di utilizzare il runtime in C++ ultra-leggero
+    'onnxruntime' senza richiedere l'intera libreria PyTorch.
+    Questo riduce la dimensione dell'immagine da ~2 GB a soli ~150 MB,
+    abbattendo i tempi di cold start e riducendo drasticamente le CVE di sicurezza.
+    Ritorna l'hash del grafo e gli hash di tutti gli artefatti esportati.
+    """
     os.makedirs(output_dir, exist_ok=True)
     onnx_path = os.path.join(output_dir, "model.onnx")
     pt_path = os.path.join(output_dir, "lstm_glucose.pt")
-    metadata_path = os.path.join(output_dir, "model_metadata.json")
     
     # Salvataggio pesi nativi PyTorch per eventuale fine-tuning futuro
     torch.save(model.state_dict(), pt_path)
@@ -520,10 +504,67 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
     }
     if data_sha256 is not None:
         artifacts_integrity["model.onnx.data"] = data_sha256
+    return model_sha256, artifacts_integrity
+
+
+def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_size: int = 256):
+    """
+    Esegue l'intera sequenza di addestramento, validazione ed esportazione dell'artefatto:
+    - Caricamento dati dei 12 pazienti.
+    - Split cronologico temporale per paziente (minimizza il data leakage autoregressivo).
+    - Normalizzazione standard con statistiche calcolate solo sul set di train.
+    - Addestramento con Early Stopping basato sulla validation loss.
+    - Esportazione in formato aperto ONNX.
+    - Creazione del manifesto di metadati JSON con impronta di audit SHA-256.
+    """
+    # Fissa il seed per garantire che l'addestramento sia scientificamente riproducibile al 100%
+    torch.manual_seed(42)
+    np.random.seed(42)
     
+    print("\n" + "=" * 75)
+    print(" AVVIO ADDESTRAMENTO MODELLO CLINICO (OhioT1DM - Task A)")
+    print("=" * 75)
+    
+    frames = _load_chronological_splits(data_dir)
+    print(f"Campioni estratti -> Training: {len(frames['train'])} | Validazione: {len(frames['val'])} | Test: {len(frames['test'])}")
+
+    # Estrazione delle matrici numeriche
+    raw = {name: SplitArrays(*extract_features_and_targets(df)) for name, df in frames.items()}
+
+    # -------------------------------------------------------------------------
+    # FASE 2: Normalizzazione Statistica (StandardScaler)
+    # -------------------------------------------------------------------------
+    # Le reti neurali e le LSTM convergono molto più rapidamente e stabilmente
+    # se le feature in ingresso hanno media = 0 e deviazione standard = 1.
+    # FONDAMENTALE: Le statistiche (media e std) DEVONO essere calcolate
+    # esclusivamente sul training set e poi applicate a validazione, test e serving!
+    scaler_metadata = build_zscore_scaler(raw["train"].seq, raw["train"].exog)
+    norm = {name: _normalized(split, scaler_metadata) for name, split in raw.items()}
+
+    model = _train_with_early_stopping(norm["train"], norm["val"], epochs, batch_size)
+
+    # -------------------------------------------------------------------------
+    # FASE 4: Valutazione Finale su Test Set Ufficiale & Confronto Baseline
+    # -------------------------------------------------------------------------
+    test = _evaluate_with_baseline(model, norm["test"])
+    print("\n" + "=" * 75)
+    print(" RISULTATI FINALI SUL TEST SET UFFICIALE (OhioT1DM - Finestre Temporali Successive):")
+    print(f" Modello LSTM -> RMSE: {test['rmse']:.3f} mmol/L ({test['rmse'] * MMOL_TO_MGDL:.1f} mg/dL) | Acc Classi: {test['acc'] * 100:.1f}%")
+    print(f" Baseline Persistenza -> RMSE: {test['baseline_rmse']:.3f} mmol/L ({test['baseline_rmse'] * MMOL_TO_MGDL:.1f} mg/dL) | Acc Classi: {test['baseline_acc'] * 100:.1f}%")
+    print("=" * 75)
+
+    heldout = _evaluate_with_baseline(model, norm["heldout"])
+    heldout_windows = len(norm["heldout"].y)
+    print(f" Held-out (seconda metà del testing, mai nel cluster, {heldout_windows} finestre) -> "
+          f"RMSE: {heldout['rmse']:.3f} mmol/L ({heldout['rmse'] * MMOL_TO_MGDL:.1f} mg/dL) | Acc Classi: {heldout['acc'] * 100:.1f}%")
+    print("=" * 75)
+
+    model_sha256, artifacts_integrity = _export_artifacts(model, output_dir)
+
     # -------------------------------------------------------------------------
     # FASE 6: Salvataggio del File Metadati Unificato (model_metadata.json)
     # -------------------------------------------------------------------------
+    metadata_path = os.path.join(output_dir, "model_metadata.json")
     full_metadata = {
         "model_name": "OhioT1DM-GlucoseHybridLSTM",
         "model_version": "1.0.0",
@@ -537,24 +578,9 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
         "framework": "PyTorch -> ONNX Runtime",
         "clinical_task": "Forecasting Glucose at t+30 min (G(t+6)) and Risk Classification (OhioT1DM)",
         "prediction_target": "delta_glucose (mmol/L) -> G_pred = G(t) + delta_glucose",
-        "test_metrics": {
-            "test_rmse_mmol_l": round(test_rmse, 4),
-            "test_rmse_mg_dl": round(test_rmse * MMOL_TO_MGDL, 2),
-            "test_mae_mmol_l": round(test_mae, 4),
-            "test_risk_class_accuracy": round(test_acc, 4),
-            "baseline_persistence_rmse_mmol_l": round(baseline_rmse, 4),
-            "baseline_persistence_accuracy": round(baseline_acc, 4)
-        },
+        "test_metrics": _metrics_record(test),
         # Benchmark held-out: confrontabile con ogni modello riaddestrato nel cluster.
-        "heldout_test_metrics": {
-            "test_rmse_mmol_l": round(ho_rmse, 4),
-            "test_rmse_mg_dl": round(ho_rmse * MMOL_TO_MGDL, 2),
-            "test_mae_mmol_l": round(ho_mae, 4),
-            "test_risk_class_accuracy": round(ho_acc, 4),
-            "baseline_persistence_rmse_mmol_l": round(ho_baseline_rmse, 4),
-            "baseline_persistence_accuracy": round(ho_baseline_acc, 4),
-            "windows": int(len(y_ho)),
-        },
+        "heldout_test_metrics": {**_metrics_record(heldout), "windows": int(heldout_windows)},
         "scaler": scaler_metadata,
         "risk_classes": RISK_CLASSES,
         "input_schema": {
