@@ -20,6 +20,8 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from common.keygen import generate_x25519_pair
+
 _MAGIC = b"SCCBK01\x00"  # 8 byte magic + version
 _NONCE_PREFIX_LEN = 8
 _CHUNK_SIZE = 64 * 1024
@@ -27,17 +29,7 @@ _CHUNK_SIZE = 64 * 1024
 
 def generate_backup_keypair() -> Tuple[str, str]:
     """Restituisce (private_b64, public_b64) per backup asimmetrici X25519."""
-    priv = X25519PrivateKey.generate()
-    priv_raw = priv.private_bytes(
-        serialization.Encoding.Raw,
-        serialization.PrivateFormat.Raw,
-        serialization.NoEncryption(),
-    )
-    pub_raw = priv.public_key().public_bytes(
-        serialization.Encoding.Raw,
-        serialization.PublicFormat.Raw,
-    )
-    return base64.b64encode(priv_raw).decode("ascii"), base64.b64encode(pub_raw).decode("ascii")
+    return generate_x25519_pair()
 
 
 def _derive_aead_key(shared_secret: bytes, eph_pub_raw: bytes, salt: bytes) -> bytes:

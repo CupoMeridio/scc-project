@@ -8,12 +8,10 @@ and risk class are targets, never predictors.
 from __future__ import annotations
 
 import argparse
-import io
 import re
 import sys
 import zipfile
 from pathlib import Path
-from typing import Iterable
 
 import numpy as np
 import pandas as pd

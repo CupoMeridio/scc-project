@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from common.dataset_split import replay_rows
+from common.dataset_split import ohio_csv_path, replay_rows
 from saas_app.auth import generate_device_key, hash_device_key, hash_password
 from saas_app.clinical import (
     FORECAST_STEPS,
@@ -58,8 +58,9 @@ def _load_patient_csv_rows(data_dir: Path, patient_code: str, max_rows: int = 18
     Legge al massimo `max_rows` righe dalla sola parte di replay del CSV di testing
     (common/dataset_split.py): la parte held-out non entra mai nel cluster.
     """
-    csv_path = data_dir / patient_code / f"{patient_code}-ws-testing(t+30).csv"
-    if not csv_path.exists():
+    try:
+        csv_path = ohio_csv_path(data_dir, patient_code, "testing")
+    except FileNotFoundError:
         return []
     with open(csv_path, "r", encoding="utf-8") as f:
         rows = replay_rows(list(csv.DictReader(f)))

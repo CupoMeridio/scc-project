@@ -23,7 +23,6 @@ OBIETTIVO CLINICO:
 """
 
 import os         # Modulo standard per la manipolazione di cartelle e percorsi nel filesystem
-import glob       # Ricerca di file su disco tramite pattern (es. trova tutti i CSV dei pazienti)
 import inspect    # Ispezione firma torch.onnx.export (compatibilità PyTorch >=2.9 dynamo=False)
 import json       # Serializzazione e salvataggio dei metadati e dei parametri di normalizzazione
 import datetime   # Generazione di timestamp per tracciare la data esatta di addestramento
@@ -80,8 +79,9 @@ CLASS_TARGET = "RiskClass(t+6)"
 # - Classe 6: [10.0, 13.9) -> Iperglicemia Elevata (necessità di monitoraggio)
 # - Classe 7: [13.9, +inf) -> Iperglicemia Grave (rischio chetoacidosi diabetica - DKA)
 from common import CLASS_BINS, MMOL_TO_MGDL, RISK_CLASSES
+from common.normalization import build_zscore_scaler, normalize_zscore
 from common.model_integrity import sha256_file
-from common.dataset_split import SPLIT_GAP_ROWS, heldout_start
+from common.dataset_split import SPLIT_GAP_ROWS, heldout_start, ohio_csv_paths
 
 def to_class(glucose_mmol: np.ndarray) -> np.ndarray:
     """
@@ -141,20 +141,7 @@ def load_patient_csvs(data_dir: str, split: str) -> list[pd.DataFrame]:
     RITORNA:
     - frames (list[pd.DataFrame]): Lista di DataFrame pandas, uno per ogni paziente.
     """
-    # pattern: cerca ad esempio data_dir/*/540-ws-training(t+30).csv
-    pattern = os.path.join(data_dir, "*", f"*-ws-{split}(t+30).csv")
-    csv_paths = sorted(glob.glob(pattern))
-    
-    if not csv_paths:
-        # Tentativo ricorsivo di fallback nel caso la cartella contenga un ulteriore livello
-        pattern = os.path.join(data_dir, "**", f"*-ws-{split}(t+30).csv")
-        csv_paths = sorted(glob.glob(pattern, recursive=True))
-        
-    if not csv_paths:
-        raise FileNotFoundError(
-            f"Nessun file CSV trovato con pattern '{pattern}'. "
-            f"Verifica che il percorso del dataset sia corretto (es. Diabetes/GlucoseClassification)."
-        )
+    csv_paths = ohio_csv_paths(data_dir, split)
         
     frames = []
     for path in csv_paths:
@@ -391,29 +378,12 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
     # se le feature in ingresso hanno media = 0 e deviazione standard = 1.
     # FONDAMENTALE: Le statistiche (media e std) DEVONO essere calcolate
     # esclusivamente sul training set e poi applicate a validazione, test e serving!
-    seq_mean = S_train.mean(axis=(0, 1)).astype(float).tolist()
-    seq_std = (S_train.std(axis=(0, 1)) + 1e-6).astype(float).tolist()
-    
-    exog_mean = E_train.mean(axis=0).astype(float).tolist()
-    exog_std = (E_train.std(axis=0) + 1e-6).astype(float).tolist()
-    
-    scaler_metadata = {
-        "seq_mean": seq_mean,
-        "seq_std": seq_std,
-        "exog_mean": exog_mean,
-        "exog_std": exog_std
-    }
-    
-    # Funzione di normalizzazione (Z-Score standardization)
-    def normalize_inputs(seq_arr, exog_arr):
-        norm_seq = (seq_arr - np.array(seq_mean, dtype=np.float32)) / np.array(seq_std, dtype=np.float32)
-        norm_exog = (exog_arr - np.array(exog_mean, dtype=np.float32)) / np.array(exog_std, dtype=np.float32)
-        return norm_seq, norm_exog
-        
-    S_train_n, E_train_n = normalize_inputs(S_train, E_train)
-    S_val_n, E_val_n = normalize_inputs(S_val, E_val)
-    S_test_n, E_test_n = normalize_inputs(S_test, E_test)
-    S_ho_n, E_ho_n = normalize_inputs(S_ho, E_ho)
+    scaler_metadata = build_zscore_scaler(S_train, E_train)
+
+    S_train_n, E_train_n = normalize_zscore(S_train, E_train, scaler_metadata)
+    S_val_n, E_val_n = normalize_zscore(S_val, E_val, scaler_metadata)
+    S_test_n, E_test_n = normalize_zscore(S_test, E_test, scaler_metadata)
+    S_ho_n, E_ho_n = normalize_zscore(S_ho, E_ho, scaler_metadata)
     
     # -------------------------------------------------------------------------
     # FASE 3: Addestramento della Rete Neurale con PyTorch

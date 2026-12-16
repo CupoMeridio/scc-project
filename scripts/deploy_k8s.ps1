@@ -358,19 +358,19 @@ $modPub  = Get-ConfigMapField $NsApp "model-signing-public" "MODEL_SIGNING_PUBLI
 $bkPub   = Get-ConfigMapField $NsData "pg-backup-public" "BACKUP_PUBLIC_KEY_B64"
 
 if (-not $jwtPriv -or -not $jwtPub -or -not $modPriv -or -not $modPub -or -not $bkPub) {
-    $keysJson = & $pyExe -c "import json; from cryptography.hazmat.primitives import serialization; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey; from saas_app.backup_crypto import generate_backup_keypair; ed=lambda: (lambda k: (k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode(), k.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()))(Ed25519PrivateKey.generate()); jp,ju=ed(); mp,mu=ed(); bp,bu=generate_backup_keypair(); print(json.dumps({'jp':jp,'ju':ju,'mp':mp,'mu':mu,'bp':bp,'bu':bu}))" | ConvertFrom-Json
+    $keysJson = & $pyExe -m common.keygen --json | ConvertFrom-Json
     if (-not $jwtPriv -or -not $jwtPub) {
-        $jwtPriv = $keysJson.jp; $jwtPub = $keysJson.ju
+        $jwtPriv = $keysJson.jwt_private_pem; $jwtPub = $keysJson.jwt_public_pem
         kubectl delete secret iam-secrets -n $NsId --ignore-not-found | Out-Null
         Write-Host "[+] Nuova coppia Ed25519 per i token dell'IAM."
     }
     if (-not $modPriv -or -not $modPub) {
-        $modPriv = $keysJson.mp; $modPub = $keysJson.mu
+        $modPriv = $keysJson.model_private_pem; $modPub = $keysJson.model_public_pem
         kubectl delete secret training-secrets -n $NsTrain --ignore-not-found | Out-Null
         Write-Host "[+] Nuova coppia Ed25519 per la firma dei modelli."
     }
     if (-not $bkPub) {
-        $bkPub = $keysJson.bu
+        $bkPub = $keysJson.backup_public_b64
         # La chiave privata dei backup resta fuori dal cluster; una precedente non viene
         # sovrascritta perche' serve a decifrare i backup gia' fatti.
         $bkDir = Join-Path $env:USERPROFILE ".config/scc-cluster"
@@ -379,7 +379,7 @@ if (-not $jwtPriv -or -not $jwtPub -or -not $modPriv -or -not $modPub -or -not $
         if (Test-Path $bkFile) {
             Move-Item $bkFile (Join-Path $bkDir ("backup_private." + (Get-Date).ToUniversalTime().ToString("yyyyMMddHHmmss") + ".b64"))
         }
-        $keysJson.bp | Set-Content -Path $bkFile -Encoding ASCII
+        $keysJson.backup_private_b64 | Set-Content -Path $bkFile -Encoding ASCII
         Write-Host "[+] Nuova coppia X25519 per i backup (privata in $bkFile)."
     }
 }

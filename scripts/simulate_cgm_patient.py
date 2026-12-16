@@ -28,7 +28,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from common import MMOL_TO_MGDL  # noqa: E402
 from saas_app.clinical import map_prediction_to_outcome  # noqa: E402
-from common.dataset_split import replay_rows  # noqa: E402
+from common.dataset_split import ohio_csv_path, replay_rows  # noqa: E402
 
 
 
@@ -187,19 +187,12 @@ def simulate_cgm_stream(
     if csv_path is not None and csv_path.exists():
         csv_file = csv_path
     else:
-        # 1. Percorso standard con sottocartella ID paziente (es. Diabetes/GlucoseClassification/591/591-ws-testing(t+30).csv)
-        candidate1 = data_dir / patient_id / f"{patient_id}-ws-{split}(t+30).csv"
-        if candidate1.exists():
-            csv_file = candidate1
-        else:
-            # 2. Percorso alternativo senza sottocartella
-            candidate2 = data_dir / f"{patient_id}-ws-{split}(t+30).csv"
-            if candidate2.exists():
-                csv_file = candidate2
-            else:
-                print(f"[!] ERRORE: File CSV per il paziente {patient_id} non trovato: {candidate1}", file=sys.stderr)
-                print("    Verifica che il dataset sia presente o specifica un percorso con --csv.", file=sys.stderr)
-                sys.exit(1)
+        try:
+            csv_file = ohio_csv_path(data_dir, patient_id, split)
+        except FileNotFoundError as exc:
+            print(f"[!] ERRORE: {exc}", file=sys.stderr)
+            print("    Verifica che il dataset sia presente o specifica un percorso con --csv.", file=sys.stderr)
+            sys.exit(1)
 
     mode_label = "In-Memory TestClient (Local ONNX)" if local else f"Remote HTTP ({endpoint})"
 
@@ -562,7 +555,11 @@ def main() -> None:
             print("[!] ERRORE: --ingest richiede --device-key (chiavi per dispositivo, N1).", file=sys.stderr)
             print(f"    Ottienila con: python -m saas_app.device_cli create --patient {args.patient}", file=sys.stderr)
             sys.exit(2)
-        csv_file = args.csv or (args.data_dir / args.patient / f"{args.patient}-ws-{args.split}(t+30).csv")
+        try:
+            csv_file = args.csv or ohio_csv_path(args.data_dir, args.patient, args.split)
+        except FileNotFoundError as exc:
+            print(f"[!] ERRORE: {exc}", file=sys.stderr)
+            sys.exit(1)
         records = load_patient_records(csv_file, max_steps=args.steps)
         sys.exit(_ingest_records(ingest_url, args.patient, records, args.device_key, args.delay, args.insecure))
 

@@ -35,6 +35,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse # Risposta HTTP specializzata per payload JSON personalizzati
 
 from common.model_integrity import ModelIntegrityError, verify_model_artifacts
+from common.normalization import normalize_zscore
 # Importazione delle configurazioni e degli schemi validati
 from app.config import settings
 from app.schemas import (
@@ -456,14 +457,7 @@ def prepare_model_inputs(payload: PredictionRequest) -> Tuple[np.ndarray, np.nda
     exog_raw = np.array(payload.exogenous_inputs, dtype=np.float32)
     exog_batch = np.expand_dims(exog_raw, axis=0)                   # [1, 14]
 
-    # Standardizzazione Z-Score
-    seq_mean = np.array(scaler_params["seq_mean"], dtype=np.float32)
-    seq_std = np.array(scaler_params["seq_std"], dtype=np.float32)
-    exog_mean = np.array(scaler_params["exog_mean"], dtype=np.float32)
-    exog_std = np.array(scaler_params["exog_std"], dtype=np.float32)
-
-    norm_seq = (seq_batch - seq_mean) / seq_std
-    norm_exog = (exog_batch - exog_mean) / exog_std
+    norm_seq, norm_exog = normalize_zscore(seq_batch, exog_batch, scaler_params)
 
     return norm_seq, norm_exog
 

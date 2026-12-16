@@ -47,6 +47,7 @@ from torch.utils.data import DataLoader, TensorDataset
 from common import MMOL_TO_MGDL, RISK_CLASSES
 from common.model_integrity import public_pem_from_private, sha256_file, verify_model_dir
 from common.model_signing import sign_manifest_ed25519
+from common.normalization import build_zscore_scaler, normalize_zscore
 from model.quality_check import QUALITY_WINDOW_DAYS, check_champion_quality, fetch_recent_forecasts, psycopg_dsn
 from model.train_lstm import (
     EXOG,
@@ -357,14 +358,6 @@ def _bump_patch_version(current_version: str) -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("1.0.%Y%m%d%H%M")
 
 
-def _normalize(seq: np.ndarray, exog: np.ndarray, scaler: Dict[str, Any]) -> Tuple[np.ndarray, np.ndarray]:
-    s_mean = np.array(scaler["seq_mean"], dtype=np.float32)
-    s_std = np.array(scaler["seq_std"], dtype=np.float32)
-    e_mean = np.array(scaler["exog_mean"], dtype=np.float32)
-    e_std = np.array(scaler["exog_std"], dtype=np.float32)
-    return (seq - s_mean) / s_std, (exog - e_mean) / e_std
-
-
 def evaluate_onnx_champion_with_preds(
     model_dir: Path, test: SplitTensors
 ) -> Tuple[float, float, float, Dict[str, Any], np.ndarray]:
@@ -377,7 +370,7 @@ def evaluate_onnx_champion_with_preds(
     onnx_path = model_dir / "model.onnx"
     meta = verify_model_dir(model_dir, None, require_signature=False)
 
-    seq_n, exog_n = _normalize(test.seq, test.exog, meta["scaler"])
+    seq_n, exog_n = normalize_zscore(test.seq, test.exog, meta["scaler"])
     so = ort.SessionOptions()
     so.intra_op_num_threads = 1
     sess = ort.InferenceSession(str(onnx_path), sess_options=so, providers=["CPUExecutionProvider"])
@@ -505,16 +498,11 @@ def train_and_export_challenger(
         lr = FINETUNE_LR
     else:
         model = GlucoseHybridLSTM()
-        scaler = {
-            "seq_mean": train.seq.mean(axis=(0, 1)).astype(float).tolist(),
-            "seq_std": (train.seq.std(axis=(0, 1)) + 1e-6).astype(float).tolist(),
-            "exog_mean": train.exog.mean(axis=0).astype(float).tolist(),
-            "exog_std": (train.exog.std(axis=0) + 1e-6).astype(float).tolist(),
-        }
+        scaler = build_zscore_scaler(train.seq, train.exog)
         lr = 1e-3
-    s_tr, e_tr = _normalize(train.seq, train.exog, scaler)
-    s_va, e_va = _normalize(val.seq, val.exog, scaler)
-    s_te, e_te = _normalize(test.seq, test.exog, scaler)
+    s_tr, e_tr = normalize_zscore(train.seq, train.exog, scaler)
+    s_va, e_va = normalize_zscore(val.seq, val.exog, scaler)
+    s_te, e_te = normalize_zscore(test.seq, test.exog, scaler)
 
     loader = DataLoader(
         TensorDataset(torch.from_numpy(s_tr), torch.from_numpy(e_tr), torch.from_numpy(train.y_delta)),

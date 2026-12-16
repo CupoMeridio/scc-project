@@ -259,24 +259,8 @@ BK_PUB_B64=$(cm_field "$NS_DATA" pg-backup-public BACKUP_PUBLIC_KEY_B64)
 
 if [ -z "$JWT_PRIV_PEM" ] || [ -z "$JWT_PUB_PEM" ] || [ -z "$MOD_PRIV_PEM" ] || [ -z "$MOD_PUB_PEM" ] || [ -z "$BK_PUB_B64" ]; then
   # Coppie Ed25519 (JWT IAM + firma manifest ML) e X25519 (backup asimmetrico con privata fuori cluster)
-  read -r NEW_JWT_PRIV_B64 NEW_JWT_PUB_B64 NEW_MOD_PRIV_B64 NEW_MOD_PUB_B64 NEW_BK_PRIV_B64 NEW_BK_PUB_B64 < <("$PY_BIN" - <<'PY'
-import base64
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from saas_app.backup_crypto import generate_backup_keypair
-
-def ed_pair_b64():
-    k = Ed25519PrivateKey.generate()
-    priv = k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-    pub = k.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
-    return base64.b64encode(priv).decode("ascii"), base64.b64encode(pub).decode("ascii")
-
-jwt_priv, jwt_pub = ed_pair_b64()
-mod_priv, mod_pub = ed_pair_b64()
-bk_priv, bk_pub = generate_backup_keypair()
-print(jwt_priv, jwt_pub, mod_priv, mod_pub, bk_priv, bk_pub)
-PY
-)
+  read -r NEW_JWT_PRIV_B64 NEW_JWT_PUB_B64 NEW_MOD_PRIV_B64 NEW_MOD_PUB_B64 NEW_BK_PRIV_B64 NEW_BK_PUB_B64 \
+    < <("$PY_BIN" -m common.keygen --shell)
   if [ -z "$JWT_PRIV_PEM" ] || [ -z "$JWT_PUB_PEM" ]; then
     JWT_PRIV_PEM=$(printf '%s' "$NEW_JWT_PRIV_B64" | base64 -d)
     JWT_PUB_PEM=$(printf '%s' "$NEW_JWT_PUB_B64" | base64 -d)

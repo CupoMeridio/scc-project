@@ -12,14 +12,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app import main as ml_main
 from app.config import settings as ml_settings
+from common.keygen import generate_ed25519_pair
 from saas_app import auth as saas_auth
 from saas_app import db as saas_db
 from saas_app import iam_client, model_repo
@@ -28,21 +27,6 @@ from saas_app.config import SaasSettings, saas_settings
 from saas_app.main import create_app
 from saas_app.models import User
 from saas_app.seed import seed_database
-
-
-def _generate_ed25519_pair() -> tuple[str, str]:
-    priv = Ed25519PrivateKey.generate()
-    priv_pem = priv.private_bytes(
-        serialization.Encoding.PEM,
-        serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption(),
-    ).decode("ascii")
-    pub_pem = priv.public_key().public_bytes(
-        serialization.Encoding.PEM,
-        serialization.PublicFormat.SubjectPublicKeyInfo,
-    ).decode("ascii")
-    return priv_pem, pub_pem
-
 
 class _FakeRevocationRedis:
     def __init__(self) -> None:
@@ -94,7 +78,7 @@ def isolated_db(tmp_path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(saas_main, "SessionLocal", TestSessionLocal)
     monkeypatch.setattr(doctor_service, "SessionLocal", TestSessionLocal)
 
-    priv_pem, pub_pem = _generate_ed25519_pair()
+    priv_pem, pub_pem = generate_ed25519_pair()
     monkeypatch.setattr(saas_settings, "SAAS_ENV", "test")
     monkeypatch.setattr(saas_settings, "COOKIE_SECURE", False)
     monkeypatch.setattr(saas_settings, "JWT_PRIVATE_KEY_PEM", priv_pem)
@@ -173,7 +157,7 @@ def test_service_mode_router_isolation(isolated_db):
     cfg.validate_security_secrets(require_jwt=False)
 
     # Manager, paziente e medico in produzione non devono richiedere chiave privata JWT né IAM per verify.
-    priv_pem, pub_pem = _generate_ed25519_pair()
+    priv_pem, pub_pem = generate_ed25519_pair()
     mgr_cfg = SaasSettings()
     mgr_cfg.SAAS_ENV = "production"
     mgr_cfg.SERVICE_MODE = "manager"
@@ -346,7 +330,7 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
     """V4: Model Repository verifica SHA-256 + Ed25519; ML è fail-closed se non firmato o alterato."""
     from common.model_signing import sign_manifest_ed25519
 
-    priv_pem, pub_pem = _generate_ed25519_pair()
+    priv_pem, pub_pem = generate_ed25519_pair()
     repo_root = Path(__file__).resolve().parent.parent / "model"
     storage_dir = tmp_path / "repo_storage"
     monkeypatch.setattr(model_repo, "MODEL_REPO_DIR", storage_dir)
@@ -449,7 +433,7 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
         assert ml_main.onnx_session is None
 
         # Con chiave pubblica errata, la verifica Ed25519 fallisce e /ready risponde 503
-        _, wrong_pub = _generate_ed25519_pair()
+        _, wrong_pub = generate_ed25519_pair()
 
         def _repo_urlopen(req, timeout=5.0, context=None):
             url = req.full_url.replace("http://diabetes-model-repo", "")
@@ -502,7 +486,7 @@ def test_model_repo_keeps_versions_and_restores_previous(tmp_path, monkeypatch: 
     """Punto 8: versioni immutabili, puntatore attivo, rollback verificato, conservazione limitata."""
     from common.model_signing import sign_manifest_ed25519
 
-    priv_pem, pub_pem = _generate_ed25519_pair()
+    priv_pem, pub_pem = generate_ed25519_pair()
     repo_root = Path(__file__).resolve().parent.parent / "model"
     storage_dir = tmp_path / "repo_storage"
     monkeypatch.setattr(model_repo, "MODEL_REPO_DIR", storage_dir)
@@ -890,7 +874,7 @@ def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytes
     from common.model_integrity import ModelIntegrityError, public_pem_from_private, verify_model_dir
     from common.model_signing import sign_manifest_ed25519
 
-    priv_pem, pub_pem = _generate_ed25519_pair()
+    priv_pem, pub_pem = generate_ed25519_pair()
     assert public_pem_from_private(priv_pem) == pub_pem
 
     # Cartella modello firmata, copiata dalla baseline del repository.
@@ -907,7 +891,7 @@ def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytes
     with pytest.raises(ModelIntegrityError, match="non configurata"):
         verify_model_dir(model_dir, "")
     with pytest.raises(ModelIntegrityError, match="Firma"):
-        verify_model_dir(model_dir, _generate_ed25519_pair()[1])
+        verify_model_dir(model_dir, generate_ed25519_pair()[1])
     tampered = dict(meta, trained_until="2030-01-01T00:00:00+00:00")
     (model_dir / "model_metadata.json").write_text(json.dumps(tampered), encoding="utf-8")
     with pytest.raises(ModelIntegrityError, match="Firma"):
