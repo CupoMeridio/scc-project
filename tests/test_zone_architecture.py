@@ -26,6 +26,7 @@ from saas_app.auth import reset_rate_limiters
 from saas_app.auth import revocation as auth_revocation
 from saas_app.config import SaasSettings, saas_settings
 from saas_app.main import create_app
+from saas_app.model_repo import config as model_repo_config
 from saas_app.models import User
 from saas_app.seed import seed_database
 
@@ -335,11 +336,11 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
     priv_pem, pub_pem = generate_ed25519_pair()
     repo_root = Path(__file__).resolve().parent.parent / "model"
     storage_dir = tmp_path / "repo_storage"
-    monkeypatch.setattr(model_repo, "MODEL_REPO_DIR", storage_dir)
-    monkeypatch.setattr(model_repo, "BASELINE_MODEL_DIR", repo_root)
-    monkeypatch.setattr(model_repo, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
-    monkeypatch.setattr(model_repo, "MODEL_SIGNING_PUBLIC_KEY_PEM", pub_pem)
-    monkeypatch.setattr(model_repo, "SAAS_ENV", "test")
+    monkeypatch.setattr(model_repo_config, "MODEL_REPO_DIR", storage_dir)
+    monkeypatch.setattr(model_repo_config, "BASELINE_MODEL_DIR", repo_root)
+    monkeypatch.setattr(model_repo_config, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
+    monkeypatch.setattr(model_repo_config, "MODEL_SIGNING_PUBLIC_KEY_PEM", pub_pem)
+    monkeypatch.setattr(model_repo_config, "SAAS_ENV", "test")
 
     with TestClient(model_repo.app) as repo_tc:
         ready = repo_tc.get("/ready")
@@ -491,12 +492,12 @@ def test_model_repo_keeps_versions_and_restores_previous(tmp_path, monkeypatch: 
     priv_pem, pub_pem = generate_ed25519_pair()
     repo_root = Path(__file__).resolve().parent.parent / "model"
     storage_dir = tmp_path / "repo_storage"
-    monkeypatch.setattr(model_repo, "MODEL_REPO_DIR", storage_dir)
-    monkeypatch.setattr(model_repo, "BASELINE_MODEL_DIR", repo_root)
-    monkeypatch.setattr(model_repo, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
-    monkeypatch.setattr(model_repo, "MODEL_SIGNING_PUBLIC_KEY_PEM", pub_pem)
-    monkeypatch.setattr(model_repo, "SAAS_ENV", "test")
-    monkeypatch.setattr(model_repo, "MODEL_REPO_MAX_VERSIONS", 3)
+    monkeypatch.setattr(model_repo_config, "MODEL_REPO_DIR", storage_dir)
+    monkeypatch.setattr(model_repo_config, "BASELINE_MODEL_DIR", repo_root)
+    monkeypatch.setattr(model_repo_config, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
+    monkeypatch.setattr(model_repo_config, "MODEL_SIGNING_PUBLIC_KEY_PEM", pub_pem)
+    monkeypatch.setattr(model_repo_config, "SAAS_ENV", "test")
+    monkeypatch.setattr(model_repo_config, "MODEL_REPO_MAX_VERSIONS", 3)
     headers = {"X-Repo-Token": "r" * 40}
     base_meta = json.loads((repo_root / "model_metadata.json").read_text(encoding="utf-8"))
 
@@ -720,19 +721,52 @@ def test_training_zone_splits_champion_eval_and_promotion_gate():
     assert empty.seq.shape == (0, 13, 2)
 
 
+def _load_ingress_resources():
+    import yaml
+
+    path = Path(__file__).resolve().parent.parent / "k8s" / "ingress.yaml"
+    docs = [d for d in yaml.safe_load_all(path.read_text(encoding="utf-8")) if d]
+    policies = {(d["metadata"]["namespace"], d["metadata"]["name"]): d for d in docs if d.get("kind") == "Policy"}
+    virtualservers = [d for d in docs if d.get("kind") == "VirtualServer"]
+    vsrs = {(d["metadata"]["namespace"], d["metadata"]["name"]): d for d in docs if d.get("kind") == "VirtualServerRoute"}
+    return docs, policies, virtualservers, vsrs
+
+
+def _resolve_ingress_routes(policies, virtualservers, vsrs):
+    vs = virtualservers[0]
+    vs_ns = vs["metadata"]["namespace"]
+
+    def resolved(owner_ns, refs):
+        names = []
+        for ref in refs or []:
+            key = (ref.get("namespace", owner_ns), ref["name"])
+            assert key in policies, f"Policy {key} referenziata ma non definita"
+            names.append(key)
+        return names
+
+    routes = {}
+    for route in vs["spec"]["routes"]:
+        if "route" in route:
+            ns, _, name = route["route"].partition("/")
+            vsr = vsrs.get((ns, name))
+            assert vsr is not None, f"VirtualServerRoute {route['route']} mancante"
+            assert vsr["spec"]["host"] == vs["spec"]["host"]
+            upstreams = {u["name"]: u for u in vsr["spec"]["upstreams"]}
+            for sub in vsr["spec"]["subroutes"]:
+                assert sub["path"].startswith(route["path"]), f"{sub['path']} fuori da {route['path']}"
+                assert upstreams[sub["action"]["pass"]]["tls"]["enable"] is True
+                routes[sub["path"]] = resolved(ns, sub.get("policies"))
+        else:
+            routes[route["path"]] = resolved(vs_ns, route.get("policies"))
+    return vs, routes
+
+
 def test_ingress_routes_each_role_through_iam_verification():
     """Punto 11: gateway F5 — ogni servizio di ruolo passa dalla verifica IAM (externalAuth Policy);
     login, auth, health, ready, ingestione e frontend no. /predict e /metrics non esposti.
     VirtualServer e Policy nella dmz; le route verso identity e app sono delegate a
     VirtualServerRoute nei rispettivi namespace."""
-    import yaml
-
-    path = Path(__file__).resolve().parent.parent / "k8s" / "ingress.yaml"
-    docs = [d for d in yaml.safe_load_all(path.read_text(encoding="utf-8")) if d]
-
-    policies = {(d["metadata"]["namespace"], d["metadata"]["name"]): d for d in docs if d.get("kind") == "Policy"}
-    virtualservers = [d for d in docs if d.get("kind") == "VirtualServer"]
-    vsrs = {(d["metadata"]["namespace"], d["metadata"]["name"]): d for d in docs if d.get("kind") == "VirtualServerRoute"}
+    docs, policies, virtualservers, vsrs = _load_ingress_resources()
     assert not [d for d in docs if d.get("kind") == "Ingress"], "nessun Ingress community deve essere presente"
     assert len(virtualservers) == 1, "esattamente un VirtualServer"
     vs = virtualservers[0]
@@ -753,29 +787,7 @@ def test_ingress_routes_each_role_through_iam_verification():
     assert vs["spec"].get("ingressClassName") == "nginx"
 
     # Route effettive: quelle del VirtualServer più le subroute delle VirtualServerRoute delegate.
-    # Ogni riferimento a una Policy deve risolversi nel namespace indicato (o in quello della risorsa).
-    def resolved(owner_ns, refs):
-        names = []
-        for ref in refs or []:
-            key = (ref.get("namespace", owner_ns), ref["name"])
-            assert key in policies, f"Policy {key} referenziata ma non definita"
-            names.append(key)
-        return names
-
-    routes = {}
-    for r in vs["spec"]["routes"]:
-        if "route" in r:
-            ns, _, name = r["route"].partition("/")
-            vsr = vsrs.get((ns, name))
-            assert vsr is not None, f"VirtualServerRoute {r['route']} mancante"
-            assert vsr["spec"]["host"] == vs["spec"]["host"]
-            upstreams = {u["name"]: u for u in vsr["spec"]["upstreams"]}
-            for sub in vsr["spec"]["subroutes"]:
-                assert sub["path"].startswith(r["path"]), f"{sub['path']} fuori da {r['path']}"
-                assert upstreams[sub["action"]["pass"]]["tls"]["enable"] is True
-                routes[sub["path"]] = resolved(ns, sub.get("policies"))
-        else:
-            routes[r["path"]] = resolved(vs_ns, r.get("policies"))
+    vs, routes = _resolve_ingress_routes(policies, virtualservers, vsrs)
 
     for forbidden in ("/predict", "/metrics"):
         assert not any(p.lstrip("=").startswith(forbidden) for p in routes), f"{forbidden} non deve essere esposto"
@@ -913,11 +925,11 @@ def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytes
     assert ml_main.verify_artifacts_integrity(json.loads(Path(ml_settings.METADATA_PATH).read_text())) is False
 
     # Model Repository in produzione senza chiave: non parte, e non attiva versioni.
-    monkeypatch.setattr(model_repo, "MODEL_REPO_DIR", tmp_path / "repo")
-    monkeypatch.setattr(model_repo, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
-    monkeypatch.setattr(model_repo, "MODEL_SIGNING_PUBLIC_KEY_PEM", "")
+    monkeypatch.setattr(model_repo_config, "MODEL_REPO_DIR", tmp_path / "repo")
+    monkeypatch.setattr(model_repo_config, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
+    monkeypatch.setattr(model_repo_config, "MODEL_SIGNING_PUBLIC_KEY_PEM", "")
     monkeypatch.delenv("MODEL_SIGNING_PUBLIC_KEY_PEM", raising=False)
-    monkeypatch.setattr(model_repo, "SAAS_ENV", "production")
+    monkeypatch.setattr(model_repo_config, "SAAS_ENV", "production")
     with pytest.raises(RuntimeError, match="MODEL_SIGNING_PUBLIC_KEY_PEM"):
         with TestClient(model_repo.app):
             pass
@@ -970,10 +982,10 @@ def test_champion_quality_check_and_reports(tmp_path, monkeypatch: pytest.Monkey
     assert check_champion_quality(forecasts(3.0, version="1.0.1"), meta, now)["status"] == "insufficient_data"
     assert check_champion_quality(forecasts(3.0, n=MIN_FORECASTS - 1), meta, now)["status"] == "insufficient_data"
 
-    monkeypatch.setattr(model_repo, "MODEL_REPO_DIR", tmp_path / "repo_storage")
-    monkeypatch.setattr(model_repo, "BASELINE_MODEL_DIR", Path(__file__).resolve().parent.parent / "model")
-    monkeypatch.setattr(model_repo, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
-    monkeypatch.setattr(model_repo, "SAAS_ENV", "test")
+    monkeypatch.setattr(model_repo_config, "MODEL_REPO_DIR", tmp_path / "repo_storage")
+    monkeypatch.setattr(model_repo_config, "BASELINE_MODEL_DIR", Path(__file__).resolve().parent.parent / "model")
+    monkeypatch.setattr(model_repo_config, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
+    monkeypatch.setattr(model_repo_config, "SAAS_ENV", "test")
     with TestClient(model_repo.app) as tc:
         assert tc.get("/reports/latest").status_code == 404
         worse["retrain_outcome"] = "published_gate_failed"

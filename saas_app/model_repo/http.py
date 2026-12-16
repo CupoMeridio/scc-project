@@ -16,9 +16,9 @@ from fastapi import FastAPI, Header, HTTPException, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
-import saas_app.model_repo as config
 from common.model_integrity import ModelIntegrityError
 
+from . import config
 from .storage import (
     RepositoryError,
     _active_dir,

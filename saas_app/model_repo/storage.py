@@ -12,8 +12,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
 
-import saas_app.model_repo as config
 from common.model_integrity import sha256_file, verify_model_dir
+
+from . import config
 
 logger = logging.getLogger("saas-model-repo")
 
