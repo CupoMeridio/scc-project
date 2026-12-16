@@ -115,6 +115,74 @@ def _parse_iso_utc(raw: Optional[str]) -> Optional[datetime.datetime]:
     return dt.astimezone(datetime.timezone.utc)
 
 
+# Una finestra: (sequenza [13, 2], esogeni [14], delta target, G(t), classe del target).
+Window = Tuple[np.ndarray, np.ndarray, float, float, int]
+
+
+def _has_regular_steps(series: Sequence[TrainingRow], idx: int) -> bool:
+    """True se tutte le letture della finestra che termina il target in idx+6 distano 5 min (± tolleranza)."""
+    for j in range(idx - (SEQ_HISTORY_STEPS - 1), idx + HORIZON_STEPS):
+        dt_s = (series[j + 1].recorded_at - series[j].recorded_at).total_seconds()
+        if abs(dt_s - STEP_SECONDS) > STEP_TOLERANCE_SECONDS:
+            return False
+    return True
+
+
+def _window_at(series: Sequence[TrainingRow], idx: int) -> Window:
+    """Finestra con lettura attuale in idx: 13 letture di storia (con le differenze) e 7 passi esogeni."""
+    g_vals = np.array(
+        [series[k].glucose_mmol for k in range(idx - (SEQ_HISTORY_STEPS - 1), idx + 1)],
+        dtype=np.float32,
+    )
+    dg_vals = np.zeros(SEQ_HISTORY_STEPS, dtype=np.float32)
+    dg_vals[1:] = g_vals[1:] - g_vals[:-1]
+    seq_item = np.stack([g_vals, dg_vals], axis=1)
+
+    exog_vals: List[float] = []
+    for k in range(idx, idx + HORIZON_STEPS + 1):
+        exog_vals.append(float(series[k].insulin_u))
+        exog_vals.append(float(series[k].cho_rate))
+    exog_item = np.array(exog_vals, dtype=np.float32)
+
+    g_now_val = float(series[idx].glucose_mmol)
+    g_target_val = float(series[idx + HORIZON_STEPS].glucose_mmol)
+    target_cls = int(to_class(np.array([g_target_val], dtype=np.float32))[0])
+    return seq_item, exog_item, g_target_val - g_now_val, g_now_val, target_cls
+
+
+def _split_chronologically(
+    windows: List[Window], val_frac: float, test_frac: float,
+    train: List[Window], val: List[Window], test: List[Window],
+) -> None:
+    """Prima parte in train, poi val e test, ciascuno preceduto da WINDOW_GAP_STEPS finestre scartate."""
+    n = len(windows)
+    i_val = int(n * val_frac)
+    i_test = int(n * test_frac)
+    train.extend(windows[:i_val])
+    if i_val + WINDOW_GAP_STEPS < i_test:
+        val.extend(windows[i_val + WINDOW_GAP_STEPS : i_test])
+    if i_test + WINDOW_GAP_STEPS < n:
+        test.extend(windows[i_test + WINDOW_GAP_STEPS :])
+
+
+def _pack(items: List[Window]) -> SplitTensors:
+    if not items:
+        return SplitTensors(
+            seq=np.empty((0, SEQ_HISTORY_STEPS, 2), dtype=np.float32),
+            exog=np.empty((0, 14), dtype=np.float32),
+            y_delta=np.empty((0,), dtype=np.float32),
+            g_now=np.empty((0,), dtype=np.float32),
+            risk_classes=np.empty((0,), dtype=np.int64),
+        )
+    return SplitTensors(
+        seq=np.stack([x[0] for x in items], axis=0).astype(np.float32),
+        exog=np.stack([x[1] for x in items], axis=0).astype(np.float32),
+        y_delta=np.array([x[2] for x in items], dtype=np.float32),
+        g_now=np.array([x[3] for x in items], dtype=np.float32),
+        risk_classes=np.array([x[4] for x in items], dtype=np.int64),
+    )
+
+
 def build_temporal_splits_from_series(
     rows: Sequence[TrainingRow],
     trained_until: Optional[datetime.datetime] = None,
@@ -129,95 +197,33 @@ def build_temporal_splits_from_series(
     for row in rows:
         grouped.setdefault(row.pseudo_patient_id, []).append(row)
 
-    train_buckets: List[Tuple[np.ndarray, np.ndarray, float, float, int]] = []
-    val_buckets: List[Tuple[np.ndarray, np.ndarray, float, float, int]] = []
-    test_buckets: List[Tuple[np.ndarray, np.ndarray, float, float, int]] = []
+    train: List[Window] = []
+    val: List[Window] = []
+    test: List[Window] = []
 
     for pid in sorted(grouped):
         series = sorted(grouped[pid], key=lambda r: r.recorded_at)
-        n = len(series)
-        if n < SEQ_HISTORY_STEPS + HORIZON_STEPS + 10:
+        if len(series) < SEQ_HISTORY_STEPS + HORIZON_STEPS + 10:
             continue
 
-        hist_windows: List[Tuple[np.ndarray, np.ndarray, float, float, int]] = []
-        new_windows: List[Tuple[np.ndarray, np.ndarray, float, float, int]] = []
-        for idx in range(SEQ_HISTORY_STEPS - 1, n - HORIZON_STEPS):
-            valid = True
-            for j in range(idx - (SEQ_HISTORY_STEPS - 1), idx + HORIZON_STEPS):
-                dt_s = (series[j + 1].recorded_at - series[j].recorded_at).total_seconds()
-                if abs(dt_s - STEP_SECONDS) > STEP_TOLERANCE_SECONDS:
-                    valid = False
-                    break
-            if not valid:
+        hist_windows: List[Window] = []
+        new_windows: List[Window] = []
+        for idx in range(SEQ_HISTORY_STEPS - 1, len(series) - HORIZON_STEPS):
+            if not _has_regular_steps(series, idx):
                 continue
-
-            g_vals = np.array(
-                [series[k].glucose_mmol for k in range(idx - (SEQ_HISTORY_STEPS - 1), idx + 1)],
-                dtype=np.float32,
-            )
-            dg_vals = np.zeros(SEQ_HISTORY_STEPS, dtype=np.float32)
-            dg_vals[1:] = g_vals[1:] - g_vals[:-1]
-            seq_item = np.stack([g_vals, dg_vals], axis=1)
-
-            exog_vals: List[float] = []
-            for k in range(idx, idx + HORIZON_STEPS + 1):
-                exog_vals.append(float(series[k].insulin_u))
-                exog_vals.append(float(series[k].cho_rate))
-            exog_item = np.array(exog_vals, dtype=np.float32)
-
-            g_now_val = float(series[idx].glucose_mmol)
-            g_target_val = float(series[idx + HORIZON_STEPS].glucose_mmol)
-            y_delta_val = g_target_val - g_now_val
-            target_cls = int(to_class(np.array([g_target_val], dtype=np.float32))[0])
             target_ts = series[idx + HORIZON_STEPS].recorded_at
-            item = (seq_item, exog_item, y_delta_val, g_now_val, target_cls)
-
-            if trained_until is not None and target_ts <= trained_until:
-                hist_windows.append(item)
-            else:
-                new_windows.append(item)
+            is_history = trained_until is not None and target_ts <= trained_until
+            (hist_windows if is_history else new_windows).append(_window_at(series, idx))
 
         if trained_until is not None and hist_windows:
-            train_buckets.extend(hist_windows)
-            w_len = len(new_windows)
-            if w_len >= 12:
-                i_val = int(w_len * 0.30)
-                i_test = int(w_len * 0.50)
-                train_buckets.extend(new_windows[:i_val])
-                if i_val + WINDOW_GAP_STEPS < i_test:
-                    val_buckets.extend(new_windows[i_val + WINDOW_GAP_STEPS : i_test])
-                if i_test + WINDOW_GAP_STEPS < w_len:
-                    test_buckets.extend(new_windows[i_test + WINDOW_GAP_STEPS :])
-        else:
-            w_len = len(new_windows)
-            if w_len < 20:
-                continue
-            i_val = int(w_len * 0.50)
-            i_test = int(w_len * 0.65)
-            train_buckets.extend(new_windows[:i_val])
-            if i_val + WINDOW_GAP_STEPS < i_test:
-                val_buckets.extend(new_windows[i_val + WINDOW_GAP_STEPS : i_test])
-            if i_test + WINDOW_GAP_STEPS < w_len:
-                test_buckets.extend(new_windows[i_test + WINDOW_GAP_STEPS :])
+            # Storico tutto in train; dei dati nuovi il 30% in train, poi validazione e test.
+            train.extend(hist_windows)
+            if len(new_windows) >= 12:
+                _split_chronologically(new_windows, 0.30, 0.50, train, val, test)
+        elif len(new_windows) >= 20:
+            _split_chronologically(new_windows, 0.50, 0.65, train, val, test)
 
-    def _pack(items: List[Tuple[np.ndarray, np.ndarray, float, float, int]]) -> SplitTensors:
-        if not items:
-            return SplitTensors(
-                seq=np.empty((0, SEQ_HISTORY_STEPS, 2), dtype=np.float32),
-                exog=np.empty((0, 14), dtype=np.float32),
-                y_delta=np.empty((0,), dtype=np.float32),
-                g_now=np.empty((0,), dtype=np.float32),
-                risk_classes=np.empty((0,), dtype=np.int64),
-            )
-        return SplitTensors(
-            seq=np.stack([x[0] for x in items], axis=0).astype(np.float32),
-            exog=np.stack([x[1] for x in items], axis=0).astype(np.float32),
-            y_delta=np.array([x[2] for x in items], dtype=np.float32),
-            g_now=np.array([x[3] for x in items], dtype=np.float32),
-            risk_classes=np.array([x[4] for x in items], dtype=np.int64),
-        )
-
-    return _pack(train_buckets), _pack(val_buckets), _pack(test_buckets)
+    return _pack(train), _pack(val), _pack(test)
 
 
 def should_promote_challenger(
