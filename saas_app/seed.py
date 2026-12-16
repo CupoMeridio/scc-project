@@ -173,29 +173,22 @@ def seed_database(
         return {}
 
 
-def _seed_database_locked(
-    db: Session,
-    force_minimal: bool = False,
-    patient_pw: str | None = None,
-    doctor_pw: str | None = None,
-    manager_pw: str | None = None,
-    predict: PredictFn = call_ml_predict,
-) -> Dict[str, str]:
-    # Gli account di test dell'SLA monitor non contano: il centro è ancora vuoto.
-    existing_user = db.execute(select(User.id).where(User.is_test_account.is_(False)).limit(1)).first()
-    if existing_user is not None:
-        return {}
+# Interventi clinici distribuiti su 4 settimane per grafici Center Manager & Doctor:
+# (indice paziente, indice medico, giorni fa, tipo, causa, note, nuovo limite carboidrati).
+SAMPLE_INTERVENTIONS = [
+    (0, 0, 24, "diet_change", "patient_behavior", "Ridotta soglia carboidrati serali dopo picchi post-prandiali.", 50.0),
+    (1, 0, 21, "reminder", "patient_behavior", "Promemoria registrazione puntuale dei pasti prima dell'assunzione.", None),
+    (2, 0, 16, "reminder", "model_error", "Sovrastima lieve del modello durante attività fisica pomeridiana.", None),
+    (3, 0, 12, "diet_change", "patient_behavior", "Adeguato tetto carboidrati a 45 g per colazione.", 45.0),
+    (6, 1, 18, "reminder", "model_error", "Segnalato scostamento sistematico in fase notturna al team ML.", None),
+    (7, 1, 9, "diet_change", "patient_behavior", "Confermato piano alimentare e frazionamento spuntini.", 50.0),
+    (10, 1, 4, "reminder", "patient_behavior", "Contattato paziente per episodio iperglicemico post-cena.", None),
+    (11, 1, 2, "reminder", "model_error", "Sottostima lieve rilevata nella finestra t+30m.", None),
+]
 
-    if not patient_pw or not doctor_pw or not manager_pw:
-        raise ValueError("Il seed demo richiede password esplicite per pazienti, medici e manager.")
 
-    raw_now = datetime.now(timezone.utc)
-    now = raw_now.replace(minute=(raw_now.minute // 5) * 5, second=0, microsecond=0)
-    patient_pw_hash = hash_password(patient_pw)
-    doctor_pw_hash = hash_password(doctor_pw)
-    manager_pw_hash = hash_password(manager_pw)
-
-    # 1. Center Manager e 2 Diabetologi (IAM senza PII clinica; anagrafica medici in doctor_profiles)
+def _create_staff(db: Session, doctor_pw_hash: str, manager_pw_hash: str) -> List[User]:
+    """Center Manager e 2 Diabetologi (IAM senza PII clinica; anagrafica medici in doctor_profiles)."""
     manager = User(
         username="manager",
         password_hash=manager_pw_hash,
@@ -220,7 +213,196 @@ def _seed_database_locked(
     ])
     db.flush()
 
-    doctors = [doc_0, doc_1]
+    return [doc_0, doc_1]
+
+
+def _create_demo_patient(
+    db: Session, code: str, full_name: str, doctor: User, diet_limit: float, patient_pw_hash: str
+) -> Tuple[Patient, str]:
+    """Account, anagrafica e dispositivo CGM del paziente; ritorna il paziente e la chiave in chiaro."""
+    p_user = User(
+        username=f"patient_{code}",
+        password_hash=patient_pw_hash,
+        role="patient",
+        must_change_password=True,  # password iniziale assegnata dal medico: da cambiare al primo accesso
+    )
+    db.add(p_user)
+    db.flush()
+
+    patient = Patient(
+        user_id=p_user.id,
+        doctor_id=doctor.id,
+        patient_code=code,
+        full_name=full_name,
+        email=f"patient_{code}@diabetes-saas.local",
+        diet_carb_limit_g=diet_limit,
+        target_min_mmol=3.9,
+        target_max_mmol=10.0,
+        consent_given_at=datetime.now(timezone.utc),
+    )
+    db.add(patient)
+    db.flush()
+
+    # Crea un device CGM per il paziente: chiave casuale, nel DB solo l'hash (N1, regola 17).
+    # La chiave in chiaro viene mostrata una sola volta (device-keys) e non è derivabile.
+    device_key = generate_device_key()
+    db.add(Device(
+        patient_id=patient.id,
+        key_hash=hash_device_key(device_key),
+    ))
+
+    return patient, device_key
+
+
+def _replay_readings(patient_id: int, rows: List[dict], timestamps: List[datetime]) -> List[CgmReading]:
+    readings: List[CgmReading] = []
+    for r_i, row in enumerate(rows):
+        g_val = float(row["G(t)"])
+        ins_val = float(row.get("I(t)", 1.0))
+        # Profilo I(t+1..t+6) della stessa riga, come lo comunica il dispositivo simulato.
+        ins_next = [round(float(row.get(f"I(t+{k})", ins_val)), 3) for k in range(1, 7)]
+        cho_val = float(row.get("CHO(t)", 0.0))
+
+        ts = timestamps[r_i]
+
+        readings.append(
+            CgmReading(
+                patient_id=patient_id,
+                recorded_at=ts,
+                glucose_mmol=round(g_val, 2),
+                insulin_u=round(ins_val, 2),
+                insulin_next_u=ins_next,
+                cho_rate=round(cho_val, 4),
+            )
+        )
+
+    return readings
+
+
+def _synthetic_readings(patient_id: int, now: datetime) -> List[CgmReading]:
+    """Fallback sintetico deterministico per ambienti di test senza CSV."""
+    readings: List[CgmReading] = []
+    for step in range(20):
+        ts = now - timedelta(minutes=5 * (19 - step))
+        g_val = round(6.2 + 0.15 * (step % 5), 2)
+        readings.append(
+            CgmReading(
+                patient_id=patient_id,
+                recorded_at=ts,
+                glucose_mmol=g_val,
+                insulin_u=1.2,
+                insulin_next_u=[1.2] * 6,
+                cho_rate=0.0,
+            )
+        )
+    return readings
+
+
+def _seed_demo_meals(
+    db: Session, patient: Patient, code: str, diet_limit: float,
+    rows: List[dict], timestamps: List[datetime], predict: PredictFn,
+) -> bool:
+    """
+    Pasti dimostrativi: solo i pasti reali del dataset, con la previsione del modello
+    vero calcolata con lo stesso vettore esogeno usato quando il paziente dichiara un pasto.
+    Ritorna False se il servizio ML non risponde: il seed prosegue senza altri pasti.
+    """
+    meals = detect_dataset_meals(rows)
+    segments = _segment_ids(rows)
+    for m_i, (r_i, carbs_g) in enumerate(meals):
+        row = rows[r_i]
+        previous = [
+            (g, HOVORKA_STEP_MIN * (r_i - j))
+            for j, g in meals[:m_i]
+            if r_i - j > 0 and segments[j] == segments[r_i]
+        ]
+        insulin_profile = [float(row["I(t)"])] + [
+            float(row[f"I(t+{k})"]) for k in range(1, FORECAST_STEPS + 1)
+        ]
+        exog = build_exogenous_vector(carbs_g, insulin_profile, previous)
+        # Controllo: il profilo CHO ricostruito deve coincidere con quello della riga.
+        cho_row = [float(row["CHO(t)"])] + [
+            float(row[f"CHO(t+{k})"]) for k in range(1, FORECAST_STEPS + 1)
+        ]
+        if max(abs(a - b) for a, b in zip(exog[1::2], cho_row, strict=True)) > 0.05:
+            logger.info("Pasto della riga %d (paziente %s) scartato: profilo CHO non ricostruibile.", r_i, code)
+            continue
+        glucose_history = [float(row[c]) for c in _G_HIST]
+        try:
+            ml = predict(code, glucose_history, exog)
+        except MlServiceUnavailableError:
+            logger.warning(
+                "Servizio ML non raggiungibile: il seed prosegue senza pasti dimostrativi "
+                "(nessuna previsione inventata)."
+            )
+            return False
+        risk_cls, outcome_code, outcome_msg, doc_flag = map_prediction_to_outcome(
+            forecast_mmol=ml.forecasted_glucose_mmol_l,
+            carbs_g=carbs_g,
+            diet_limit_g=diet_limit,
+            target_min_mmol=patient.target_min_mmol,
+            target_max_mmol=patient.target_max_mmol,
+        )
+        db.add(
+            MealPrediction(
+                patient_id=patient.id,
+                declared_at=timestamps[r_i],
+                carbs_g=carbs_g,
+                current_glucose_mmol=round(float(row["G(t)"]), 2),
+                forecasted_glucose_mmol=ml.forecasted_glucose_mmol_l,
+                # Valore misurato reale a +30 min (stessa riga del dataset).
+                actual_glucose_30m_mmol=round(float(row["G(t+6)"]), 2),
+                risk_class=risk_cls,
+                outcome_code=outcome_code,
+                outcome_message=outcome_msg,
+                doctor_flag=doc_flag,
+                model_version=ml.model_version,
+            )
+        )
+    return True
+
+
+def _seed_sample_interventions(
+    db: Session, patients: List[Patient], doctors: List[User], now: datetime
+) -> None:
+    for p_idx, d_idx, days_ago, itype, cause, notes, new_limit in SAMPLE_INTERVENTIONS:
+        if p_idx < len(patients):
+            db.add(
+                Intervention(
+                    patient_id=patients[p_idx].id,
+                    doctor_id=doctors[d_idx].id,
+                    created_at=now - timedelta(days=days_ago),
+                    intervention_type=itype,
+                    cause=cause,
+                    notes=notes,
+                    new_diet_carb_limit_g=new_limit,
+                )
+            )
+
+
+def _seed_database_locked(
+    db: Session,
+    force_minimal: bool = False,
+    patient_pw: str | None = None,
+    doctor_pw: str | None = None,
+    manager_pw: str | None = None,
+    predict: PredictFn = call_ml_predict,
+) -> Dict[str, str]:
+    # Gli account di test dell'SLA monitor non contano: il centro è ancora vuoto.
+    existing_user = db.execute(select(User.id).where(User.is_test_account.is_(False)).limit(1)).first()
+    if existing_user is not None:
+        return {}
+
+    if not patient_pw or not doctor_pw or not manager_pw:
+        raise ValueError("Il seed demo richiede password esplicite per pazienti, medici e manager.")
+
+    raw_now = datetime.now(timezone.utc)
+    now = raw_now.replace(minute=(raw_now.minute // 5) * 5, second=0, microsecond=0)
+    patient_pw_hash = hash_password(patient_pw)
+    doctor_pw_hash = hash_password(doctor_pw)
+    manager_pw_hash = hash_password(manager_pw)
+
+    doctors = _create_staff(db, doctor_pw_hash, manager_pw_hash)
     # Il dataset non è nell'immagine; arriva da un volume montato
     # in sola lettura (k8s/seed-demo-job.yaml). Se la cartella manca, il seed
     # crea comunque gli account demo ma senza serie storiche.
@@ -242,164 +424,23 @@ def _seed_database_locked(
     ml_available = True
 
     for code, full_name, doc_idx, diet_limit in DEMO_PATIENTS:
-        p_user = User(
-            username=f"patient_{code}",
-            password_hash=patient_pw_hash,
-            role="patient",
-            must_change_password=True,  # password iniziale assegnata dal medico: da cambiare al primo accesso
-        )
-        db.add(p_user)
-        db.flush()
-
-        patient = Patient(
-            user_id=p_user.id,
-            doctor_id=doctors[doc_idx].id,
-            patient_code=code,
-            full_name=full_name,
-            email=f"patient_{code}@diabetes-saas.local",
-            diet_carb_limit_g=diet_limit,
-            target_min_mmol=3.9,
-            target_max_mmol=10.0,
-            consent_given_at=datetime.now(timezone.utc),
-        )
-        db.add(patient)
-        db.flush()
+        patient, device_key = _create_demo_patient(db, code, full_name, doctors[doc_idx], diet_limit, patient_pw_hash)
         created_patients.append(patient)
-
-        # Crea un device CGM per il paziente: chiave casuale, nel DB solo l'hash (N1, regola 17).
-        # La chiave in chiaro viene mostrata una sola volta (device-keys) e non è derivabile.
-        device_key = generate_device_key()
-        device_keys[p_user.username] = device_key
-        db.add(Device(
-            patient_id=patient.id,
-            key_hash=hash_device_key(device_key),
-        ))
+        device_keys[f"patient_{code}"] = device_key
 
         rows = _load_patient_csv_rows(data_dir, code, max_rows=max_rows)
-        readings_batch: List[CgmReading] = []
-
         if rows:
             timestamps = replay_timestamps(rows, now)
-            for r_i, row in enumerate(rows):
-                g_val = float(row["G(t)"])
-                ins_val = float(row.get("I(t)", 1.0))
-                # Profilo I(t+1..t+6) della stessa riga, come lo comunica il dispositivo simulato.
-                ins_next = [round(float(row.get(f"I(t+{k})", ins_val)), 3) for k in range(1, 7)]
-                cho_val = float(row.get("CHO(t)", 0.0))
-
-                ts = timestamps[r_i]
-
-                readings_batch.append(
-                    CgmReading(
-                        patient_id=patient.id,
-                        recorded_at=ts,
-                        glucose_mmol=round(g_val, 2),
-                        insulin_u=round(ins_val, 2),
-                        insulin_next_u=ins_next,
-                        cho_rate=round(cho_val, 4),
-                    )
-                )
-
-            # Pasti dimostrativi: solo i pasti reali del dataset, con la previsione del modello
-            # vero calcolata con lo stesso vettore esogeno usato quando il paziente dichiara un pasto.
-            meals = detect_dataset_meals(rows) if ml_available else []
-            segments = _segment_ids(rows)
-            for m_i, (r_i, carbs_g) in enumerate(meals):
-                row = rows[r_i]
-                previous = [
-                    (g, HOVORKA_STEP_MIN * (r_i - j))
-                    for j, g in meals[:m_i]
-                    if r_i - j > 0 and segments[j] == segments[r_i]
-                ]
-                insulin_profile = [float(row["I(t)"])] + [
-                    float(row[f"I(t+{k})"]) for k in range(1, FORECAST_STEPS + 1)
-                ]
-                exog = build_exogenous_vector(carbs_g, insulin_profile, previous)
-                # Controllo: il profilo CHO ricostruito deve coincidere con quello della riga.
-                cho_row = [float(row["CHO(t)"])] + [
-                    float(row[f"CHO(t+{k})"]) for k in range(1, FORECAST_STEPS + 1)
-                ]
-                if max(abs(a - b) for a, b in zip(exog[1::2], cho_row, strict=True)) > 0.05:
-                    logger.info("Pasto della riga %d (paziente %s) scartato: profilo CHO non ricostruibile.", r_i, code)
-                    continue
-                glucose_history = [float(row[c]) for c in _G_HIST]
-                try:
-                    ml = predict(code, glucose_history, exog)
-                except MlServiceUnavailableError:
-                    logger.warning(
-                        "Servizio ML non raggiungibile: il seed prosegue senza pasti dimostrativi "
-                        "(nessuna previsione inventata)."
-                    )
-                    ml_available = False
-                    break
-                risk_cls, outcome_code, outcome_msg, doc_flag = map_prediction_to_outcome(
-                    forecast_mmol=ml.forecasted_glucose_mmol_l,
-                    carbs_g=carbs_g,
-                    diet_limit_g=diet_limit,
-                    target_min_mmol=patient.target_min_mmol,
-                    target_max_mmol=patient.target_max_mmol,
-                )
-                db.add(
-                    MealPrediction(
-                        patient_id=patient.id,
-                        declared_at=timestamps[r_i],
-                        carbs_g=carbs_g,
-                        current_glucose_mmol=round(float(row["G(t)"]), 2),
-                        forecasted_glucose_mmol=ml.forecasted_glucose_mmol_l,
-                        # Valore misurato reale a +30 min (stessa riga del dataset).
-                        actual_glucose_30m_mmol=round(float(row["G(t+6)"]), 2),
-                        risk_class=risk_cls,
-                        outcome_code=outcome_code,
-                        outcome_message=outcome_msg,
-                        doctor_flag=doc_flag,
-                        model_version=ml.model_version,
-                    )
-                )
+            db.add_all(_replay_readings(patient.id, rows, timestamps))
+            if ml_available:
+                ml_available = _seed_demo_meals(db, patient, code, diet_limit, rows, timestamps, predict)
         else:
-            # Fallback sintetico deterministico per ambienti di test senza CSV
-            for step in range(20):
-                ts = now - timedelta(minutes=5 * (19 - step))
-                g_val = round(6.2 + 0.15 * (step % 5), 2)
-                readings_batch.append(
-                    CgmReading(
-                        patient_id=patient.id,
-                        recorded_at=ts,
-                        glucose_mmol=g_val,
-                        insulin_u=1.2,
-                        insulin_next_u=[1.2] * 6,
-                        cho_rate=0.0,
-                    )
-                )
             # Nessun pasto nel fallback: senza dataset non ci sono pasti reali da riprodurre.
-
-        db.add_all(readings_batch)
+            db.add_all(_synthetic_readings(patient.id, now))
 
     db.flush()
 
-    # 3. Interventi clinici distribuiti su 4 settimane per grafici Center Manager & Doctor
-    sample_interventions = [
-        (0, 0, 24, "diet_change", "patient_behavior", "Ridotta soglia carboidrati serali dopo picchi post-prandiali.", 50.0),
-        (1, 0, 21, "reminder", "patient_behavior", "Promemoria registrazione puntuale dei pasti prima dell'assunzione.", None),
-        (2, 0, 16, "reminder", "model_error", "Sovrastima lieve del modello durante attività fisica pomeridiana.", None),
-        (3, 0, 12, "diet_change", "patient_behavior", "Adeguato tetto carboidrati a 45 g per colazione.", 45.0),
-        (6, 1, 18, "reminder", "model_error", "Segnalato scostamento sistematico in fase notturna al team ML.", None),
-        (7, 1, 9, "diet_change", "patient_behavior", "Confermato piano alimentare e frazionamento spuntini.", 50.0),
-        (10, 1, 4, "reminder", "patient_behavior", "Contattato paziente per episodio iperglicemico post-cena.", None),
-        (11, 1, 2, "reminder", "model_error", "Sottostima lieve rilevata nella finestra t+30m.", None),
-    ]
-    for p_idx, d_idx, days_ago, itype, cause, notes, new_limit in sample_interventions:
-        if p_idx < len(created_patients):
-            db.add(
-                Intervention(
-                    patient_id=created_patients[p_idx].id,
-                    doctor_id=doctors[d_idx].id,
-                    created_at=now - timedelta(days=days_ago),
-                    intervention_type=itype,
-                    cause=cause,
-                    notes=notes,
-                    new_diet_carb_limit_g=new_limit,
-                )
-            )
+    _seed_sample_interventions(db, created_patients, doctors, now)
 
     db.commit()
     # La vista aggregata del manager è materializzata: va rigenerata dopo il caricamento,
