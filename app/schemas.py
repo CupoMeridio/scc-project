@@ -9,9 +9,14 @@ CONTESTO CLINICO:
 ===============================================================================
 """
 
-import math # Modulo matematico standard per verificare valori non numerici (NaN) o infiniti (Inf)
-from typing import List, Optional, Dict # Annotazioni di tipo statico per type hinting
-from pydantic import BaseModel, Field, field_validator # Classi base e decoratori di validazione Pydantic v2
+import math  # Modulo matematico standard per verificare valori non numerici (NaN) o infiniti (Inf)
+from typing import Dict, List, Optional  # Annotazioni di tipo statico per type hinting
+
+from pydantic import (  # Classi base e decoratori di validazione Pydantic v2
+    BaseModel,
+    Field,
+    field_validator,
+)
 
 from common import RISK_CLASSES
 

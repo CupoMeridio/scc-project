@@ -5,11 +5,18 @@ import json
 import sys
 from typing import List, Optional
 
-from .storage import (
-    RepositoryError, list_versions, promote, read_history,
-    rollback, stored_versions, version_key, _version_dir,
-)
 from .http import latest_reports
+from .storage import (
+    RepositoryError,
+    _version_dir,
+    list_versions,
+    promote,
+    read_history,
+    rollback,
+    stored_versions,
+    version_key,
+)
+
 
 def main(argv: Optional[List[str]] = None) -> int:
     """

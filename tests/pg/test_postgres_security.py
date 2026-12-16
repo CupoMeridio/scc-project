@@ -16,6 +16,7 @@ import pytest
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import sessionmaker
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -118,7 +119,7 @@ def _role_engine(role_url: str):
 
 def _assert_denied(engine, sql: str) -> None:
     with engine.connect() as conn:
-        with pytest.raises(Exception):
+        with pytest.raises(ProgrammingError):
             conn.execute(text(sql))
         conn.rollback()
 

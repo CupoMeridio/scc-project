@@ -8,7 +8,6 @@ from typing import Any
 
 import numpy as np
 
-
 Z_SCORE_EPSILON = np.float32(1e-6)
 
 

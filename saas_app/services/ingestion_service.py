@@ -9,9 +9,9 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from saas_app import repositories as repo
-from saas_app.repositories import PatientRef
 from saas_app.config import saas_settings
 from saas_app.queue_client import enqueue_cgm_sample
+from saas_app.repositories import PatientRef
 from saas_app.schemas import CgmIngestRequest, CgmIngestResponse
 
 

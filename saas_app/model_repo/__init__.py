@@ -12,12 +12,19 @@ MODEL_REPO_MAX_VERSIONS = max(3, int(os.getenv("MODEL_REPO_MAX_VERSIONS", "10"))
 ALLOWED_FILES = frozenset({"model.onnx", "model.onnx.data", "model_metadata.json"})
 MAX_REPORTS = 52
 
+from .cli import main
 from .http import app, latest_reports, save_report
 from .storage import (
-    RepositoryError, active_version, bootstrap_repository, list_versions, promote,
-    read_history, rollback, stored_versions, _verify_dir_integrity,
+    RepositoryError,
+    _verify_dir_integrity,
+    active_version,
+    bootstrap_repository,
+    list_versions,
+    promote,
+    read_history,
+    rollback,
+    stored_versions,
 )
-from .cli import main
 
 __all__ = [
     "RepositoryError", "active_version", "app", "bootstrap_repository",

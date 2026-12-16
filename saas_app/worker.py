@@ -12,13 +12,13 @@ from saas_app import repositories as repo
 from saas_app.config import configure_logging, saas_settings
 from saas_app.db import SessionLocal
 from saas_app.queue_client import (
+    MAX_PROCESS_ATTEMPTS,
     ack_processed,
     build_sync_redis,
     claim_for_processing,
     decode_envelope,
     recover_inflight,
     requeue_failed,
-    MAX_PROCESS_ATTEMPTS,
 )
 from saas_app.schemas import CgmIngestRequest
 from saas_app.services.ingestion_service import persist_sample

@@ -42,17 +42,6 @@ class Settings:
     # NOTA: non esiste una modalità "mock". L'applicazione serve esclusivamente il modello ONNX reale:
     # se l'artefatto o i parametri di normalizzazione mancano, /ready e /predict rispondono 503.
 
-    # Indirizzo IP di ascolto:
-    # "0.0.0.0" (INADDR_ANY) ordina al server di ascoltare su TUTTE le schede di rete disponibili.
-    # ATTENZIONE: Se impostassimo "127.0.0.1" (localhost), il server ascolterebbe solo dall'interno
-    # del container stesso e NGINX o Kubernetes non riuscirebbero a comunicare con l'API dall'esterno!
-    HOST: str = os.getenv("HOST", "0.0.0.0")
-
-    # Porta di ascolto TCP (default: 8000).
-    # Nei sistemi Linux, solo l'utente 'root' può aprire porte inferiori a 1024 (es. 80 o 443).
-    # Usare la porta 8000 permette all'applicazione di girare come utente NON-ROOT (regola di sicurezza).
-    PORT: int = int(os.getenv("PORT", "8000"))
-
     # Livello di severità dei log di sistema: "INFO", "WARNING", "ERROR", "DEBUG".
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO").upper()
 

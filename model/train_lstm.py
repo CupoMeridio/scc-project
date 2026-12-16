@@ -22,15 +22,15 @@ OBIETTIVO CLINICO:
 ===============================================================================
 """
 
-import os         # Modulo standard per la manipolazione di cartelle e percorsi nel filesystem
-import inspect    # Ispezione firma torch.onnx.export (compatibilità PyTorch >=2.9 dynamo=False)
-import json       # Serializzazione e salvataggio dei metadati e dei parametri di normalizzazione
-import datetime   # Generazione di timestamp per tracciare la data esatta di addestramento
-import argparse   # Gestione dei parametri passati da riga di comando (es. --epochs, --data)
+import argparse  # Gestione dei parametri passati da riga di comando (es. --epochs, --data)
+import datetime  # Generazione di timestamp per tracciare la data esatta di addestramento
+import inspect  # Ispezione firma torch.onnx.export (compatibilità PyTorch >=2.9 dynamo=False)
+import json  # Serializzazione e salvataggio dei metadati e dei parametri di normalizzazione
+import os  # Modulo standard per la manipolazione di cartelle e percorsi nel filesystem
 from typing import Any, Dict
 
 import numpy as np  # Libreria fondamentale per il calcolo scientifico e la manipolazione di tensori
-import pandas as pd # Manipolazione e analisi strutturata di dati tabulari (DataFrames)
+import pandas as pd  # Manipolazione e analisi strutturata di dati tabulari (DataFrames)
 
 # PyTorch: Framework leader per il Deep Learning e la ricerca su reti neurali
 import torch
@@ -79,9 +79,10 @@ CLASS_TARGET = "RiskClass(t+6)"
 # - Classe 6: [10.0, 13.9) -> Iperglicemia Elevata (necessità di monitoraggio)
 # - Classe 7: [13.9, +inf) -> Iperglicemia Grave (rischio chetoacidosi diabetica - DKA)
 from common import CLASS_BINS, MMOL_TO_MGDL, RISK_CLASSES
-from common.normalization import build_zscore_scaler, normalize_zscore
-from common.model_integrity import sha256_file
 from common.dataset_split import SPLIT_GAP_ROWS, heldout_start, ohio_csv_paths
+from common.model_integrity import sha256_file
+from common.normalization import build_zscore_scaler, normalize_zscore
+
 
 def to_class(glucose_mmol: np.ndarray) -> np.ndarray:
     """

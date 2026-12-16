@@ -7,8 +7,8 @@ dashboard; il job di retention cancella le misure oltre il periodo di conservazi
 """
 from typing import Sequence, Union
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision: str = "007_sla_measures"
 down_revision: Union[str, None] = "006_training_forecasts"

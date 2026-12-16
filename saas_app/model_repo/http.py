@@ -12,17 +12,28 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Literal, Optional
 
-import saas_app.model_repo as config
 from fastapi import FastAPI, Header, HTTPException, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
+
+import saas_app.model_repo as config
 from common.model_integrity import ModelIntegrityError
 
 from .storage import (
-    RepositoryError, active_version, bootstrap_repository,
-    list_versions, publish_from_dir, stored_versions, validate_version_name,
-    version_key, _active_dir, _repo_lock, _reports_dir,
-    _signing_key, _verify_dir_integrity, _version_dir,
+    RepositoryError,
+    _active_dir,
+    _repo_lock,
+    _reports_dir,
+    _signing_key,
+    _verify_dir_integrity,
+    _version_dir,
+    active_version,
+    bootstrap_repository,
+    list_versions,
+    publish_from_dir,
+    stored_versions,
+    validate_version_name,
+    version_key,
 )
 
 logger = logging.getLogger("saas-model-repo")

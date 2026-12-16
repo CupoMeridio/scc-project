@@ -7,7 +7,6 @@ import logging
 import os
 import re
 
-
 _INSECURE_DEFAULTS = {
     "",
     "dev-insecure-change-in-production-jwt-secret-key-32bytes",
@@ -116,8 +115,6 @@ class SaasSettings:
     CGM_TIMESTAMP_FUTURE_TOLERANCE_MINUTES: int = int(os.getenv("CGM_TIMESTAMP_FUTURE_TOLERANCE_MINUTES", "2"))
     CGM_TIMESTAMP_MAX_AGE_HOURS: int = int(os.getenv("CGM_TIMESTAMP_MAX_AGE_HOURS", "24"))
 
-    HOST: str = os.getenv("HOST", "0.0.0.0")
-    PORT: int = int(os.getenv("PORT", "8001"))
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO").upper()
 
     def validate_security_secrets(self, require_jwt: bool = True) -> None:

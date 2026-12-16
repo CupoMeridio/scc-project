@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from common.dataset_split import ohio_csv_path, replay_rows
+from saas_app import repositories as repo
 from saas_app.auth import generate_device_key, hash_device_key, hash_password
 from saas_app.clinical import (
     FORECAST_STEPS,
@@ -23,10 +24,17 @@ from saas_app.clinical import (
     hovorka_cho_rate,
     map_prediction_to_outcome,
 )
-from saas_app import repositories as repo
 from saas_app.config import saas_settings
 from saas_app.ml_client import MlServiceUnavailableError, call_ml_predict
-from saas_app.models import CgmReading, Device, DoctorProfile, Intervention, MealPrediction, Patient, User
+from saas_app.models import (
+    CgmReading,
+    Device,
+    DoctorProfile,
+    Intervention,
+    MealPrediction,
+    Patient,
+    User,
+)
 
 logger = logging.getLogger("saas-api.seed")
 
@@ -311,7 +319,7 @@ def _seed_database_locked(
                 cho_row = [float(row["CHO(t)"])] + [
                     float(row[f"CHO(t+{k})"]) for k in range(1, FORECAST_STEPS + 1)
                 ]
-                if max(abs(a - b) for a, b in zip(exog[1::2], cho_row)) > 0.05:
+                if max(abs(a - b) for a, b in zip(exog[1::2], cho_row, strict=True)) > 0.05:
                     logger.info("Pasto della riga %d (paziente %s) scartato: profilo CHO non ricostruibile.", r_i, code)
                     continue
                 glucose_history = [float(row[c]) for c in _G_HIST]

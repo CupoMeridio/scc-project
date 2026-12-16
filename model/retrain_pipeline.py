@@ -45,10 +45,19 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from common import MMOL_TO_MGDL, RISK_CLASSES
-from common.model_integrity import public_pem_from_private, sha256_file, verify_model_dir
+from common.model_integrity import (
+    public_pem_from_private,
+    sha256_file,
+    verify_model_dir,
+)
 from common.model_signing import sign_manifest_ed25519
 from common.normalization import build_zscore_scaler, normalize_zscore
-from model.quality_check import QUALITY_WINDOW_DAYS, check_champion_quality, fetch_recent_forecasts, psycopg_dsn
+from model.quality_check import (
+    QUALITY_WINDOW_DAYS,
+    check_champion_quality,
+    fetch_recent_forecasts,
+    psycopg_dsn,
+)
 from model.train_lstm import (
     EXOG,
     GlucoseHybridLSTM,
@@ -432,7 +441,7 @@ def load_champion_torch(model_dir: Path, hidden_dim: int = 64, atol: float = 1e-
                 "exog": np.zeros((1, len(EXOG)), dtype=np.float32),
             },
         )
-        values.update(dict(zip(computed, outs)))
+        values.update(dict(zip(computed, outs, strict=True)))
 
     h = hidden_dim
     # ONNX (i, o, f, c) -> PyTorch (i, f, g, o)
@@ -446,7 +455,7 @@ def load_champion_torch(model_dir: Path, hidden_dim: int = 64, atol: float = 1e-
         state[f"lstm.weight_hh_l{layer}"] = r[perm]
         state[f"lstm.bias_ih_l{layer}"] = b[: 4 * h][perm]
         state[f"lstm.bias_hh_l{layer}"] = b[4 * h:][perm]
-    for node, prefix in zip(gemm_nodes, ("exog_net.0", "head.0", "head.2")):
+    for node, prefix in zip(gemm_nodes, ("exog_net.0", "head.0", "head.2"), strict=True):
         state[f"{prefix}.weight"] = values[node.input[1]]
         state[f"{prefix}.bias"] = values[node.input[2]]
 

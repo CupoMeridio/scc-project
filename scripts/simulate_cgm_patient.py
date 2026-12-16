@@ -20,16 +20,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-
 # Definizione delle costanti di conversione e cutoff clinici internazionali (OhioT1DM)
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from common import MMOL_TO_MGDL  # noqa: E402
-from saas_app.clinical import map_prediction_to_outcome  # noqa: E402
 from common.dataset_split import ohio_csv_path, replay_rows  # noqa: E402
-
+from saas_app.clinical import map_prediction_to_outcome  # noqa: E402
 
 
 def map_clinical_to_patient_outcome(

@@ -14,7 +14,12 @@ from sqlalchemy.orm import Session
 from saas_app.auth import Principal, add_audit_event, request_id_of
 from saas_app.ml_client import collect_ml_pod_metrics
 from saas_app.models import SlaMeasure
-from saas_app.schemas import ManagerDashboardResponse, PodMetricSummary, SlaMonitorSummary, WeeklyInterventionsPoint
+from saas_app.schemas import (
+    ManagerDashboardResponse,
+    PodMetricSummary,
+    SlaMonitorSummary,
+    WeeklyInterventionsPoint,
+)
 
 _METRICS_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ml-metrics")
 

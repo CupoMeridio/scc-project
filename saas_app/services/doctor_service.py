@@ -11,7 +11,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from saas_app import repositories as repo
-from saas_app.auth import Principal, add_audit_event, generate_temporary_password, hash_password, request_id_of
+from saas_app.auth import (
+    Principal,
+    add_audit_event,
+    generate_temporary_password,
+    hash_password,
+    request_id_of,
+)
 from saas_app.clinical import range_cutoff
 from saas_app.config import saas_settings
 from saas_app.db import SessionLocal
@@ -21,7 +27,6 @@ from saas_app.iam_client import (
     provision_patient_account_via_iam,
 )
 from saas_app.models import Intervention, MealPrediction, Patient, User
-from saas_app.trends import analyze_trends
 from saas_app.schemas import (
     CgmPoint,
     CreateInterventionRequest,
@@ -38,6 +43,7 @@ from saas_app.schemas import (
     TrendItem,
     UpdateDietRequest,
 )
+from saas_app.trends import analyze_trends
 
 
 def _require_assigned_patient(db: Session, doctor_user: Principal, patient_id: int, request_id: str = "unknown") -> Patient:

@@ -4,9 +4,9 @@ from logging.config import fileConfig
 
 from alembic import context
 
+import saas_app.models  # noqa: F401  -- registra tutti i modelli su Base.metadata
 from saas_app.config import saas_settings
 from saas_app.db import Base, build_engine
-import saas_app.models  # noqa: F401  -- registra tutti i modelli su Base.metadata
 
 config = context.config
 

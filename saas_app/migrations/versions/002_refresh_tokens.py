@@ -6,8 +6,8 @@ che viene ripresentato è stato copiato: l'IAM chiude l'intera sessione.
 """
 from typing import Sequence, Union
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision: str = "002_refresh_tokens"
 down_revision: Union[str, None] = "001_initial"

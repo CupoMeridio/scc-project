@@ -12,9 +12,9 @@ CONTESTO CLINICO:
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import settings
 from app.main import app
 from common import classify_glucose
-from app.config import settings
 
 
 @pytest.fixture
@@ -137,6 +137,7 @@ def test_integrity_hash_mismatch_fails_closed(monkeypatch: pytest.MonkeyPatch, t
       il caricamento fallisce all'avvio e il servizio si dichiara non pronto (HTTP 503).
     """
     import json
+
     from app import main
     
     # Crea un file metadati con un hash manomesso/fittizio

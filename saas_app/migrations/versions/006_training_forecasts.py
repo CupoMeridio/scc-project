@@ -7,8 +7,8 @@ CGM), per i pazienti con consenso e non di test, e nessun dato del pasto o del p
 import os
 from typing import Sequence, Union
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision: str = "006_training_forecasts"
 down_revision: Union[str, None] = "005_consent_retention"

@@ -17,36 +17,40 @@ OBIETTIVO:
 ===============================================================================
 """
 
-import os     # Interazione con il file system (verifica presenza del file model.onnx)
-import re     # Espressioni regolari per sanitizzazione degli header HTTP e prevenzione log injection
-import json   # Lettura del file dei metadati del modello
-import time   # Misurazione del tempo di elaborazione della richiesta per calcolare la latenza
-import math   # Funzioni matematiche per verifica anti-NaN e anti-Inf
-import shutil # Copia/pulizia sicura della cache modello
-import ssl    # Contesto TLS verificato verso Model Repository interno
-import logging # Modulo standard per generare log strutturati con timestamp e severità
-import threading # Gestione concorrenza thread-safe per Service Monitoring e telemetria
-import urllib.request # Download interno dal Model Repository senza dipendenze aggiuntive
-from contextlib import asynccontextmanager # Decoratore per definire il gestore asincrono del ciclo di vita (lifespan)
-from typing import Dict, Any, Tuple, Optional
+import json  # Lettura del file dei metadati del modello
+import logging  # Modulo standard per generare log strutturati con timestamp e severità
+import math  # Funzioni matematiche per verifica anti-NaN e anti-Inf
+import os  # Interazione con il file system (verifica presenza del file model.onnx)
+import re  # Espressioni regolari per sanitizzazione degli header HTTP e prevenzione log injection
+import shutil  # Copia/pulizia sicura della cache modello
+import ssl  # Contesto TLS verificato verso Model Repository interno
+import threading  # Gestione concorrenza thread-safe per Service Monitoring e telemetria
+import time  # Misurazione del tempo di elaborazione della richiesta per calcolare la latenza
+import urllib.request  # Download interno dal Model Repository senza dipendenze aggiuntive
+from contextlib import (
+    asynccontextmanager,  # Decoratore per definire il gestore asincrono del ciclo di vita (lifespan)
+)
+from typing import Any, Dict, Optional, Tuple
 
-import numpy as np # Manipolazione efficiente dei tensori numerici
+import numpy as np  # Manipolazione efficiente dei tensori numerici
 from fastapi import FastAPI, HTTPException, Request, Response, status
-from fastapi.responses import JSONResponse # Risposta HTTP specializzata per payload JSON personalizzati
+from fastapi.responses import (
+    JSONResponse,  # Risposta HTTP specializzata per payload JSON personalizzati
+)
 
-from common.model_integrity import ModelIntegrityError, verify_model_artifacts
-from common.normalization import normalize_zscore
 # Importazione delle configurazioni e degli schemi validati
 from app.config import settings
 from app.schemas import (
-    PredictionRequest,
-    PredictionResponse,
+    RISK_METADATA,
     HealthResponse,
     MetricsResponse,
-    RISK_METADATA,
+    PredictionRequest,
+    PredictionResponse,
 )
 from common import classify_glucose, mmol_to_mgdl
 from common.http_security import apply_security_headers, request_id_from_header
+from common.model_integrity import ModelIntegrityError, verify_model_artifacts
+from common.normalization import normalize_zscore
 
 # -----------------------------------------------------------------------------
 # CONFIGURAZIONE DEI LOG STRUTTURATI
