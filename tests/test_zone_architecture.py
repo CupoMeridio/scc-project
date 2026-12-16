@@ -23,10 +23,12 @@ from saas_app import auth as saas_auth
 from saas_app import db as saas_db
 from saas_app import iam_client, model_repo
 from saas_app.auth import reset_rate_limiters
+from saas_app.auth import revocation as auth_revocation
 from saas_app.config import SaasSettings, saas_settings
 from saas_app.main import create_app
 from saas_app.models import User
 from saas_app.seed import seed_database
+
 
 class _FakeRevocationRedis:
     def __init__(self) -> None:
@@ -186,7 +188,7 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
 ):
     """V1: verifica locale EdDSA senza IAM, revoca via Redis RO e provisioning 2-step pending/active."""
     fake_redis = _FakeRevocationRedis()
-    monkeypatch.setattr(saas_auth, "_get_revocation_redis", lambda readonly=True: fake_redis)
+    monkeypatch.setattr(auth_revocation, "_get_revocation_redis", lambda readonly=True: fake_redis)
 
     iam_app = create_app("iam")
     patient_app = create_app("patient")
@@ -596,6 +598,7 @@ def test_model_repo_keeps_versions_and_restores_previous(tmp_path, monkeypatch: 
 def test_backup_asymmetric_encryption_and_tamper_rejection(tmp_path):
     """V6: backup cifrato X25519+AES-256-GCM; chiave privata non necessaria per cifrare; manomissione fallisce."""
     from cryptography.exceptions import InvalidTag
+
     from saas_app.backup_crypto import generate_backup_keypair, open_file, seal_file
 
     priv_b64, pub_b64 = generate_backup_keypair()
@@ -627,6 +630,7 @@ def test_training_zone_splits_champion_eval_and_promotion_gate():
     """Training Zone: skip pulito se torch assente (V5); split post-trained_until, bootstrap CI ed eval ONNX."""
     pytest.importorskip("torch")
     import numpy as np
+
     from model.retrain_pipeline import (
         SplitTensors,
         TrainingRow,
@@ -833,10 +837,12 @@ def test_champion_rebuilt_from_onnx_matches_runtime():
     """Il fine-tuning parte dal Champion ricostruito dal suo ONNX: uscite identiche a ONNX Runtime."""
     pytest.importorskip("torch")
     pytest.importorskip("onnx")
+    from pathlib import Path
+
     import numpy as np
     import onnxruntime as ort
     import torch
-    from pathlib import Path
+
     from model.retrain_pipeline import load_champion_torch
 
     model_dir = Path(__file__).resolve().parent.parent / "model"
@@ -871,7 +877,11 @@ def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytes
     """Firma del modello fail-closed: senza chiave pubblica nessun servizio accetta il modello."""
     import shutil
 
-    from common.model_integrity import ModelIntegrityError, public_pem_from_private, verify_model_dir
+    from common.model_integrity import (
+        ModelIntegrityError,
+        public_pem_from_private,
+        verify_model_dir,
+    )
     from common.model_signing import sign_manifest_ed25519
 
     priv_pem, pub_pem = generate_ed25519_pair()
@@ -937,7 +947,11 @@ def test_champion_quality_check_and_reports(tmp_path, monkeypatch: pytest.Monkey
     """Qualità in servizio: alert oltre +20% di RMSE o -5 punti di accuratezza; report nel repository."""
     import datetime as dt
 
-    from model.quality_check import MIN_FORECASTS, ForecastOutcome, check_champion_quality
+    from model.quality_check import (
+        MIN_FORECASTS,
+        ForecastOutcome,
+        check_champion_quality,
+    )
 
     now = dt.datetime(2026, 12, 14, tzinfo=dt.timezone.utc)
     meta = {"model_version": "1.0.2", "test_metrics": {"test_rmse_mmol_l": 1.0, "test_risk_class_accuracy": 0.80}}
@@ -977,7 +991,7 @@ def test_identity_store_restart_refuses_sessions_until_revocations_reloaded(
     from saas_app import main as saas_main
 
     fake_redis = _FakeRevocationRedis()
-    monkeypatch.setattr(saas_auth, "_get_revocation_redis", lambda readonly=True: fake_redis)
+    monkeypatch.setattr(auth_revocation, "_get_revocation_redis", lambda readonly=True: fake_redis)
 
     with TestClient(create_app("iam")) as iam_tc:
         assert fake_redis.exists(saas_auth.REVOCATIONS_LOADED_KEY)   # scritto all'avvio dell'IAM
@@ -1013,6 +1027,7 @@ def test_postgres_connection_budget_fits_max_connections():
     sotto carico l'IAM e il servizio paziente esaurivano le connessioni ("too many clients").
     """
     import math
+
     import yaml
 
     from saas_app.config import SaasSettings

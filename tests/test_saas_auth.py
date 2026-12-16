@@ -450,14 +450,14 @@ def test_totp_required_for_staff_optional_for_patients(saas_env, monkeypatch):
     """TOTP: obbligatorio per medico e responsabile, codice monouso, login in due passi."""
     import pyotp
 
-    from saas_app import auth as saas_auth
+    from saas_app.auth import totp as auth_totp
     from saas_app.models import User
 
     monkeypatch.setattr(saas_settings, "TOTP_REQUIRED_ROLES", frozenset({"doctor", "manager"}))
     app, SessionLocal, _, _ = saas_env
     reset_rate_limiters()
     clock = {"now": 1_800_000_000.0}
-    monkeypatch.setattr(saas_auth.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(auth_totp.time, "time", lambda: clock["now"])
 
     def code_at(secret: str, offset_steps: int = 0) -> str:
         return pyotp.TOTP(secret).at(clock["now"] + offset_steps * 30)
