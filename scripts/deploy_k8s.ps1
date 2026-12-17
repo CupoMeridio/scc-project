@@ -602,13 +602,15 @@ foreach ($res in @(
     $state = ""
     for ($i = 0; $i -lt 30; $i++) {
         $state = kubectl get $res[0] $res[2] -n $res[1] -o jsonpath='{.status.state}' 2>$null
-        if ($state -in @("Valid", "Warning", "Invalid")) { break }
+        $message = kubectl get $res[0] $res[2] -n $res[1] -o jsonpath='{.status.message}' 2>$null
+        $warnings = @((($message -replace '^.*with warning\(s\): ', '') -split ';') |
+            ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+        $onlyMissingEndpoints = @($warnings | Where-Object { $_ -notlike "No endpoints found for service *" }).Count -eq 0
+        if ($state -in @("Valid", "Invalid")) { break }
+        # A Warning about routes not yet processed by the controller is transient: keep waiting.
+        if ($state -eq "Warning" -and $onlyMissingEndpoints) { break }
         Start-Sleep -Seconds 2
     }
-    $message = kubectl get $res[0] $res[2] -n $res[1] -o jsonpath='{.status.message}' 2>$null
-    $warnings = @((($message -replace '^.*with warning\(s\): ', '') -split ';') |
-        ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
-    $onlyMissingEndpoints = @($warnings | Where-Object { $_ -notlike "No endpoints found for service *" }).Count -eq 0
     if ($state -eq "Valid") { continue }
     if ($state -eq "Warning" -and $onlyMissingEndpoints) {
         Write-Host "    $($res[0]) $($res[1])/$($res[2]): applied, endpoints not ready yet (expected after the following rollout)."

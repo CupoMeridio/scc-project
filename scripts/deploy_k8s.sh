@@ -519,7 +519,11 @@ for res in "virtualserver $NS_DMZ diabetes-gateway" "virtualserverroute $NS_ID i
   state=""
   for _i in $(seq 1 30); do
     state="$(gateway_state "$1" "$2" "$3")"
-    [ "$state" = "Valid" ] || [ "$state" = "Warning" ] || [ "$state" = "Invalid" ] && break
+    case "$state" in
+      Valid | Invalid) break ;;
+      # A Warning about routes not yet processed by the controller is transient: keep waiting.
+      Warning) gateway_only_missing_endpoints "$1" "$2" "$3" && break ;;
+    esac
     sleep 2
   done
   if [ "$state" = "Valid" ]; then
