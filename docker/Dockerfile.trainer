@@ -1,7 +1,7 @@
 # FILE: docker/Dockerfile.trainer
-# RUOLO: Immagine isolata per la Training Zone (CronJob Champion/Challenger).
-#        Usa requirements-trainer.lock con --require-hashes contro dependency confusion (V6).
-#        Zero dataset nell'immagine: legge solo la vista pseudonimizzata PostgreSQL.
+# PURPOSE: Isolated image for the Training Zone (Champion/Challenger CronJob).
+#        It uses requirements-trainer.lock with --require-hashes against dependency confusion (V6).
+#        Zero datasets in the image: it reads only the pseudonymised PostgreSQL view.
 
 FROM python:3.14.11-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS builder
 WORKDIR /build
@@ -23,14 +23,14 @@ WORKDIR /app
 RUN addgroup --system --gid 10001 appgroup && \
     adduser --system --uid 10001 --ingroup appgroup --home /home/appuser appuser
 
-# pip non serve a runtime e porta con sé copie vulnerabili di msgpack, urllib3 e setuptools
-# (6 CVE HIGH da Docker Scout); apt-get upgrade applica le patch di sicurezza Debian
-# (es. OpenSSL) non ancora incluse nell'immagine base: vedi docker/Dockerfile.
-# RIMOZIONE DI apt, perl-base E tar: Docker Scout segnala in perl-base una CVE HIGH
-# (CVE-2026-148636) e in tar una MEDIUM (CVE-2025-45582) per cui Debian non ha ancora una
-# correzione. L'applicazione non li usa: restano solo perché Debian li considera essenziali.
-# Si tolgono dopo gli aggiornamenti, insieme ad apt che serve solo a installare pacchetti;
-# dentro il container in esecuzione non si possono più installare pacchetti Debian.
+# pip is not needed at runtime and brings vulnerable copies of msgpack, urllib3 and setuptools
+# (6 HIGH CVEs from Docker Scout); apt-get upgrade applies the Debian security patches
+# (e.g. OpenSSL) not yet included in the base image: see docker/Dockerfile.
+# REMOVAL OF apt, perl-base AND tar: Docker Scout reports a HIGH CVE in perl-base
+# (CVE-2026-148636) and a MEDIUM one in tar (CVE-2025-45582) for which Debian has no
+# fix yet. The application does not use them: they are there only because Debian marks them as essential.
+# They are removed after the upgrades, together with apt, which is needed only to install packages;
+# no Debian package can be installed inside the running container.
 RUN apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
     rm -rf /var/lib/apt/lists/* && \

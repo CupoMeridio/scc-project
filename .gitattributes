@@ -8,8 +8,8 @@
 *.yaml text eol=lf
 *.yml text eol=lf
 *.json text eol=lf
-# I lock con hash devono mantenere i terminatori LF: le continuazioni di riga '\'
-# e gli hash non devono essere alterati da un checkout su Windows.
+# Hash-pinned locks must keep LF line endings: the '\' line continuations
+# and the hashes must not be altered by a checkout on Windows.
 *.lock text eol=lf
 Dockerfile* text eol=lf
 Makefile text eol=lf

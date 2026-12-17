@@ -1,6 +1,6 @@
 # Runtime dependencies for production container serving (Python 3.14).
-# Questo file è la sorgente di requirements.lock, installato con --require-hashes.
-# Rigenerazione dentro python:3.14.11-slim:
+# This file is the source of requirements.lock, installed with --require-hashes.
+# Regeneration inside python:3.14.11-slim:
 #   pip-compile --generate-hashes --strip-extras --output-file=requirements.lock requirements.txt
 fastapi>=0.165.0
 uvicorn[standard]>=0.54.0

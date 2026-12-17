@@ -1,20 +1,20 @@
 # FILE: docker/Dockerfile.frontend
-# RUOLO: Immagine NGINX non-root per la Web UI (Login + 3 Dashboard HTML/CSS/JS).
+# PURPOSE: Non-root NGINX image for the Web UI (Login + 3 HTML/CSS/JS dashboards).
 
-# Base image fissata per digest (indice multi-arch): output di
+# Base image pinned by digest (multi-arch index): output of
 #   docker buildx imagetools inspect alpine:3.25
-# archiviato in evidence/audit_reports/base_images_digests.txt.
-# Prima la base era nginxinc/nginx-unprivileged:alpine-slim, ferma ad Alpine 3.24: le
-# correzioni di musl (CVE-2026-107891) e busybox (CVE-2026-140044) esistono solo in
-# Alpine 3.25, quindi il frontend parte da alpine:3.25 con il pacchetto nginx ufficiale
-# di Alpine e la stessa configurazione non-root (vedi frontend/nginx-main.conf).
+# archived in evidence/audit_reports/base_images_digests.txt.
+# The base is alpine:3.25 with Alpine's official nginx package and a non-root configuration
+# (see frontend/nginx-main.conf): the musl (CVE-2026-107891) and busybox (CVE-2026-140044)
+# fixes exist only from Alpine 3.25, and nginxinc/nginx-unprivileged:alpine-slim is still
+# based on Alpine 3.24.
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
-# PATCH DI SICUREZZA E NGINX: apk upgrade applica le correzioni pubblicate dopo il digest
-# fissato; con la cache Docker attiva il layer viene riusato, quindi per le patch nuove
-# serve `make build DOCKER_BUILD_FLAGS=--no-cache` (o un nuovo digest della base).
-# Il pacchetto crea il gruppo nginx (GID 101); l'utente del processo è "web" con UID 101,
-# lo stesso UID/GID usato dal Deployment (runAsUser/runAsGroup 101).
+# SECURITY PATCHES AND NGINX: apk upgrade applies the fixes published after the pinned
+# digest; with the Docker cache active the layer is reused, so new patches
+# need `make build DOCKER_BUILD_FLAGS=--no-cache` (or a new base digest).
+# The package creates the nginx group (GID 101); the process user is "web" with UID 101,
+# the same UID/GID used by the Deployment (runAsUser/runAsGroup 101).
 RUN apk upgrade --no-cache && \
     apk add --no-cache nginx && \
     adduser -S -D -H -u 101 -G nginx -s /sbin/nologin web && \
@@ -36,6 +36,6 @@ COPY --chown=101:101 frontend/vendor/ /usr/share/nginx/html/vendor/
 USER 101:101
 EXPOSE 8080
 STOPSIGNAL SIGQUIT
-# -e: il log degli errori va su stderr fin dall'avvio, prima di leggere la configurazione
-# (il percorso predefinito del pacchetto non è scrivibile con filesystem in sola lettura).
+# -e: the error log goes to stderr from startup, before the configuration is read
+# (the package's default path is not writable with a read-only filesystem).
 CMD ["nginx", "-e", "/dev/stderr", "-g", "daemon off;"]

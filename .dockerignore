@@ -17,7 +17,7 @@ pip-delete-this-directory.txt
 scripts/
 k8s/
 tests/
-# Il dataset non entra nell'immagine, viene montato come volume sul Job di seed.
+# The dataset does not enter the image, it is mounted as a volume on the seed Job.
 Diabetes/
 model/*.pt
 .pytest_cache/
