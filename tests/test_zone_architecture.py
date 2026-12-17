@@ -1,7 +1,7 @@
 """
 FILE: tests/test_zone_architecture.py
-RUOLO: Test delle zone isolate (V1 EdDSA/Redis revoca/2-step provisioning),
-       Model Repository fail-closed e Training Zone (con importorskip torch per V5).
+PURPOSE: Tests of the isolated zones (V1 EdDSA/Redis revocation/2-step provisioning),
+       fail-closed Model Repository and Training Zone (with importorskip torch for V5).
 """
 
 import base64
@@ -113,7 +113,7 @@ def isolated_db(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_service_mode_router_isolation(isolated_db):
-    """Ogni Deployment SaaS espone SOLO i router della propria zona (V1)."""
+    """Each SaaS Deployment exposes ONLY the routers of its own zone (V1)."""
     iam_app = create_app("iam")
     with TestClient(iam_app) as tc:
         assert tc.get("/api/auth/me").status_code == 401
@@ -125,7 +125,7 @@ def test_service_mode_router_isolation(isolated_db):
         assert tc.get("/api/manager/dashboard").status_code == 404
         assert tc.post("/api/cgm/ingest", json={}).status_code == 404
 
-    # Servizio paziente e servizio medico: ognuno espone solo le proprie route.
+    # Patient service and doctor service: each one exposes only its own routes.
     with TestClient(create_app("patient")) as tc:
         assert tc.post("/api/auth/login", json={}).status_code == 404
         assert tc.get("/api/patient/summary").status_code == 401
@@ -160,7 +160,7 @@ def test_service_mode_router_isolation(isolated_db):
     cfg.JWT_PUBLIC_KEY_PEM = ""
     cfg.validate_security_secrets(require_jwt=False)
 
-    # Manager, paziente e medico in produzione non devono richiedere chiave privata JWT né IAM per verify.
+    # Manager, patient and doctor in production must not require the JWT private key nor the IAM to verify.
     priv_pem, pub_pem = generate_ed25519_pair()
     mgr_cfg = SaasSettings()
     mgr_cfg.SAAS_ENV = "production"
@@ -170,14 +170,14 @@ def test_service_mode_router_isolation(isolated_db):
     mgr_cfg.IAM_PROVISION_TOKEN = ""
     mgr_cfg.validate_security_secrets(require_jwt=True)
 
-    # IAM in produzione richiede chiave privata e token provisioning.
+    # The IAM in production requires the private key and the provisioning token.
     iam_cfg = SaasSettings()
     iam_cfg.SAAS_ENV = "production"
     iam_cfg.SERVICE_MODE = "iam"
     iam_cfg.JWT_PRIVATE_KEY_PEM = priv_pem
     iam_cfg.JWT_PUBLIC_KEY_PEM = pub_pem
     iam_cfg.IAM_PROVISION_TOKEN = "x" * 32
-    # ...e la chiave AES-256 dei segreti TOTP.
+    # ...and the AES-256 key of the TOTP secrets.
     iam_cfg.TOTP_ENCRYPTION_KEY = ""
     with pytest.raises(RuntimeError, match="TOTP_ENCRYPTION_KEY"):
         iam_cfg.validate_security_secrets(require_jwt=True)
@@ -188,7 +188,7 @@ def test_service_mode_router_isolation(isolated_db):
 def test_eddsa_local_verification_revocation_and_2step_provisioning(
     isolated_db, monkeypatch: pytest.MonkeyPatch
 ):
-    """V1: verifica locale EdDSA senza IAM, revoca via Redis RO e provisioning 2-step pending/active."""
+    """V1: local EdDSA verification without the IAM, revocation through read-only Redis and 2-step pending/active provisioning."""
     fake_redis = _FakeRevocationRedis()
     monkeypatch.setattr(auth_revocation, "_get_revocation_redis", lambda readonly=True: fake_redis)
 
@@ -198,7 +198,7 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
     manager_app = create_app("manager")
 
     with TestClient(iam_app) as iam_tc:
-        # 1. Endpoint provisioning protetto da X-Provision-Token (401) e blocco header proxy (403).
+        # 1. Provisioning endpoint protected by X-Provision-Token (401) and proxy header block (403).
         assert (
             iam_tc.post(
                 "/api/auth/internal/patients/provision",
@@ -215,7 +215,7 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
             == 403
         )
 
-        # Login medico + login manager + login paziente con must_change_password=True
+        # Doctor login + manager login + patient login with must_change_password=True
         doc_login = iam_tc.post(
             "/api/auth/login",
             json={"username": "dr.rossi", "password": "TestDoctor-2026!"},
@@ -238,21 +238,21 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
         pat_cookie = pat_login.cookies.get(saas_settings.COOKIE_NAME)
         assert doc_cookie and mgr_cookie and pat_cookie
 
-        # 2. Simulazione "IAM spento": rimuoviamo chiave privata e blocchiamo URL IAM.
-        # I servizi paziente, medico e manager devono continuare a servire token EdDSA validi e imporre mcp=True!
+        # 2. "IAM down" simulation: the private key is removed and the IAM URL is blocked.
+        # The patient, doctor and manager services must keep serving valid EdDSA tokens and enforce mcp=True!
         saved_priv_pem = saas_settings.JWT_PRIVATE_KEY_PEM
         monkeypatch.setattr(saas_settings, "JWT_PRIVATE_KEY_PEM", "")
         monkeypatch.setattr(saas_settings, "IAM_INTERNAL_URL", "http://unreachable-iam")
 
         with TestClient(patient_app) as pat_tc, TestClient(doctor_app) as clin_tc, TestClient(manager_app) as mgr_tc:
             monkeypatch.setattr(saas_settings, "SERVICE_MODE", "patient")
-            # Paziente con mcp=True viene bloccato localmente con 403 senza chiamare IAM
+            # A patient with mcp=True is blocked locally with 403 without calling the IAM
             pat_tc.cookies.set(saas_settings.COOKIE_NAME, pat_cookie)
             blocked_pat = pat_tc.get("/api/patient/summary")
             assert blocked_pat.status_code == 403
             assert blocked_pat.json()["detail"]["code"] == "PASSWORD_CHANGE_REQUIRED"
 
-            # Medico accede a /api/doctor/patients anche con IAM irraggiungibile
+            # The doctor reaches /api/doctor/patients even with the IAM unreachable
             monkeypatch.setattr(saas_settings, "SERVICE_MODE", "doctor")
             clin_tc.cookies.set(saas_settings.COOKIE_NAME, doc_cookie)
             patients_res = clin_tc.get("/api/doctor/patients")
@@ -260,7 +260,7 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
             assert len(patients_res.json()) >= 1
             assert patients_res.json()[0]["full_name"]
 
-            # Manager accede alle viste aggregate (stesso percorso unico di produzione, V5)
+            # The manager reaches the aggregate views (same single path as production, V5)
             monkeypatch.setattr(saas_settings, "SERVICE_MODE", "manager")
             mgr_tc.cookies.set(saas_settings.COOKIE_NAME, mgr_cookie)
             from saas_app.services import manager_service
@@ -269,7 +269,7 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
             assert dash_res.status_code == 200
             assert dash_res.json()["total_patients"] >= 1
 
-        # 3. Collega il solo servizio medico all'IAM per testare provisioning 2-step pending -> active
+        # 3. Only the doctor service is connected to the IAM to test 2-step pending -> active provisioning
         class _IamTestClientProxy:
             def post(self, path, json=None, headers=None):
                 rel = path.replace("http://diabetes-iam-service", "")
@@ -286,7 +286,7 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
                 json={
                     "patient_code": "888",
                     "username": "patient_888",
-                    "full_name": "Paziente Otto",
+                    "full_name": "Patient Eight",
                     "email": "p888@example.test",
                     "consent_confirmed": True,
                 },
@@ -295,20 +295,20 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
             temp_pw = reg_res.json()["temporary_password"]
             assert reg_res.json()["patient_code"] == "888"
 
-            # Collisione su patient_code -> il profilo clinico fallisce, ma l'account IAM resta `pending` (non loggabile)
+            # Collision on patient_code -> the clinical profile fails, but the IAM account stays `pending` (cannot log in)
             dup_res = clin_tc.post(
                 "/api/doctor/patients",
                 json={
                     "patient_code": "888",
                     "username": "patient_888_dup",
-                    "full_name": "Paziente Duplicato",
+                    "full_name": "Duplicate Patient",
                     "email": "p888_dup@example.test",
                     "consent_confirmed": True,
                 },
             )
             assert dup_res.status_code == 409
 
-        # Ripristiniamo la chiave privata su IAM per testare login nuovo paziente e logout/revoca
+        # The private key is restored on the IAM to test new patient login and logout/revocation
         monkeypatch.setattr(saas_settings, "JWT_PRIVATE_KEY_PEM", saved_priv_pem)
         assert iam_tc.post(
             "/api/auth/login",
@@ -319,7 +319,7 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
             dup_u = s.execute(select(User).where(User.username == "patient_888_dup")).scalar_one()
             assert dup_u.status == "pending"
 
-        # Logout pubblica JTI su Redis -> il servizio medico vede immediatamente il token revocato
+        # Logout publishes the JTI on Redis -> the doctor service sees the revoked token immediately
         iam_tc.cookies.clear()
         iam_tc.cookies.set(saas_settings.COOKIE_NAME, doc_cookie)
         assert iam_tc.post("/api/auth/logout").status_code == 200
@@ -335,8 +335,8 @@ REPO_TOKEN = "r" * 40
 
 
 def _publish_payload(metadata, onnx_bytes: bytes, include_baseline_data: bool = True) -> dict:
-    """Corpo di PUT /models/publish: manifest (dict o byte) e pesi in base64; i pesi esterni
-    facoltativi della baseline si aggiungono se esistono (l'esportazione attuale li tiene in model.onnx)."""
+    """Body of PUT /models/publish: manifest (dict or bytes) and weights in base64; the optional external
+    weights of the baseline are added if they exist (the export keeps them in model.onnx)."""
     meta_bytes = metadata if isinstance(metadata, bytes) else json.dumps(metadata).encode("utf-8")
     payload = {
         "metadata_b64": base64.b64encode(meta_bytes).decode("ascii"),
@@ -350,7 +350,7 @@ def _publish_payload(metadata, onnx_bytes: bytes, include_baseline_data: bool = 
 
 @pytest.fixture()
 def model_repo_env(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """Model Repository su una cartella temporanea con la baseline del repository e chiavi di firma nuove."""
+    """Model Repository on a temporary folder with the repository baseline and new signing keys."""
     priv_pem, pub_pem = generate_ed25519_pair()
     storage_dir = tmp_path / "repo_storage"
     monkeypatch.setattr(model_repo_config, "MODEL_REPO_DIR", storage_dir)
@@ -362,7 +362,7 @@ def model_repo_env(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: pytest.MonkeyPatch, model_repo_env):
-    """V4: Model Repository verifica SHA-256 + Ed25519; ML è fail-closed se non firmato o alterato."""
+    """V4: the Model Repository verifies SHA-256 + Ed25519; ML is fail-closed if unsigned or tampered with."""
     from common.model_signing import sign_manifest_ed25519
 
     priv_pem, pub_pem = model_repo_env.priv_pem, model_repo_env.pub_pem
@@ -384,7 +384,7 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
         )
         assert bad_auth.status_code == 401
 
-        # Manifesto NON firmato respinto quando MODEL_SIGNING_PUBLIC_KEY_PEM è attiva -> 422
+        # Manifest NOT signed rejected when MODEL_SIGNING_PUBLIC_KEY_PEM is active -> 422
         unsigned_meta = json.loads(meta_bytes.decode("utf-8"))
         unsigned_meta["model_version"] = "2.0.0-unsigned"
         unsigned_res = repo_tc.put(
@@ -392,7 +392,7 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
         )
         assert unsigned_res.status_code == 422
 
-        # Checksum alterato respinto -> 422
+        # Tampered checksum rejected -> 422
         signed_meta = json.loads(meta_bytes.decode("utf-8"))
         signed_meta["model_version"] = "2.0.0-challenger"
         signed_meta["manifest_signature"] = sign_manifest_ed25519(signed_meta, priv_pem)
@@ -401,17 +401,17 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
         )
         assert tampered.status_code == 422
 
-        # Pubblicazione valida e firmata
+        # Valid, signed publication
         pub_ok = repo_tc.put(
             "/models/publish", headers={"X-Repo-Token": REPO_TOKEN}, json=_publish_payload(signed_meta, onnx_bytes)
         )
         assert pub_ok.status_code == 200
-        # Pubblicata ma non in servizio finché l'amministratore non la promuove.
+        # Published but not in service until the administrator promotes it.
         assert repo_tc.get("/ready").json()["model_version"] != "2.0.0-challenger"
-        # Manifest senza esito del gate: fail-closed, serve la promozione forzata con motivazione.
+        # Manifest without a gate outcome: fail-closed, it needs a forced promotion with a reason.
         with pytest.raises(model_repo.RepositoryError):
             model_repo.promote("2.0.0-challenger")
-        assert model_repo.promote("2.0.0-challenger", force=True, reason="test di sincronizzazione ML")[1] == "2.0.0-challenger"
+        assert model_repo.promote("2.0.0-challenger", force=True, reason="ML synchronisation test")[1] == "2.0.0-challenger"
         assert repo_tc.get("/ready").json()["model_version"] == "2.0.0-challenger"
 
         orig_model_path = ml_settings.MODEL_PATH
@@ -434,7 +434,7 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
         assert ml_main.initialize_model_state() is False
         assert ml_main.onnx_session is None
 
-        # Con chiave pubblica errata, la verifica Ed25519 fallisce e /ready risponde 503
+        # With a wrong public key the Ed25519 verification fails and /ready answers 503
         _, wrong_pub = generate_ed25519_pair()
 
         def _repo_urlopen(req, timeout=5.0, context=None):
@@ -450,7 +450,7 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
         with TestClient(ml_main.app) as ml_tc:
             assert ml_tc.get("/ready").status_code == 503
 
-        # Con chiave pubblica corretta, il pod scarica, verifica SHA-256 + Ed25519 e parte
+        # With the right public key the pod downloads, verifies SHA-256 + Ed25519 and starts
         monkeypatch.setattr(ml_settings, "MODEL_SIGNING_PUBLIC_KEY_PEM", pub_pem)
         assert ml_main.initialize_model_state() is True
         assert ml_main.onnx_session is not None
@@ -466,7 +466,7 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
 def _signed_bundle(
     priv_pem: str, version: str, onnx_bytes: bytes, base_meta: dict, gate_passed: bool | None = True
 ) -> dict:
-    """Bundle di pubblicazione firmato per una versione con pesi arbitrari (solo test del repository)."""
+    """Signed publication bundle for a version with arbitrary weights (repository tests only)."""
     from common.model_signing import sign_manifest_ed25519
 
     meta = dict(base_meta)
@@ -482,7 +482,7 @@ def _signed_bundle(
 
 
 def test_model_repo_keeps_versions_and_restores_previous(monkeypatch: pytest.MonkeyPatch, capsys, model_repo_env):
-    """Punto 8: versioni immutabili, puntatore attivo, rollback verificato, conservazione limitata."""
+    """Point 8: immutable versions, active pointer, verified rollback, limited retention."""
     from common.model_signing import sign_manifest_ed25519
 
     priv_pem, storage_dir = model_repo_env.priv_pem, model_repo_env.storage_dir
@@ -494,14 +494,14 @@ def test_model_repo_keeps_versions_and_restores_previous(monkeypatch: pytest.Mon
     with TestClient(model_repo.app) as tc:
         assert tc.get("/models/versions").json()["active_version"] == "1.0.0"
 
-        # Il deploy rifirma la baseline: stessi pesi, solo il manifest cambia; la versione attiva resta.
+        # The deploy re-signs the baseline: same weights, only the manifest changes; the active version stays.
         signed_base = dict(base_meta)
         signed_base["manifest_signature"] = sign_manifest_ed25519(signed_base, priv_pem)
         resign = tc.put("/models/publish", headers=headers,
                         json=_publish_payload(signed_base, (repo_root / "model.onnx").read_bytes()))
         assert resign.status_code == 200 and resign.json()["status"] == "resigned"
 
-        # Pubblicazione di 1.0.1: resta in attesa, la versione in servizio non cambia.
+        # Publication of 1.0.1: it stays pending, the version in service does not change.
         pub = tc.put("/models/publish", headers=headers,
                      json=_signed_bundle(priv_pem, "1.0.1", b"weights-101", base_meta))
         assert pub.status_code == 200 and pub.json()["active_version"] == "1.0.0"
@@ -509,8 +509,8 @@ def test_model_repo_keeps_versions_and_restores_previous(monkeypatch: pytest.Mon
         listed = {v["model_version"]: v for v in tc.get("/models/versions").json()["versions"]}
         assert listed["1.0.1"]["pending"] and not listed["1.0.1"]["active"]
 
-        # Promozione dell'amministratore (default: la più recente): 1.0.1 entra in servizio,
-        # 1.0.0 resta conservata e scaricabile per versione.
+        # Administrator promotion (default: the most recent): 1.0.1 goes into service,
+        # 1.0.0 stays stored and downloadable by version.
         assert model_repo.main(["promote"]) == 0
         assert "1.0.0 -> 1.0.1" in capsys.readouterr().out
         manifest = tc.get("/models/current/manifest").json()
@@ -521,9 +521,9 @@ def test_model_repo_keeps_versions_and_restores_previous(monkeypatch: pytest.Mon
         listed = {v["model_version"]: v for v in tc.get("/models/versions").json()["versions"]}
         assert set(listed) == {"1.0.0", "1.0.1"} and listed["1.0.1"]["active"] and listed["1.0.0"]["signed"]
         assert not listed["1.0.1"]["pending"]
-        assert model_repo.main(["promote"]) == 1  # già in servizio
+        assert model_repo.main(["promote"]) == 1  # already in service
 
-        # Le versioni pubblicate sono immutabili; i nomi non possono uscire dalla directory.
+        # Published versions are immutable; names cannot leave the directory.
         conflict = tc.put("/models/publish", headers=headers,
                           json=_signed_bundle(priv_pem, "1.0.1", b"other-weights", base_meta))
         assert conflict.status_code == 409
@@ -532,30 +532,30 @@ def test_model_repo_keeps_versions_and_restores_previous(monkeypatch: pytest.Mon
         assert tc.get("/models/versions/..%2F..%2Fetc/model.onnx").status_code == 404
         assert tc.get("/models/versions/9.9.9/model.onnx").status_code == 404
 
-        # Rollback dalla CLI dell'operatore: torna alla versione precedente.
+        # Rollback from the operator CLI: back to the previous version.
         assert model_repo.main(["rollback"]) == 0
         assert "1.0.1 -> 1.0.0" in capsys.readouterr().out
         manifest = tc.get("/models/current/manifest").json()
         assert manifest["model_version"] == "1.0.0"
-        assert manifest["latest_version"] == "1.0.1"  # il retraining numererà da qui (1.0.2)
-        assert model_repo.main(["rollback", "--to", "1.0.0"]) == 1  # già attiva
+        assert manifest["latest_version"] == "1.0.1"  # retraining will number from here (1.0.2)
+        assert model_repo.main(["rollback", "--to", "1.0.0"]) == 1  # already active
 
-        # Una versione alterata sul PVC non torna in servizio.
+        # A version tampered with on the PVC does not go back into service.
         (storage_dir / "versions" / "1.0.1" / "model.onnx").write_bytes(b"tampered")
         assert model_repo.main(["rollback", "--to", "1.0.1"]) == 1
         assert "cannot be activated" in capsys.readouterr().err
         assert model_repo.main(["promote", "--to", "1.0.1"]) == 1
         assert model_repo.active_version() == "1.0.0"
 
-        # Gate non superato: pubblicata e in attesa, ma promuovibile solo con --force e motivazione.
+        # Gate not passed: published and pending, but it can be promoted only with --force and a reason.
         assert tc.put("/models/publish", headers=headers,
                       json=_signed_bundle(priv_pem, "1.0.2", b"w-102", base_meta, gate_passed=False)).status_code == 200
         listed = {v["model_version"]: v for v in tc.get("/models/versions").json()["versions"]}
         assert listed["1.0.2"]["pending"] and listed["1.0.2"]["gate"] == "failed"
         assert model_repo.main(["promote"]) == 1
         assert "did not pass the Champion/Challenger gate" in capsys.readouterr().err
-        assert model_repo.main(["promote", "--force"]) == 1  # motivazione obbligatoria
-        assert model_repo.main(["promote", "--force", "--reason", "ipoglicemie riconosciute 26% -> 44%"]) == 0
+        assert model_repo.main(["promote", "--force"]) == 1  # reason mandatory
+        assert model_repo.main(["promote", "--force", "--reason", "hypoglycemia detected 26% -> 44%"]) == 0
         assert model_repo.active_version() == "1.0.2"
         forced = [e for e in model_repo.read_history() if e.get("action") == "promote"][-1]
         assert forced["forced"] is True and forced["gate"] == "failed" and "44%" in forced["reason"]
@@ -563,7 +563,7 @@ def test_model_repo_keeps_versions_and_restores_previous(monkeypatch: pytest.Mon
         assert '"passed": false' in capsys.readouterr().out
         assert model_repo.main(["rollback"]) == 0
 
-        # L'esito del gate è firmato: cambiarlo sul PVC invalida la versione.
+        # The gate outcome is signed: changing it on the PVC invalidates the version.
         meta_102 = storage_dir / "versions" / "1.0.2" / "model_metadata.json"
         tampered_meta = json.loads(meta_102.read_text(encoding="utf-8"))
         tampered_meta["promotion_gate"]["passed"] = True
@@ -571,8 +571,8 @@ def test_model_repo_keeps_versions_and_restores_previous(monkeypatch: pytest.Mon
         assert model_repo.main(["promote", "--to", "1.0.2"]) == 1
         assert "cannot be activated" in capsys.readouterr().err
 
-        # Conservazione: al massimo 3 versioni; attiva, precedente, baseline e la più recente
-        # (in attesa di promozione) non si rimuovono.
+        # Retention: at most 3 versions; active, previous, baseline and the most recent one
+        # (awaiting promotion) are not removed.
         for v in ("1.0.3", "1.0.4", "1.0.5"):
             assert tc.put("/models/publish", headers=headers,
                           json=_signed_bundle(priv_pem, v, f"w-{v}".encode(), base_meta)).status_code == 200
@@ -584,7 +584,7 @@ def test_model_repo_keeps_versions_and_restores_previous(monkeypatch: pytest.Mon
 
 
 def test_backup_asymmetric_encryption_and_tamper_rejection(tmp_path):
-    """V6: backup cifrato X25519+AES-256-GCM; chiave privata non necessaria per cifrare; manomissione fallisce."""
+    """V6: X25519+AES-256-GCM encrypted backup; private key not needed to encrypt; tampering fails."""
     from cryptography.exceptions import InvalidTag
 
     from saas_app.backup_crypto import generate_backup_keypair, open_file, seal_file
@@ -600,12 +600,12 @@ def test_backup_asymmetric_encryption_and_tamper_rejection(tmp_path):
     open_file(sealed, restored, priv_b64)
     assert restored.read_bytes() == payload
 
-    # Chiave privata errata rifiutata
+    # Wrong private key rejected
     wrong_priv, _ = generate_backup_keypair()
     with pytest.raises(InvalidTag):
         open_file(sealed, tmp_path / "bad.dump", wrong_priv)
 
-    # Manomissione di 1 byte nel payload cifrato rifiutata
+    # 1-byte tampering of the encrypted payload rejected
     corrupted = bytearray(sealed.read_bytes())
     corrupted[len(corrupted) // 2] ^= 0xFF
     bad_enc = tmp_path / "tampered.dump.enc"
@@ -615,7 +615,7 @@ def test_backup_asymmetric_encryption_and_tamper_rejection(tmp_path):
 
 
 def test_training_zone_splits_champion_eval_and_promotion_gate():
-    """Training Zone: skip pulito se torch assente (V5); split post-trained_until, bootstrap CI ed eval ONNX."""
+    """Training Zone: clean skip if torch is missing (V5); post-trained_until split, bootstrap CI and ONNX eval."""
     pytest.importorskip("torch")
     import numpy as np
 
@@ -661,11 +661,11 @@ def test_training_zone_splits_champion_eval_and_promotion_gate():
     assert should_promote_challenger(1.100, 0.70, 1.098, 0.75) is False
     assert should_promote_challenger(1.100, 0.70, 1.050, 0.65) is False
 
-    # Bootstrap CI: Challenger identico o rumoroso non promosso; chiaramente migliore promosso
+    # Bootstrap CI: an identical or noisy Challenger is not promoted; a clearly better one is
     rng = np.random.default_rng(7)
     g_true = np.full(120, 6.5, dtype=np.float32)
     target_cls = np.full(120, 4, dtype=np.int64)
-    # 40 ipoglicemie vere (2,0 mmol/L, classe 1), per il controllo sulle ipoglicemie.
+    # 40 true hypoglycemia windows (2.0 mmol/L, class 1), for the hypoglycemia check.
     g_true[:40] = 2.0
     target_cls[:40] = 1
     champ_pred = g_true + rng.normal(0.0, 1.1, size=120).astype(np.float32)
@@ -681,13 +681,13 @@ def test_training_zone_splits_champion_eval_and_promotion_gate():
     assert ci_good["rmse_gain_ci_lo"] >= 0.005
     assert ci_good["hypo_windows"] == 40
 
-    # Migliore in media ma cieco sulle ipoglicemie (le prevede tutte a 4,5): non pubblicato.
+    # Better on average but blind to hypoglycemia (it predicts all of them at 4.5): not published.
     hypo_blind = better_chal.copy()
     hypo_blind[:40] = 4.5
     ok_blind, ci_blind = bootstrap_promotion_decision(g_true, champ_pred, hypo_blind, target_cls)
     assert ok_blind is False
     assert ci_blind["hypo_sensitivity_challenger"] == 0.0
-    # Senza abbastanza ipoglicemie nel test il controllo non è valutabile: fail-closed.
+    # Without enough hypoglycemia windows in the test the check cannot be assessed: fail-closed.
     ok_few, _ = bootstrap_promotion_decision(g_true[40:], champ_pred[40:], better_chal[40:], target_cls[40:])
     assert ok_few is False
 
@@ -727,7 +727,7 @@ def _resolve_ingress_routes(policies, virtualservers, vsrs):
         names = []
         for ref in refs or []:
             key = (ref.get("namespace", owner_ns), ref["name"])
-            assert key in policies, f"Policy {key} referenziata ma non definita"
+            assert key in policies, f"Policy {key} referenced but not defined"
             names.append(key)
         return names
 
@@ -736,11 +736,11 @@ def _resolve_ingress_routes(policies, virtualservers, vsrs):
         if "route" in route:
             ns, _, name = route["route"].partition("/")
             vsr = vsrs.get((ns, name))
-            assert vsr is not None, f"VirtualServerRoute {route['route']} mancante"
+            assert vsr is not None, f"VirtualServerRoute {route['route']} missing"
             assert vsr["spec"]["host"] == vs["spec"]["host"]
             upstreams = {u["name"]: u for u in vsr["spec"]["upstreams"]}
             for sub in vsr["spec"]["subroutes"]:
-                assert sub["path"].startswith(route["path"]), f"{sub['path']} fuori da {route['path']}"
+                assert sub["path"].startswith(route["path"]), f"{sub['path']} outside {route['path']}"
                 assert upstreams[sub["action"]["pass"]]["tls"]["enable"] is True
                 routes[sub["path"]] = resolved(ns, sub.get("policies"))
         else:
@@ -749,22 +749,22 @@ def _resolve_ingress_routes(policies, virtualservers, vsrs):
 
 
 def test_ingress_routes_each_role_through_iam_verification():
-    """Punto 11: gateway F5 — ogni servizio di ruolo passa dalla verifica IAM (externalAuth Policy);
-    login, auth, health, ready, ingestione e frontend no. /predict e /metrics non esposti.
-    VirtualServer e Policy nella dmz; le route verso identity e app sono delegate a
-    VirtualServerRoute nei rispettivi namespace."""
+    """Point 11: F5 gateway — each role service goes through the IAM check (externalAuth Policy);
+    login, auth, health, ready, ingestion and frontend do not. /predict and /metrics are not exposed.
+    VirtualServer and Policies in the dmz; the routes towards identity and app are delegated to
+    VirtualServerRoutes in their namespaces."""
     docs, policies, virtualservers, vsrs = _load_ingress_resources()
-    assert not [d for d in docs if d.get("kind") == "Ingress"], "nessun Ingress community deve essere presente"
-    assert len(virtualservers) == 1, "esattamente un VirtualServer"
+    assert not [d for d in docs if d.get("kind") == "Ingress"], "no community Ingress must be present"
+    assert len(virtualservers) == 1, "exactly one VirtualServer"
     vs = virtualservers[0]
     vs_ns = vs["metadata"]["namespace"]
     assert vs_ns == "dmz"
-    assert {ns for ns, _ in policies} == {"dmz"}, "le Policy del gateway stanno nella dmz"
+    assert {ns for ns, _ in policies} == {"dmz"}, "the gateway Policies live in the dmz"
 
-    # Nessuna annotazione legacy o snippet
+    # No annotations or snippets
     for res in [vs, *policies.values(), *vsrs.values()]:
         ann = res["metadata"].get("annotations", {})
-        assert not any("snippet" in k.lower() for k in ann), f"nessuno snippet in {res['metadata']['name']}"
+        assert not any("snippet" in k.lower() for k in ann), f"no snippet in {res['metadata']['name']}"
 
     # TLS redirect 308 + secret diabetes-tls-cert, ingressClassName nginx (F5 IngressClass)
     tls = vs["spec"].get("tls", {})
@@ -773,39 +773,39 @@ def test_ingress_routes_each_role_through_iam_verification():
     assert tls.get("redirect", {}).get("code") == 308
     assert vs["spec"].get("ingressClassName") == "nginx"
 
-    # Route effettive: quelle del VirtualServer più le subroute delle VirtualServerRoute delegate.
+    # Effective routes: those of the VirtualServer plus the subroutes of the delegated VirtualServerRoutes.
     vs, routes = _resolve_ingress_routes(policies, virtualservers, vsrs)
 
     for forbidden in ("/predict", "/metrics"):
-        assert not any(p.lstrip("=").startswith(forbidden) for p in routes), f"{forbidden} non deve essere esposto"
+        assert not any(p.lstrip("=").startswith(forbidden) for p in routes), f"{forbidden} must not be exposed"
 
-    # Ruoli protetti: patient/doctor/manager devono avere externalAuth Policy verso l'IAM (identity)
+    # Protected roles: patient/doctor/manager must have the externalAuth Policy towards the IAM (identity)
     for role in ("patient", "doctor", "manager"):
         route_path = f"/api/{role}"
-        assert route_path in routes, f"route {route_path} mancante"
+        assert route_path in routes, f"route {route_path} missing"
         refs = routes[route_path]
         auth = ("dmz", f"{role}-auth")
-        assert auth in refs, f"Policy {auth} non referenziata in {route_path}"
+        assert auth in refs, f"Policy {auth} not referenced in {route_path}"
         ext_auth = policies[auth]["spec"].get("externalAuth", {})
         assert ext_auth.get("authURI") == f"/api/auth/verify?role={role}"
         assert ext_auth.get("authServiceName") == "identity/diabetes-iam-service"
         assert ext_auth.get("authServicePorts") == [443]
         assert ext_auth.get("sslEnabled") is True
-        assert ("dmz", "api-rate-limit") in refs, f"api-rate-limit non referenziata in {route_path}"
-        assert ("dmz", "api-conn-limit") in refs, f"api-conn-limit non referenziata in {route_path}"
+        assert ("dmz", "api-rate-limit") in refs, f"api-rate-limit not referenced in {route_path}"
+        assert ("dmz", "api-conn-limit") in refs, f"api-conn-limit not referenced in {route_path}"
 
-    # Route senza verifica del ruolo al gateway: login, auth, health, ready, ingestione dei
-    # dispositivi (chiave verificata dal servizio) e frontend.
+    # Routes without role check at the gateway: login, auth, health, ready, device
+    # ingestion (key verified by the service) and frontend.
     no_auth_routes = ["/api/auth/login", "/api/health", "/api/ready", "/api/auth", "=/api/cgm/ingest", "/"]
     for route_path in no_auth_routes:
-        assert route_path in routes, f"route {route_path} mancante"
+        assert route_path in routes, f"route {route_path} missing"
         for key in routes[route_path]:
-            assert "externalAuth" not in policies[key]["spec"], f"externalAuth non atteso su {route_path}"
+            assert "externalAuth" not in policies[key]["spec"], f"externalAuth not expected on {route_path}"
     assert ("dmz", "login-rate-limit") in routes["/api/auth/login"]
     assert ("dmz", "login-conn-limit") in routes["/api/auth/login"]
     assert ("dmz", "api-rate-limit") in routes["=/api/cgm/ingest"]
 
-    # Verifica Policy rateLimit: API 10r/s burst 50, login 20r/m burst 20, frontend 20r/s burst 100
+    # rateLimit Policy check: API 10r/s burst 50, login 20r/m burst 20, frontend 20r/s burst 100
     policies = {name: d for (_, name), d in policies.items()}
     api_rl = policies.get("api-rate-limit", {}).get("spec", {}).get("rateLimit", {})
     assert api_rl.get("rate") == "10r/s"
@@ -822,7 +822,7 @@ def test_ingress_routes_each_role_through_iam_verification():
     assert frontend_rl.get("burst") == 100
     assert frontend_rl.get("rejectCode") == 429
 
-    # Verifica Policy connectionLimit: API 20, login 5
+    # connectionLimit Policy check: API 20, login 5
     api_cl = policies.get("api-conn-limit", {}).get("spec", {}).get("connectionLimit", {})
     assert api_cl.get("connections") == 20
     assert api_cl.get("rejectCode") == 429
@@ -833,7 +833,7 @@ def test_ingress_routes_each_role_through_iam_verification():
 
 
 def test_champion_rebuilt_from_onnx_matches_runtime():
-    """Il fine-tuning parte dal Champion ricostruito dal suo ONNX: uscite identiche a ONNX Runtime."""
+    """Fine-tuning starts from the Champion rebuilt from its ONNX: outputs identical to ONNX Runtime."""
     pytest.importorskip("torch")
     pytest.importorskip("onnx")
     from pathlib import Path
@@ -858,7 +858,7 @@ def test_champion_rebuilt_from_onnx_matches_runtime():
 
 
 def test_seed_replay_timestamps_are_continuous_except_sensor_gaps():
-    """Seed: una lettura ogni 5 min fino a now; un buco del CSV diventa un buco nel tempo."""
+    """Seed: one reading every 5 min up to now; a gap in the CSV becomes a gap in time."""
     from saas_app.seed import replay_timestamps
 
     def row(g_prev, g_now, cho_now=0.0, cho_next=0.0):
@@ -873,7 +873,7 @@ def test_seed_replay_timestamps_are_continuous_except_sensor_gaps():
 
 
 def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """Firma del modello fail-closed: senza chiave pubblica nessun servizio accetta il modello."""
+    """Fail-closed model signature: without a public key no service accepts the model."""
     import shutil
 
     from common.model_integrity import (
@@ -886,7 +886,7 @@ def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytes
     priv_pem, pub_pem = generate_ed25519_pair()
     assert public_pem_from_private(priv_pem) == pub_pem
 
-    # Cartella modello firmata, copiata dalla baseline del repository.
+    # Signed model folder, copied from the repository baseline.
     model_dir = tmp_path / "signed"
     model_dir.mkdir()
     shutil.copy2(Path(ml_settings.MODEL_PATH), model_dir / "model.onnx")
@@ -895,7 +895,7 @@ def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytes
     meta["manifest_signature"] = sign_manifest_ed25519(meta, priv_pem)
     (model_dir / "model_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
 
-    # Verifica comune: firma valida, chiave mancante, chiave sbagliata, manifest alterato.
+    # Common verification: valid signature, missing key, wrong key, tampered manifest.
     assert verify_model_dir(model_dir, pub_pem)["model_version"] == meta["model_version"]
     with pytest.raises(ModelIntegrityError, match="not configured"):
         verify_model_dir(model_dir, "")
@@ -904,14 +904,14 @@ def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytes
     tampered = dict(meta, trained_until="2030-01-01T00:00:00+00:00")
     (model_dir / "model_metadata.json").write_text(json.dumps(tampered), encoding="utf-8")
     with pytest.raises(ModelIntegrityError, match="signature invalid"):
-        verify_model_dir(model_dir, pub_pem)  # così il trainer rifiuta un Champion alterato
+        verify_model_dir(model_dir, pub_pem)  # so the trainer rejects a tampered Champion
 
-    # Servizio ML in produzione senza chiave: il modello non viene caricato.
+    # ML service in production without a key: the model is not loaded.
     monkeypatch.setattr(ml_settings, "ML_ENV", "production")
     monkeypatch.setattr(ml_settings, "MODEL_SIGNING_PUBLIC_KEY_PEM", "")
     assert ml_main.verify_artifacts_integrity(json.loads(Path(ml_settings.METADATA_PATH).read_text())) is False
 
-    # Model Repository in produzione senza chiave: non parte, e non attiva versioni.
+    # Model Repository in production without a key: it does not start and activates no versions.
     monkeypatch.setattr(model_repo_config, "MODEL_REPO_DIR", tmp_path / "repo")
     monkeypatch.setattr(model_repo_config, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
     monkeypatch.setattr(model_repo_config, "MODEL_SIGNING_PUBLIC_KEY_PEM", "")
@@ -925,7 +925,7 @@ def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytes
 
 
 def test_revocation_redis_client_per_url(monkeypatch: pytest.MonkeyPatch):
-    """La lettura (ACL revocation_ro) e la scrittura della revoca non condividono il client."""
+    """Revocation reads (ACL revocation_ro) and writes do not share the client."""
     saas_auth.reset_revocation_redis()
     monkeypatch.setattr(saas_settings, "REDIS_URL", "redis://writer:pw@redis-a:6379/0")
     monkeypatch.setattr(saas_settings, "REDIS_REVOCATION_URL", "redis://revocation_ro:pw@redis-a:6379/0")
@@ -942,7 +942,7 @@ def test_revocation_redis_client_per_url(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_champion_quality_check_and_reports(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    """Qualità in servizio: alert oltre +20% di RMSE o -5 punti di accuratezza; report nel repository."""
+    """In-service quality: alert above +20% RMSE or -5 accuracy points; report in the repository."""
     import datetime as dt
 
     from model.quality_check import (
@@ -955,16 +955,16 @@ def test_champion_quality_check_and_reports(tmp_path, monkeypatch: pytest.Monkey
     meta = {"model_version": "1.0.2", "test_metrics": {"test_rmse_mmol_l": 1.0, "test_risk_class_accuracy": 0.80}}
 
     def forecasts(error: float, n: int = MIN_FORECASTS, version: str = "1.0.2"):
-        # Glicemie a 6 mmol/L: un errore di 0.5 resta nella stessa fascia, uno di 3 no.
+        # Glucose at 6 mmol/L: an error of 0.5 stays in the same band, one of 3 does not.
         return [ForecastOutcome(version, 6.0 + error, 6.0) for _ in range(n)]
 
     ok = check_champion_quality(forecasts(0.5), meta, now)
     assert ok["status"] == "ok" and ok["rmse_mmol_l"] == 0.5 and ok["band_accuracy"] == 1.0
-    worse = check_champion_quality(forecasts(1.25), meta, now)  # +25% di RMSE
+    worse = check_champion_quality(forecasts(1.25), meta, now)  # +25% RMSE
     assert worse["status"] == "alert" and "RMSE" in worse["reasons"][0]
     bands = check_champion_quality(forecasts(0.0, n=28) + forecasts(3.0, n=12), meta, now)  # 70%
     assert bands["band_accuracy"] < 0.75 and any("band accuracy" in r for r in bands["reasons"])
-    # Previsioni di un'altra versione o troppo poche: il confronto non è significativo.
+    # Forecasts of another version or too few: the comparison is not meaningful.
     assert check_champion_quality(forecasts(3.0, version="1.0.1"), meta, now)["status"] == "insufficient_data"
     assert check_champion_quality(forecasts(3.0, n=MIN_FORECASTS - 1), meta, now)["status"] == "insufficient_data"
 
@@ -985,14 +985,14 @@ def test_champion_quality_check_and_reports(tmp_path, monkeypatch: pytest.Monkey
 def test_identity_store_restart_refuses_sessions_until_revocations_reloaded(
     isolated_db, monkeypatch: pytest.MonkeyPatch
 ):
-    """Identity store riavviato vuoto: 503 finché l'IAM non ricarica le revoche; un token revocato resta revocato."""
+    """Identity store restarted empty: 503 until the IAM reloads the revocations; a revoked token stays revoked."""
     from saas_app import main as saas_main
 
     fake_redis = _FakeRevocationRedis()
     monkeypatch.setattr(auth_revocation, "_get_revocation_redis", lambda readonly=True: fake_redis)
 
     with TestClient(create_app("iam")) as iam_tc:
-        assert fake_redis.exists(saas_auth.REVOCATIONS_LOADED_KEY)   # scritto all'avvio dell'IAM
+        assert fake_redis.exists(saas_auth.REVOCATIONS_LOADED_KEY)   # written at IAM startup
         cookies = []
         for _ in range(2):
             login = iam_tc.post("/api/auth/login", json={"username": "dr.rossi", "password": "TestDoctor-2026!"})
@@ -1008,21 +1008,21 @@ def test_identity_store_restart_refuses_sessions_until_revocations_reloaded(
         clin_tc.cookies.set(saas_settings.COOKIE_NAME, valid_cookie)
         assert clin_tc.get("/api/doctor/patients").status_code == 200
 
-        fake_redis.store.clear()                                       # riavvio: identity store vuoto
+        fake_redis.store.clear()                                       # restart: empty identity store
         assert clin_tc.get("/api/doctor/patients").status_code == 503  # fail-closed
 
-        saas_main._reload_revocations_if_needed()                      # giro di controllo dell'IAM
+        saas_main._reload_revocations_if_needed()                      # IAM control round
         assert clin_tc.get("/api/doctor/patients").status_code == 200
         clin_tc.cookies.set(saas_settings.COOKIE_NAME, revoked_cookie)
-        assert clin_tc.get("/api/doctor/patients").status_code == 401  # revoca ricaricata da PostgreSQL
+        assert clin_tc.get("/api/doctor/patients").status_code == 401  # revocation reloaded from PostgreSQL
 
 
 def test_postgres_connection_budget_fits_max_connections():
     """
-    Somma delle connessioni PostgreSQL possibili al massimo delle repliche (HPA, più il pod in
-    più del rolling update) e con tutti i job attivi insieme: deve restare almeno 30 sotto
-    max_connections, la riserva per l'operatore, la replica e il superuser. Senza budget,
-    sotto carico l'IAM e il servizio paziente esaurivano le connessioni ("too many clients").
+    Sum of the possible PostgreSQL connections at the maximum number of replicas (HPA, plus the extra
+    rolling-update pod) and with all jobs running together: it must stay at least 30 below
+    max_connections, the reserve for the operator, the replica and the superuser. Without a budget,
+    under load the IAM and the patient service would exhaust the connections ("too many clients").
     """
     import math
 

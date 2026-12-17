@@ -1,4 +1,4 @@
-"""Dashboard del manager: aggregati con soglia di privacy, SLA e account di monitoraggio."""
+"""Manager dashboard: aggregates with a privacy threshold, SLA and monitoring accounts."""
 
 import json
 from datetime import datetime, timedelta, timezone
@@ -21,7 +21,7 @@ def test_manager_dashboard_privacy_and_offline_sla(saas_env):
     assert "Alessandro Bruno" not in body_text
     assert "patient_591" not in body_text
 
-    # Quando 0 pod ML sono raggiungibili, SLA non deve MAI risultare 100%
+    # When 0 ML pods are reachable, the SLA must NEVER be reported as 100%
     def no_pods():
         return []
 
@@ -35,7 +35,7 @@ def test_manager_dashboard_privacy_and_offline_sla(saas_env):
 
 
 def test_aggregated_views_hide_groups_below_five_patients(saas_env):
-    """Vista aggregata: una classe compare solo con almeno 5 pazienti; gli account di test non contano."""
+    """Aggregate view: a class appears only with at least 5 patients; test accounts do not count."""
     app, SessionLocal, _, _ = saas_env
     reset_rate_limiters()
     manager = login_client(app, "manager", "TestManager-2026!")
@@ -51,7 +51,7 @@ def test_aggregated_views_hide_groups_below_five_patients(saas_env):
                 outcome_message="t", doctor_flag=False, model_version="1.0.0",
             )
 
-        # Classe 7 per 4 pazienti distinti (con più pasti ciascuno): sotto soglia.
+        # Class 7 for 4 distinct patients (with several meals each): below the threshold.
         for p in patients[:4]:
             db.add(meal(p.id))
             db.add(meal(p.id))
@@ -65,7 +65,7 @@ def test_aggregated_views_hide_groups_below_five_patients(saas_env):
         db.commit()
     assert manager.get("/api/manager/dashboard").json()["aggregated_risk_distribution"]["7"] == 9
 
-    # Se il quinto è un account di test, il gruppo torna sotto soglia.
+    # If the fifth one is a test account, the group goes back below the threshold.
     with SessionLocal() as db:
         user = db.get(User, fifth_user_id)
         user.is_test_account = True
@@ -75,7 +75,7 @@ def test_aggregated_views_hide_groups_below_five_patients(saas_env):
     assert dashboard["small_group_suppressed"] is (dashboard["total_patients"] < 5)
 
 def test_sla_monitor_accounts_are_test_accounts_and_follow_the_secret(saas_env):
-    """Account dell'SLA monitor: paziente di test con consenso, chiave dal Secret, fuori dalle statistiche."""
+    """SLA monitor accounts: test patient with consent, key from the Secret, out of the statistics."""
     from saas_app.auth import hash_device_key
     from saas_app.sla_accounts import (
         SLA_DOCTOR_USERNAME,
@@ -92,12 +92,12 @@ def test_sla_monitor_accounts_are_test_accounts_and_follow_the_secret(saas_env):
         ensure_sla_monitor_accounts(db, "SlaMonitor-Pw-2026!", "device-key-1")
     monitor = login_client(app, SLA_PATIENT_USERNAME, "SlaMonitor-Pw-2026!")
     assert monitor.get("/api/auth/me").json()["must_change_password"] is False
-    # Il medico di riferimento è disattivato: non entra.
+    # The reference doctor is disabled: it cannot log in.
     with SessionLocal() as db:
         assert db.query(User).filter(User.username == SLA_DOCTOR_USERNAME).one().is_active is False
     assert manager.get("/api/manager/dashboard").json()["total_patients"] == before
 
-    # Nuovo Secret: password e chiave del dispositivo si riallineano, la vecchia chiave è revocata.
+    # New Secret: password and device key are realigned, the old key is revoked.
     with SessionLocal() as db:
         ensure_sla_monitor_accounts(db, "SlaMonitor-Pw-2027!", "device-key-2")
     with SessionLocal() as db:
@@ -108,7 +108,7 @@ def test_sla_monitor_accounts_are_test_accounts_and_follow_the_secret(saas_env):
     login_client(app, SLA_PATIENT_USERNAME, "SlaMonitor-Pw-2027!")
 
 def test_manager_dashboard_summarises_sla_monitor_measures(saas_env):
-    """Il cruscotto riassume le misure del monitor delle ultime 24 ore (disponibilità, p99, qualità)."""
+    """The dashboard summarises the monitor measures of the last 24 hours (availability, p99, quality)."""
     from saas_app.models import SlaMeasure
 
     app, SessionLocal, _, _ = saas_env
@@ -126,14 +126,14 @@ def test_manager_dashboard_summarises_sla_monitor_measures(saas_env):
 
     manager = login_client(app, "manager", "TestManager-2026!")
     sla = manager.get("/api/manager/dashboard").json()["sla_monitor"]
-    assert sla["forecast_checks"] == 200          # la misura di due giorni fa resta fuori
+    assert sla["forecast_checks"] == 200          # the measure of two days ago stays out
     assert sla["forecast_availability_pct"] == 99.5
-    assert sla["forecast_p99_ms"] == 297.0        # nearest-rank sui soli controlli riusciti
+    assert sla["forecast_p99_ms"] == 297.0        # nearest-rank on the successful checks only
     assert sla["ingest_checks"] == 1 and sla["ingest_ok_pct"] == 100.0
     assert sla["model_quality_status"] == "alert"
 
 def test_measure_store_keeps_measures_until_database_answers(saas_env):
-    """Misure tenute in memoria se PostgreSQL non risponde, poi scritte tutte insieme."""
+    """Measures kept in memory if PostgreSQL does not answer, then written all together."""
     from saas_app import sla_monitor as sm
     from saas_app.models import SlaMeasure
 
@@ -143,7 +143,7 @@ def test_measure_store_keeps_measures_until_database_answers(saas_env):
     def flaky_factory():
         calls["n"] += 1
         if calls["n"] == 1:
-            raise RuntimeError("database non raggiungibile")
+            raise RuntimeError("database unreachable")
         return SessionLocal()
 
     store = sm.MeasureStore(flaky_factory)

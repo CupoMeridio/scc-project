@@ -1,8 +1,8 @@
 """
 FILE: tests/pg/test_postgres_security.py
-RUOLO: Test di integrazione reali su PostgreSQL 18 (V5): migrazione Alembic senza CREATEROLE,
-       matrice permessi dei 6 ruoli DB, viste aggregate Manager, vista pseudonimizzata Training,
-       trigger append-only audit_logs e percorso unico manager_service.
+PURPOSE: Real integration tests on PostgreSQL 18 (V5): Alembic migration without CREATEROLE,
+       permission matrix of the 6 DB roles, Manager aggregate views, pseudonymised Training view,
+       append-only audit_logs trigger and single manager_service path.
 """
 
 import os
@@ -29,7 +29,7 @@ from saas_app.services import manager_service  # noqa: E402
 PG_ADMIN_URL = os.getenv("PG_ADMIN_URL", "")
 pytestmark = pytest.mark.skipif(
     not PG_ADMIN_URL,
-    reason="Richiede PostgreSQL reale via PG_ADMIN_URL (esegui `make test-pg`).",
+    reason="Requires a real PostgreSQL through PG_ADMIN_URL (run `make test-pg`).",
 )
 
 ROLES = (
@@ -51,7 +51,7 @@ def _with_db(admin_url: str, dbname: str) -> str:
 
 
 def _with_role(admin_url: str, role: str, password: str, dbname: str) -> str:
-    # admin_url forma postgresql+psycopg://user:pass@host:port/db
+    # admin_url has the form postgresql+psycopg://user:pass@host:port/db
     scheme, rest = admin_url.split("://", 1)
     _creds, host_part = rest.split("@", 1)
     host_only = host_part.rsplit("/", 1)[0]
@@ -127,7 +127,7 @@ def _assert_denied(engine, sql: str) -> None:
 def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPatch):
     dbname, migrator_url, role_pws = pg_security_env
 
-    # 1. saas_manager: legge SOLO le 3 viste aggregate + esegue manager_service reale; vietato tutto il resto.
+    # 1. saas_manager: reads ONLY the 3 aggregate views + runs the real manager_service; everything else is forbidden.
     mgr_url = _with_role(PG_ADMIN_URL, "saas_manager", role_pws["saas_manager"], dbname)
     mgr_engine = _role_engine(mgr_url)
     MgrSession = sessionmaker(bind=mgr_engine, autocommit=False, autoflush=False)
@@ -139,7 +139,7 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
             dash = manager_service.get_dashboard(db, fake_user, fake_req)
             assert dash.total_patients >= 1
             assert dash.total_doctors >= 2
-            # Il seed rigenera la vista aggregata: i conteggi ci sono già e la data è nota.
+            # The seed refreshes the aggregate view: the counts are already there and the date is known.
             assert dash.aggregates_generated_at is not None
         for forbidden in (
             "SELECT count(*) FROM users",
@@ -156,9 +156,9 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
     finally:
         mgr_engine.dispose()
 
-    # 1b. Vista aggregata MATERIALIZZATA, rigenerata solo dal job di aggregazione (privilegio
-    #     MAINTAIN). Una modifica ai dati operativi non compare al manager finché la vista
-    #     non viene rigenerata.
+    # 1b. MATERIALIZED aggregate view, refreshed only by the aggregation job (MAINTAIN
+    #     privilege). A change to the operational data does not reach the manager until the view
+    #     is refreshed.
     mig_engine0 = _role_engine(migrator_url)
     wrk_engine0 = _role_engine(_with_role(PG_ADMIN_URL, "saas_worker", role_pws["saas_worker"], dbname))
     agg_engine0 = _role_engine(_with_role(PG_ADMIN_URL, "saas_aggregator", role_pws["saas_aggregator"], dbname))
@@ -187,9 +187,9 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
             pid, did = conn.execute(text("SELECT id, doctor_id FROM patients LIMIT 1")).one()
             conn.execute(text(
                 "INSERT INTO interventions (patient_id, doctor_id, created_at, intervention_type, cause, notes) "
-                "VALUES (:p, :d, NOW(), 'reminder', 'model_error', 'pg test punto 12')"
+                "VALUES (:p, :d, NOW(), 'reminder', 'model_error', 'pg test point 12')"
             ), {"p": pid, "d": did})
-        assert manager_counts()[0] == before_count  # vista non ancora rigenerata
+        assert manager_counts()[0] == before_count  # view not refreshed yet
 
         with agg_engine0.begin() as conn:
             for view in ("v_manager_overview", "v_manager_risk_distribution", "v_manager_weekly_interventions"):
@@ -198,7 +198,7 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
         assert after_count == before_count + 1
         assert after_at > before_at
 
-        # Solo il job di aggregazione la rigenera, senza poterla leggere né leggere le tabelle.
+        # Only the aggregation job refreshes it, without being able to read it or the tables.
         _assert_denied(agg_engine0, "SELECT * FROM v_manager_overview")
         _assert_denied(agg_engine0, "SELECT count(*) FROM meals_predictions")
         _assert_denied(mgr_engine0, "REFRESH MATERIALIZED VIEW v_manager_overview")
@@ -209,8 +209,8 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
         for eng in (mig_engine0, wrk_engine0, agg_engine0, mgr_engine0, clin_engine0):
             eng.dispose()
 
-    # 2a. saas_doctor: pazienti, diete, flag e interventi; ZERO users / revoked_tokens / devices
-    #     e nessun inserimento di pasti (le previsioni nascono solo dal servizio paziente).
+    # 2a. saas_doctor: patients, diets, flags and interventions; ZERO users / revoked_tokens / devices
+    #     and no meal inserts (forecasts originate only from the patient service).
     clin_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_doctor", role_pws["saas_doctor"], dbname))
     try:
         with clin_engine.connect() as conn:
@@ -229,7 +229,7 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
     finally:
         clin_engine.dispose()
 
-    # 2b. saas_patient: profilo senza nome ed email, campioni e pasti; può solo inserire pasti.
+    # 2b. saas_patient: profile without name and email, samples and meals; it can only insert meals.
     pat_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_patient", role_pws["saas_patient"], dbname))
     try:
         with pat_engine.connect() as conn:
@@ -250,7 +250,7 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
     finally:
         pat_engine.dispose()
 
-    # 3. saas_iam: gestisce users/revoked_tokens e solo patient_code da patients; zero PII clinica.
+    # 3. saas_iam: manages users/revoked_tokens and only patient_code from patients; zero clinical PII.
     iam_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_iam", role_pws["saas_iam"], dbname))
     try:
         with iam_engine.connect() as conn:
@@ -273,14 +273,14 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
     wrk_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_worker", role_pws["saas_worker"], dbname))
     try:
         with ing_engine.connect() as conn:
-            # La query reale del lookup dispositivo (repositories.get_active_device_by_key_hash).
+            # The real device lookup query (repositories.get_active_device_by_key_hash).
             assert conn.execute(text(
                 "SELECT d.id, p.id, p.patient_code FROM devices d JOIN patients p ON p.id = d.patient_id "
                 "WHERE d.revoked_at IS NULL"
             )).first() is not None
         _assert_denied(ing_engine, "SELECT count(*) FROM users")
         _assert_denied(ing_engine, "SELECT count(*) FROM cgm_readings")
-        # Minimo privilegio per colonna: niente dati anagrafici né prescrizioni del paziente.
+        # Least privilege per column: no personal data nor prescriptions of the patient.
         for column in ("full_name", "email", "diet_carb_limit_g", "target_min_mmol", "doctor_id", "user_id"):
             _assert_denied(ing_engine, f"SELECT {column} FROM patients LIMIT 1")
         _assert_denied(ing_engine, "SELECT * FROM patients LIMIT 1")
@@ -304,7 +304,7 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
         ing_engine.dispose()
         wrk_engine.dispose()
 
-    # 5. saas_trainer: legge SOLO v_training_cgm_series con pseudo_patient_id SHA-256 (64 char hex).
+    # 5. saas_trainer: reads ONLY v_training_cgm_series with pseudo_patient_id SHA-256 (64 hex chars).
     trn_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_trainer", role_pws["saas_trainer"], dbname))
     try:
         with trn_engine.connect() as conn:
@@ -320,7 +320,7 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
     finally:
         trn_engine.dispose()
 
-    # 6. Trigger append-only su audit_logs + blocco DROP TRIGGER dai ruoli applicativi
+    # 6. Append-only trigger on audit_logs + DROP TRIGGER blocked for the application roles
     mig_engine = _role_engine(migrator_url)
     clin_engine2 = _role_engine(_with_role(PG_ADMIN_URL, "saas_doctor", role_pws["saas_doctor"], dbname))
     try:
@@ -336,8 +336,8 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
         mig_engine.dispose()
         clin_engine2.dispose()
 
-    # 7. Job di retention con il suo ruolo: cancella tutti i dati di un paziente che ha
-    #    revocato il consenso, senza poter leggere i dati clinici, e lo registra nell'audit log.
+    # 7. Retention job with its own role: deletes all the data of a patient who
+    #    withdrew consent, without being able to read the clinical data, and records it in the audit log.
     from datetime import datetime, timezone
 
     from sqlalchemy.orm import Session

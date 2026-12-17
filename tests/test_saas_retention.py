@@ -1,4 +1,4 @@
-"""Retention e consenso: revoca, cancellazione, dati degli account di test, colonne identificative."""
+"""Retention and consent: withdrawal, deletion, test account data, identifying columns."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -12,7 +12,7 @@ from tests.saas_helpers import login_client
 
 
 def test_consent_withdrawal_stops_ingestion_and_retention_erases_everything(saas_env, monkeypatch):
-    """Consenso: obbligatorio alla registrazione; dopo la revoca niente nuovi dati e cancellazione completa."""
+    """Consent: mandatory at registration; after the withdrawal no new data and complete deletion."""
     from saas_app import queue_client as qc
     from saas_app import retention, worker
     from saas_app.models import Intervention, RefreshToken, RevokedToken
@@ -22,16 +22,16 @@ def test_consent_withdrawal_stops_ingestion_and_retention_erases_everything(saas
     monkeypatch.setattr(worker, "SessionLocal", SessionLocal)
     doctor = login_client(app, "dr.rossi", "TestDoctor-2026!")
     payload = {
-        "username": "patient_777", "email": "p777@diabetes-saas.local", "full_name": "Paziente Consenso",
+        "username": "patient_777", "email": "p777@diabetes-saas.local", "full_name": "Consent Patient",
         "patient_code": "777", "diet_carb_limit_g": 60,
     }
-    assert doctor.post("/api/doctor/patients", json=payload).status_code == 422  # consenso mancante
+    assert doctor.post("/api/doctor/patients", json=payload).status_code == 422  # consent missing
     reg = doctor.post("/api/doctor/patients", json={**payload, "consent_confirmed": True})
     assert reg.status_code == 201
     patient_id = reg.json()["patient_id"]
     patient = login_client(app, "patient_777", reg.json()["temporary_password"])
     patient.post("/api/auth/change-password",
-                 json={"old_password": reg.json()["temporary_password"], "new_password": "Consenso-2026!"})
+                 json={"old_password": reg.json()["temporary_password"], "new_password": "Consent-2026!"})
 
     def sample(minutes_ago: int, glucose: float) -> str:
         ts = (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat()
@@ -46,7 +46,7 @@ def test_consent_withdrawal_stops_ingestion_and_retention_erases_everything(saas
                             created_at=datetime.now(timezone.utc)))
         db.commit()
 
-    # Revoca registrata dal medico: niente nuovi campioni, il servizio paziente non tratta più i dati.
+    # Withdrawal recorded by the doctor: no new samples, the patient service no longer processes the data.
     out = doctor.post(f"/api/doctor/patients/{patient_id}/consent-withdrawal")
     assert out.status_code == 200
     listed = next(p for p in doctor.get("/api/doctor/patients").json() if p["patient_id"] == patient_id)
@@ -57,7 +57,7 @@ def test_consent_withdrawal_stops_ingestion_and_retention_erases_everything(saas
     assert patient.get("/api/patient/summary").status_code == 403
     assert patient.post("/api/patient/meals", json={"carbs_g": 30.0}).status_code == 403
 
-    # Dati scaduti di un altro paziente e token scaduti.
+    # Expired data of another patient and expired tokens.
     now = datetime.now(timezone.utc)
     with SessionLocal() as db:
         other = db.query(Patient).filter(Patient.patient_code == "591").one()
@@ -87,11 +87,11 @@ def test_consent_withdrawal_stops_ingestion_and_retention_erases_everything(saas
         assert "expired-jti" not in {t.jti for t in db.query(RevokedToken).all()}
         erased = db.query(AuditLog).filter(AuditLog.action == "RETENTION_PATIENT_ERASED").one()
         assert erased.target_patient_id == patient_id and erased.actor_role == "system"
-    # L'account non esiste più.
-    assert TestClient(app).post("/api/auth/login", json={"username": "patient_777", "password": "Consenso-2026!"}).status_code == 401
+    # The account no longer exists.
+    assert TestClient(app).post("/api/auth/login", json={"username": "patient_777", "password": "Consent-2026!"}).status_code == 401
 
 def test_retention_keeps_test_account_data_only_two_days(saas_env):
-    """I campioni e i pasti del paziente dell'SLA monitor durano 2 giorni; quelli reali no."""
+    """The samples and meals of the SLA monitor patient last 2 days; the real ones do not."""
     from saas_app import retention
     from saas_app.sla_accounts import ensure_sla_monitor_accounts
 
@@ -118,9 +118,9 @@ def test_retention_keeps_test_account_data_only_two_days(saas_env):
 
 def test_patient_service_never_reads_patient_identity_columns(saas_env):
     """
-    Il ruolo saas_patient non può leggere nome ed email dei pazienti: nessuna query servita
-    dalle route del paziente (anche dopo un commit, quando l'ORM ricaricherebbe gli oggetti)
-    deve toccare quelle colonne. SQLite non ha permessi per colonna, quindi li simula un hook.
+    The saas_patient role cannot read the patients' name and email: no query served
+    by the patient routes (also after a commit, when the ORM would reload the objects)
+    may touch those columns. SQLite has no per-column permissions, so a hook simulates them.
     """
     from sqlalchemy import event
 
@@ -128,7 +128,7 @@ def test_patient_service_never_reads_patient_identity_columns(saas_env):
     p_client = login_client(app, "patient_591", "TestPatient-2026!")
     assert p_client.post(
         "/api/auth/change-password",
-        json={"old_password": "TestPatient-2026!", "new_password": "Paziente591Nuova!"},
+        json={"old_password": "TestPatient-2026!", "new_password": "Patient591New!"},
     ).status_code == 200
 
     forbidden = ("patients.full_name", "patients.email", "doctor_profiles.email")

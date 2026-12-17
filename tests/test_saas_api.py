@@ -1,4 +1,4 @@
-"""Superficie HTTP della SaaS API: header di sicurezza, metodi ammessi, /api/health non bloccato dal DB."""
+"""HTTP surface of the SaaS API: security headers, allowed methods, /api/health not blocked by the DB."""
 
 
 import threading
@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 
 def test_slow_db_does_not_block_health(saas_env):
-    """P8: un DB lento in un endpoint `def` non deve bloccare /api/health."""
+    """P8: a slow DB in a `def` endpoint must not block /api/health."""
     app, _, monkeypatch, _ = saas_env
     from saas_app.services import patient_service
 
@@ -35,11 +35,11 @@ def test_slow_db_does_not_block_health(saas_env):
     slow_call.join(timeout=10)
 
     assert health.status_code == 200
-    assert elapsed_ms < 100.0, f"/api/health ha impiegato {elapsed_ms:.1f} ms"
+    assert elapsed_ms < 100.0, f"/api/health took {elapsed_ms:.1f} ms"
 
 def test_p3_security_headers_and_405_on_write_methods(saas_env):
-    """P3: gli header di sicurezza devono essere presenti sulle risposte di /api e i metodi
-    di scrittura non ammessi devono ricevere 405 (il filtro metodi NON è più nell'Ingress)."""
+    """P3: the security headers must be present on the /api responses and disallowed
+    write methods must receive 405 (the backend filters the methods, not the gateway)."""
     app, _, _, _ = saas_env
     client = TestClient(app)
 
@@ -55,12 +55,12 @@ def test_p3_security_headers_and_405_on_write_methods(saas_env):
     for method in ("put", "delete"):
         rejected = getattr(client, method)("/api/health")
         assert rejected.status_code == 405, f"{method.upper()} /api/health -> {rejected.status_code}"
-        # Gli header di sicurezza valgono anche sulle risposte di errore.
+        # The security headers apply to error responses too.
         assert rejected.headers["X-Frame-Options"] == "DENY"
 
 def test_p3_frontend_nginx_rejects_write_methods_and_sets_headers():
-    """P3: il portale statico (frontend/nginx.conf) deve respingere i metodi di scrittura con
-    405 e dichiarare gli header di sicurezza (prima erano nell'Ingress, ora nel frontend)."""
+    """P3: the static portal (frontend/nginx.conf) must reject write methods with
+    405 and declare the security headers."""
     from pathlib import Path
 
     conf = (Path(__file__).resolve().parent.parent / "frontend" / "nginx.conf").read_text(

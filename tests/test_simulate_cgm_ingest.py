@@ -1,7 +1,7 @@
 """
 FILE: tests/test_simulate_cgm_ingest.py
-RUOLO: N2 — verifica che il simulatore invii l'header X-Device-Key e il corpo corretto
-       e gestisca 401/403/202 con codici di uscita diversi da zero.
+PURPOSE: N2 — checks that the simulator sends the X-Device-Key header and the right body
+       and handles 401/403/202 with non-zero exit codes.
 """
 
 import importlib.util
@@ -43,7 +43,7 @@ class _RecordingHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(type(self).response_body)
 
-    def log_message(self, *args):  # pragma: no cover - silenzia il server di test
+    def log_message(self, *args):  # pragma: no cover - silences the test server
         pass
 
 
@@ -89,7 +89,7 @@ def test_ingest_sends_device_key_header_and_body(fake_server, capsys):
 def test_ingest_401_returns_nonzero(fake_server, capsys):
     server, handler = fake_server
     handler.status_code = 401
-    handler.response_body = b'{"detail": "Dispositivo non registrato o revocato."}'
+    handler.response_body = b'{"detail": "Device not registered or revoked."}'
     url = f"http://127.0.0.1:{server.server_port}/api/cgm/ingest"
     rc = sim._ingest_records(url, "591", RECORDS, "wrong-key", delay=0.0, insecure=False)
     assert rc != 0
@@ -101,7 +101,7 @@ def test_ingest_401_returns_nonzero(fake_server, capsys):
 def test_ingest_429_prints_rate_limit_hint(fake_server, capsys):
     server, handler = fake_server
     handler.status_code = 429
-    handler.response_body = b'{"detail": "Rate limit per dispositivo superato."}'
+    handler.response_body = b'{"detail": "Per-device rate limit exceeded."}'
     url = f"http://127.0.0.1:{server.server_port}/api/cgm/ingest"
     rc = sim._ingest_records(url, "591", RECORDS, "any-key", delay=0.0, insecure=False)
     assert rc != 0
@@ -111,7 +111,7 @@ def test_ingest_429_prints_rate_limit_hint(fake_server, capsys):
 
 
 def test_simulator_replays_only_first_half_of_testing_csv(tmp_path):
-    """Punto 4: il simulatore rilegge solo la parte di replay; la parte held-out resta fuori."""
+    """Point 4: the simulator replays only the replay part; the held-out part stays out."""
     header = [f"G(t-{k})" for k in range(12, 0, -1)] + ["G(t)", "I(t)", "CHO(t)"]
     for k in range(1, 7):
         header += [f"I(t+{k})", f"CHO(t+{k})"]

@@ -1,6 +1,6 @@
 """
 FILE: tests/test_trends.py
-RUOLO: RF11/RF12 — deviazioni previsto/misurato e trend del paziente (funzioni pure).
+PURPOSE: RF11/RF12 — forecast/measurement deviations and patient trends (pure functions).
 """
 
 from datetime import datetime, timedelta, timezone
@@ -42,17 +42,17 @@ def test_small_deviation_in_same_class_is_not_significant():
 
 
 def test_small_deviation_across_clinical_zones_is_significant():
-    # 3.8 è ipoglicemia, 4.3 no: la differenza è piccola ma cambia la decisione clinica.
+    # 3.8 is hypoglycemia, 4.3 is not: the difference is small but it changes the clinical decision.
     (dev,) = compute_deviations([meal(forecast=4.3, actual=3.8)])
     assert abs(dev.deviation_mmol) < 1.5
     assert dev.significant
 
 
 def test_zones_follow_patient_targets_not_the_seven_classes():
-    # 7.7 e 7.9 sono in classi diverse (confine 7.8) ma entrambi nel target: non significativa.
+    # 7.7 and 7.9 are in different classes (boundary 7.8) but both in target: not significant.
     (dev,) = compute_deviations([meal(forecast=7.7, actual=7.9)])
     assert not dev.significant
-    # Con un target personalizzato a 7.8 lo stesso scarto attraversa la soglia di iperglicemia.
+    # With a personalised target at 7.8 the same gap crosses the hyperglycemia threshold.
     (dev,) = compute_deviations([meal(forecast=7.7, actual=7.9)], target_min_mmol=3.9, target_max_mmol=7.8)
     assert dev.significant
 
@@ -76,11 +76,11 @@ def test_frequent_carbs_above_and_below_diet():
 
 
 def test_recurring_model_error_needs_repetition_and_share():
-    # Due sovrastime su 3: sotto la soglia di 3 ripetizioni, nessun trend del modello.
+    # Two overestimations out of 3: below the 3-repetition threshold, no model trend.
     few = [meal(i, forecast=9.0, actual=7.0) for i in range(2)] + [meal(5)]
     assert "RECURRING_OVERESTIMATION" not in codes(analyze_trends(few, 60))
 
-    # Tre sottostime su 4 previsioni verificabili: errore ricorrente.
+    # Three underestimations out of 4 verifiable forecasts: recurring error.
     many = [meal(i * 30, forecast=6.0, actual=8.0) for i in range(3)] + [meal(200)]
     a = analyze_trends(many, 60)
     assert a.underestimation_count == 3
@@ -91,9 +91,9 @@ def test_recurring_model_error_needs_repetition_and_share():
 def test_isolated_vs_clustered_risk_episodes():
     meals = [
         meal(0, flag=True),
-        meal(5, flag=True),      # entro 24 ore dal precedente: ravvicinati
-        meal(100, flag=True),    # isolato
-        meal(101, flag=False),   # non è un episodio di rischio
+        meal(5, flag=True),      # within 24 hours of the previous one: clustered
+        meal(100, flag=True),    # isolated
+        meal(101, flag=False),   # not a risk episode
     ]
     a = analyze_trends(meals, 60)
     assert (a.isolated_episodes_count, a.clustered_episodes_count) == (1, 2)

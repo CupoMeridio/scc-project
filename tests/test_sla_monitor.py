@@ -1,4 +1,4 @@
-"""SLA monitor: misure, rinnovo della sessione e avvisi, con gateway e repository simulati."""
+"""SLA monitor: measures, session renewal and alerts, with a simulated gateway and repository."""
 
 import json
 
@@ -8,10 +8,10 @@ from saas_app import sla_monitor as sm
 
 
 class Gateway:
-    """Gateway finto: login, refresh, pasti e campioni, con risposte programmabili."""
+    """Fake gateway: login, refresh, meals and samples, with programmable responses."""
 
     def __init__(self):
-        self.meal_codes = []          # codici da restituire ai prossimi pasti (poi 200)
+        self.meal_codes = []          # codes returned for the next meals (then 200)
         self.ingested = []
         self.meals = []
         self.logins = 0
@@ -30,7 +30,7 @@ class Gateway:
             code = self.meal_codes.pop(0) if self.meal_codes else 200
             if code == 200:
                 return httpx.Response(200, json={"outcome_code": "PROCEED_REGULAR"})
-            return httpx.Response(code, json={"detail": "errore"})
+            return httpx.Response(code, json={"detail": "error"})
         if path == "/api/cgm/ingest":
             assert request.headers["X-Device-Key"] == "device-key"
             self.ingested.append(json.loads(request.content))
@@ -58,10 +58,10 @@ def test_forecast_and_ingest_measures_and_session_renewal():
     monitor, gw, measures, alerts = _monitor()
     ok = monitor.check_forecast()
     assert ok.kind == "forecast" and ok.ok and ok.latency_ms is not None
-    # Nessun carboidrato: i pasti di test non accumulano assorbimento nell'input del modello.
+    # No carbohydrates: the test meals do not accumulate absorption in the model input.
     assert gw.meals == [{"carbs_g": 0.0}]
 
-    # Token di accesso scaduto: il monitor rinnova la sessione e ripete la richiesta.
+    # Access token expired: the monitor renews the session and repeats the request.
     gw.meal_codes = [401]
     assert monitor.check_forecast().ok and gw.refreshes == 1
 
@@ -76,21 +76,21 @@ def test_alert_after_consecutive_failures_then_recovery():
     monitor, gw, measures, alerts = _monitor()
     gw.meal_codes = [503, 503, 503]
     monitor.check_forecast()
-    assert alerts == []                      # un solo fallimento non basta
+    assert alerts == []                      # a single failure is not enough
     monitor.check_forecast()
     monitor.check_forecast()
-    assert alerts == ["forecast_failing"]    # avviso una volta sola
+    assert alerts == ["forecast_failing"]    # alert sent only once
     assert monitor.check_forecast().ok
     assert [m.ok for m in measures] == [False, False, False, True]
 
 
 def test_model_quality_alert_read_from_repository():
     report = {"status": "alert", "run_at": "2026-12-14T00:00:00Z", "champion_version": "1.0.0",
-              "reasons": ["accuratezza delle fasce sotto il manifest"]}
+              "reasons": ["band accuracy below the manifest"]}
     monitor, _, measures, alerts = _monitor(report)
     measure = monitor.check_model_report()
     assert measure.kind == "model" and measure.ok is False and measure.detail == "alert"
-    monitor.check_model_report()             # stesso report: nessun nuovo avviso
+    monitor.check_model_report()             # same report: no new alert
     assert alerts == ["model_quality"]
 
 
