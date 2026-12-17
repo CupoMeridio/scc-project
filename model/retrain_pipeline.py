@@ -607,23 +607,22 @@ def fetch_training_rows(database_url: str) -> List[TrainingRow]:
     import psycopg
 
     rows: List[TrainingRow] = []
-    with psycopg.connect(psycopg_dsn(database_url)) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT pseudo_patient_id, recorded_at, glucose_mmol, insulin_u, cho_rate "
-                "FROM v_training_cgm_series ORDER BY pseudo_patient_id, recorded_at ASC"
-            )
-            for pid, raw_at, g, ins, cho in cur.fetchall():
-                rec_at = raw_at if raw_at.tzinfo else raw_at.replace(tzinfo=datetime.timezone.utc)
-                rows.append(
-                    TrainingRow(
-                        pseudo_patient_id=str(pid),
-                        recorded_at=rec_at,
-                        glucose_mmol=float(g),
-                        insulin_u=float(ins),
-                        cho_rate=float(cho),
-                    )
+    with psycopg.connect(psycopg_dsn(database_url)) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT pseudo_patient_id, recorded_at, glucose_mmol, insulin_u, cho_rate "
+            "FROM v_training_cgm_series ORDER BY pseudo_patient_id, recorded_at ASC"
+        )
+        for pid, raw_at, g, ins, cho in cur.fetchall():
+            rec_at = raw_at if raw_at.tzinfo else raw_at.replace(tzinfo=datetime.timezone.utc)
+            rows.append(
+                TrainingRow(
+                    pseudo_patient_id=str(pid),
+                    recorded_at=rec_at,
+                    glucose_mmol=float(g),
+                    insulin_u=float(ins),
+                    cho_rate=float(cho),
                 )
+            )
     return rows
 
 

@@ -398,9 +398,12 @@ def ready():
     Se MODEL_REPO_URL è configurato e il pod è ancora in attesa al boot, ritenta la
     sincronizzazione ogni 3 secondi restando rigorosamente fail-closed (503) in caso di errore.
     """
-    if (onnx_session is None or not scaler_params) and settings.MODEL_REPO_URL:
-        if (time.monotonic() - _last_repo_attempt) >= 3.0:
-            initialize_model_state()
+    if (
+        (onnx_session is None or not scaler_params)
+        and settings.MODEL_REPO_URL
+        and (time.monotonic() - _last_repo_attempt) >= 3.0
+    ):
+        initialize_model_state()
 
     if onnx_session is None or not scaler_params:
         return JSONResponse(

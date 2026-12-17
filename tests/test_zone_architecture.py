@@ -917,9 +917,8 @@ def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytes
     monkeypatch.setattr(model_repo_config, "MODEL_SIGNING_PUBLIC_KEY_PEM", "")
     monkeypatch.delenv("MODEL_SIGNING_PUBLIC_KEY_PEM", raising=False)
     monkeypatch.setattr(model_repo_config, "SAAS_ENV", "production")
-    with pytest.raises(RuntimeError, match="MODEL_SIGNING_PUBLIC_KEY_PEM"):
-        with TestClient(model_repo.app):
-            pass
+    with pytest.raises(RuntimeError, match="MODEL_SIGNING_PUBLIC_KEY_PEM"), TestClient(model_repo.app):
+        pass
     (model_dir / "model_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
     with pytest.raises(ModelIntegrityError, match="non configurata"):
         model_repo._verify_dir_integrity(model_dir, require_signature=True)
