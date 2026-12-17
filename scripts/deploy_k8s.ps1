@@ -1,14 +1,14 @@
 # ==============================================================================
 # FILE: scripts/deploy_k8s.ps1
-# RUOLO: Pipeline PowerShell allineata a scripts/deploy_k8s.sh (deploy HA per zone).
-#        Ripetibile: conserva dati e segreti; -Reset riparte da zero (con conferma).
-#        Una zona per namespace (dmz, identity, app, data, training, monitoring).
+# PURPOSE: PowerShell pipeline aligned with scripts/deploy_k8s.sh (per-zone HA deploy).
+#        Repeatable: keeps data and secrets; -Reset starts from scratch (with confirmation).
+#        One zone per namespace (dmz, identity, app, data, training, monitoring).
 # ==============================================================================
 param(
     [string]$ImageTag = "1.0.0",
-    # -Reset: elimina il cluster e tutti i suoi dati prima del deploy (stato vergine).
+    # -Reset: deletes the cluster and all its data before the deploy (clean state).
     [switch]$Reset,
-    # -Force: salta la conferma di -Reset (per gli script).
+    # -Force: skips the -Reset confirmation (for scripts).
     [switch]$Force
 )
 
@@ -30,7 +30,7 @@ function New-RandomHex {
     return ($buf | ForEach-Object { $_.ToString("x2") }) -join ""
 }
 
-# Esegue un comando nativo che puo' fallire (es. risorsa assente) senza interrompere lo script.
+# Runs a native command that may fail (e.g. missing resource) without stopping the script.
 function Invoke-Quiet {
     param([scriptblock]$Block)
     $old = $ErrorActionPreference
@@ -38,8 +38,8 @@ function Invoke-Quiet {
     try { & $Block 2>$null } finally { $ErrorActionPreference = $old }
 }
 
-# Namespace delle zone. La chiave privata della CA interna sta in kube-system, dove non gira
-# nessun pod del progetto.
+# Zone namespaces. The private key of the internal CA lives in kube-system, where no
+# project pod runs.
 $NsDmz = "dmz"; $NsId = "identity"; $NsApp = "app"; $NsData = "data"; $NsTrain = "training"; $NsMon = "monitoring"
 $NsCa = "kube-system"
 $ProjectNamespaces = @($NsDmz, $NsId, $NsApp, $NsData, $NsTrain, $NsMon)
@@ -50,7 +50,7 @@ function Test-Secret {
     return ($LASTEXITCODE -eq 0)
 }
 
-# Legge un campo di un Secret esistente ("" se assente): i segreti non vengono mai rigenerati.
+# Reads a field of an existing Secret ("" if missing): secrets are never regenerated.
 function Get-SecretField {
     param([string]$Ns, [string]$Name, [string]$Key)
     $b64 = Invoke-Quiet { kubectl get secret $Name -n $Ns -o "jsonpath={.data.$Key}" }
@@ -71,15 +71,15 @@ function Get-OrNew {
     return (New-RandomHex -Bytes $Bytes)
 }
 
-# Crea il Secret solo se manca.
+# Creates the Secret only if missing.
 function Ensure-Secret {
     param([string]$Ns, [string]$Name, [string]$Type, [string[]]$CreateArgs)
     if (Test-Secret $Ns $Name) { return }
     kubectl create secret $Type $Name -n $Ns @CreateArgs | Out-Null
-    Write-Host "[+] Secret '$Ns/$Name' creato."
+    Write-Host "[+] Secret '$Ns/$Name' created."
 }
 
-# ConfigMap con dati pubblici (certificati, chiavi pubbliche): riscritta a ogni deploy.
+# ConfigMap with public data (certificates, public keys): rewritten at every deploy.
 function Set-ConfigMap {
     param([string]$Ns, [string]$Name, [string[]]$CreateArgs)
     kubectl create configmap $Name -n $Ns @CreateArgs --dry-run=client -o yaml | kubectl apply -f - | Out-Null
@@ -90,38 +90,38 @@ function Test-VendorHash {
     $expected = (Get-Content -Raw "$Manifest.sha256").Trim().Split()[0].ToLower()
     $actual = (Get-FileHash -Algorithm SHA256 $Manifest).Hash.ToLower()
     if ($actual -ne $expected) {
-        Write-Error "Checksum non valido per $Manifest ($actual != $expected)."
+        Write-Error "Invalid checksum for $Manifest ($actual != $expected)."
         exit 1
     }
 }
 
-Write-Host "Avvio deployment dell'infrastruttura Secure Cloud Computing (tag: $ImageTag)..." -ForegroundColor Cyan
+Write-Host "Starting the deployment of the Secure Cloud Computing infrastructure (tag: $ImageTag)..." -ForegroundColor Cyan
 
 foreach ($cmd in @("docker", "kubectl", "kind")) {
     if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) {
-        Write-Error "Comando '$cmd' non trovato nel PATH. Installare i prerequisiti elencati nel README (sezione prerequisiti)."
+        Write-Error "Command '$cmd' not found in the PATH. Install the prerequisites listed in the README (prerequisites section)."
     }
 }
 
 $existingClusters = kind get clusters 2>$null
 if ($Reset -and ($existingClusters -contains $ClusterName)) {
     if (-not $Force) {
-        Write-Warning "Il cluster '$ClusterName' verra' eliminato con database, volumi, Secret e chiavi."
-        $answer = Read-Host "Digita 'reset' per confermare"
-        if ($answer -ne "reset") { Write-Host "Annullato."; exit 1 }
+        Write-Warning "The cluster '$ClusterName' will be deleted together with database, volumes, Secrets and keys."
+        $answer = Read-Host "Type 'reset' to confirm"
+        if ($answer -ne "reset") { Write-Host "Cancelled."; exit 1 }
     }
     kind delete cluster --name $ClusterName
     $existingClusters = @()
 }
 
-Write-Host "[+] Step 1: Compilazione delle 4 immagini Docker multi-stage non-root (tag $ImageTag)..." -ForegroundColor Yellow
+Write-Host "[+] Step 1: Building the 4 non-root multi-stage Docker images (tag $ImageTag)..." -ForegroundColor Yellow
 docker build -t "diabetes-api:$ImageTag" -f docker/Dockerfile .
 docker build -t "diabetes-saas-api:$ImageTag" -f docker/Dockerfile.saas .
 docker build -t "diabetes-frontend:$ImageTag" -f docker/Dockerfile.frontend .
 docker build -t "diabetes-trainer:$ImageTag" -f docker/Dockerfile.trainer .
 
 if ($existingClusters -contains $ClusterName) {
-    Write-Host "[=] Cluster KinD '$ClusterName' esistente: dati e segreti vengono conservati (per ripartire da zero: -Reset)." -ForegroundColor Yellow
+    Write-Host "[=] KinD cluster '$ClusterName' exists: data and secrets are kept (to start from scratch: -Reset)." -ForegroundColor Yellow
     $kindNodes = kind get nodes --name $ClusterName
     docker start $kindNodes | Out-Null
     for ($i = 0; $i -lt 60; $i++) {
@@ -130,16 +130,16 @@ if ($existingClusters -contains $ClusterName) {
         Start-Sleep -Seconds 2
     }
     kubectl wait --for=condition=Ready nodes --all --timeout=180s
-    # Le versioni precedenti installavano tutto nel namespace default. Spostare il database in
-    # un altro namespace significa crearne uno nuovo: il deploy non cancella dati da solo.
+    # An installation in the default namespace cannot be moved into the zone namespaces: moving the
+    # database to another namespace means creating a new one, and the deploy never deletes data on its own.
     Invoke-Quiet { kubectl get cluster.postgresql.cnpg.io diabetes-pg -n default -o name } | Out-Null
     if ($LASTEXITCODE -eq 0) {
-        throw "Trovata un'installazione precedente nel namespace default (database compreso). Le zone ora hanno ciascuna il proprio namespace: ricrea il cluster con -Reset."
+        throw "Found an installation in the default namespace (database included). Each zone has its own namespace: recreate the cluster with -Reset."
     }
 } else {
-    Write-Host "[+] Creazione cluster KinD (1 Master + 2 Workers, Secret cifrati in etcd, audit log)..." -ForegroundColor Yellow
-    # Chiave di cifratura dei Secret (generata alla prima creazione, fuori dal repository) e
-    # policy dell'audit log, montate sul nodo di controllo (come scripts/create_cluster.sh).
+    Write-Host "[+] Creating the KinD cluster (1 master + 2 workers, Secrets encrypted in etcd, audit log)..." -ForegroundColor Yellow
+    # Secret encryption key (generated at the first creation, outside the repository) and
+    # audit log policy, mounted on the control-plane node (as in scripts/create_cluster.sh).
     $cpDir = Join-Path $env:USERPROFILE ".config/scc-cluster/control-plane"
     New-Item -ItemType Directory -Force -Path $cpDir | Out-Null
     $encFile = Join-Path $cpDir "encryption-config.yaml"
@@ -159,7 +159,7 @@ if ($existingClusters -contains $ClusterName) {
             "              secret: $([Convert]::ToBase64String($encKey))",
             "      - identity: {}"
         ) | Set-Content -Path $encFile -Encoding ASCII
-        Write-Host "[+] Chiave di cifratura dei Secret generata in $encFile."
+        Write-Host "[+] Secret encryption key generated in $encFile."
     }
     Copy-Item k8s/control-plane/audit-policy.yaml (Join-Path $cpDir "audit-policy.yaml") -Force
     $kindConfig = New-TemporaryFile
@@ -175,38 +175,38 @@ if ($kindNodes) {
     docker update --restart=no $kindNodes | Out-Null
 }
 
-Write-Host "[+] Step 2: Namespace delle zone (Pod Security restricted, quote, nessun token montato)..." -ForegroundColor Yellow
-# Server-side apply: il ServiceAccount default nasce con il namespace e va aggiornato, non creato.
+Write-Host "[+] Step 2: Zone namespaces (Pod Security restricted, quotas, no mounted token)..." -ForegroundColor Yellow
+# Server-side apply: the default ServiceAccount is born with the namespace and must be updated, not created.
 kubectl apply --server-side --force-conflicts -f k8s/namespaces.yaml
 
-Write-Host "[+] Step 3: Caricamento immagini nei nodi KinD..." -ForegroundColor Yellow
+Write-Host "[+] Step 3: Loading the images into the KinD nodes..." -ForegroundColor Yellow
 kind load docker-image "diabetes-api:$ImageTag" --name $ClusterName
 kind load docker-image "diabetes-saas-api:$ImageTag" --name $ClusterName
 kind load docker-image "diabetes-frontend:$ImageTag" --name $ClusterName
 kind load docker-image "diabetes-trainer:$ImageTag" --name $ClusterName
 
-Write-Host "[+] Step 4: Verifica checksum dei manifest di terze parti salvati in k8s/vendor..." -ForegroundColor Yellow
+Write-Host "[+] Step 4: Verifying the checksums of the third-party manifests saved in k8s/vendor..." -ForegroundColor Yellow
 Test-VendorHash "k8s/vendor/nginx-ingress-f5-v5.8.1.yaml"
 Test-VendorHash "k8s/vendor/metrics-server-v0.7.2.yaml"
 Test-VendorHash "k8s/vendor/cnpg-1.30.2.yaml"
 kubectl apply -f k8s/vendor/nginx-ingress-f5-v5.8.1.yaml
-# 600s: il pull dell'immagine del controller su KinD supera spesso i 3 minuti.
+# 600s: pulling the controller image on KinD often takes more than 3 minutes.
 kubectl wait --namespace nginx-ingress --for=condition=ready pod --selector=app.kubernetes.io/name=nginx-ingress --timeout=600s
 
-# Verifica hardening: -enable-snippets=false nel Deployment, server-tokens nella ConfigMap.
+# Hardening check: -enable-snippets=false in the Deployment, server-tokens in the ConfigMap.
 $deployArgs = kubectl get deployment nginx-ingress-controller -n nginx-ingress -o jsonpath='{.spec.template.spec.containers[0].args}' 2>$null
 if ($deployArgs -notmatch "-enable-snippets=false") {
-    Write-Error "-enable-snippets=false non trovato negli arg del Deployment F5."
+    Write-Error "-enable-snippets=false not found in the F5 Deployment args."
     exit 1
 }
 $serverTokens = kubectl get cm nginx-ingress -n nginx-ingress -o jsonpath='{.data.server-tokens}' 2>$null
 if ($serverTokens -ne "false") {
-    Write-Error "server-tokens=false atteso, trovato '$serverTokens'. Deploy interrotto."
+    Write-Error "server-tokens=false expected, found '$serverTokens'. Deploy stopped."
     exit 1
 }
-Write-Host "[ok] Hardening F5 verificato: -enable-snippets=false, server-tokens=false." -ForegroundColor Green
+Write-Host "[ok] F5 hardening verified: -enable-snippets=false, server-tokens=false." -ForegroundColor Green
 
-# metrics-server per l'autoscaling (HPA): manifest salvato nel repository, gia' con --kubelet-insecure-tls.
+# metrics-server for autoscaling (HPA): manifest saved in the repository, already with --kubelet-insecure-tls.
 kubectl apply -f k8s/vendor/metrics-server-v0.7.2.yaml
 
 $opensslCmd = $null
@@ -218,11 +218,11 @@ else {
     }
 }
 if (-not $opensslCmd) {
-    Write-Error "OpenSSL non trovato. Installare Git for Windows o winget install ShiningLight.OpenSSL."
+    Write-Error "OpenSSL not found. Install Git for Windows or run: winget install ShiningLight.OpenSSL."
     exit 1
 }
 
-# Vero se il certificato TLS del Secret esiste e non scade nei prossimi 30 giorni.
+# True if the TLS certificate of the Secret exists and does not expire in the next 30 days.
 function Test-CertValid {
     param([string]$Ns, [string]$SecretName)
     $b64 = Invoke-Quiet { kubectl get secret $SecretName -n $Ns -o 'jsonpath={.data.tls\.crt}' }
@@ -243,11 +243,11 @@ function Set-TlsSecret {
     kubectl create secret tls $SecretName -n $Ns --cert=$Crt --key=$Key | Out-Null
 }
 
-# Certificato edge TLS: creato alla prima installazione, rinnovato 30 giorni prima della
-# scadenza. Sta nella dmz con il VirtualServer; il solo certificato pubblico va all'SLA monitor.
+# Edge TLS certificate: created at the first installation, renewed 30 days before it
+# expires. It lives in the dmz with the VirtualServer; only the public certificate goes to the SLA monitor.
 $certsRenewed = $false
 if (-not (Test-CertValid $NsDmz "diabetes-tls-cert")) {
-    Write-Host "[+] Emissione certificato edge TLS..." -ForegroundColor Yellow
+    Write-Host "[+] Issuing the edge TLS certificate..." -ForegroundColor Yellow
     $tempKey = [System.IO.Path]::GetTempFileName()
     $tempCrt = [System.IO.Path]::GetTempFileName()
     try {
@@ -262,12 +262,12 @@ if (-not (Test-CertValid $NsDmz "diabetes-tls-cert")) {
         Remove-Item -Path $tempKey, $tempCrt -Force -ErrorAction SilentlyContinue
     }
 } else {
-    Write-Host "[=] Certificato edge TLS valido: conservato."
+    Write-Host "[=] Edge TLS certificate valid: kept."
 }
 Set-ConfigMap $NsMon "gateway-ca" @("--from-literal=tls.crt=$(Get-SecretField $NsDmz 'diabetes-tls-cert' 'tls\.crt')")
 
-# CA interna: generata alla prima installazione e conservata nel Secret 'internal-ca-key',
-# cosi' i certificati dei servizi possono essere rinnovati senza cambiare la CA.
+# Internal CA: generated at the first installation and kept in the 'internal-ca-key' Secret,
+# so the service certificates can be renewed without changing the CA.
 $tmpTlsDir = Join-Path ([System.IO.Path]::GetTempPath()) ("scc-tls-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $tmpTlsDir | Out-Null
 try {
@@ -288,14 +288,14 @@ try {
             -addext "subjectKeyIdentifier=hash" 2>$null
         kubectl create secret tls internal-ca-key -n $NsCa --cert=$caCrt --key=$caKey | Out-Null
         $newCa = $true
-        Write-Host "[+] CA interna generata (valida 10 anni)."
+        Write-Host "[+] Internal CA generated (valid 10 years)."
     }
     foreach ($ns in $ProjectNamespaces) {
         Set-ConfigMap $ns "internal-ca" @("--from-file=ca.crt=$caCrt")
     }
 
-    # Emette il certificato solo se manca, scade entro 30 giorni o la CA e' nuova. Vale per il
-    # nome breve (client nello stesso namespace) e per <service>.<namespace>.svc (altre zone).
+    # Issues the certificate only if it is missing, expires within 30 days or the CA is new. It is valid for the
+    # short name (clients in the same namespace) and for <service>.<namespace>.svc (other zones).
     function Issue-InternalCert {
         param([string]$Ns, [string]$SecretName, [string]$Svc, [string]$Extra = "")
         if ((-not $newCa) -and (Test-CertValid $Ns $SecretName)) { return }
@@ -311,7 +311,7 @@ try {
         & $opensslCmd x509 -req -in $srvCsr -CA $caCrt -CAkey $caKey -CAcreateserial -out $srvCrt -days 365 -extfile $extFile 2>$null
         Set-TlsSecret $Ns $SecretName $srvCrt $srvKey
         $script:certsRenewed = $true
-        Write-Host "[+] Certificato interno '$Ns/$SecretName' emesso."
+        Write-Host "[+] Internal certificate '$Ns/$SecretName' issued."
     }
     Issue-InternalCert $NsDmz "ingest-internal-tls" "diabetes-ingest-service"
     Issue-InternalCert $NsId "iam-internal-tls" "diabetes-iam-service"
@@ -326,7 +326,7 @@ try {
     Remove-Item -Path $tmpTlsDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# Password, token e chiavi: riletti dai Secret esistenti, generati solo alla prima installazione.
+# Passwords, tokens and keys: read back from the existing Secrets, generated only at the first installation.
 $pgPass         = Get-OrNew (Get-SecretField $NsData "saas-pg-auth" "password")
 $iamPw          = Get-OrNew (Get-SecretField $NsData "pg-role-iam" "password")
 $patientPw      = Get-OrNew (Get-SecretField $NsData "pg-role-patient" "password")
@@ -338,14 +338,14 @@ $trainerPw      = Get-OrNew (Get-SecretField $NsData "pg-role-trainer" "password
 $aggregatorPw   = Get-OrNew (Get-SecretField $NsData "pg-role-aggregator" "password")
 $retentionPw    = Get-OrNew (Get-SecretField $NsData "pg-role-retention" "password")
 $slaPw          = Get-OrNew (Get-SecretField $NsData "pg-role-sla" "password")
-# Paziente di test dell'SLA monitor: password e chiave del dispositivo simulato.
+# SLA monitor test patient: password and key of the simulated device.
 $slaPatientPw   = Get-OrNew (Get-SecretField $NsMon "sla-monitor-secrets" "SLA_PATIENT_PASSWORD") 24
 $slaDeviceKey   = Get-OrNew (Get-SecretField $NsMon "sla-monitor-secrets" "SLA_DEVICE_KEY") 32
 $trainSalt      = Get-OrNew (Get-SecretField $NsData "migrator-secrets" "TRAINING_PSEUDO_SALT")
 $redisPass      = Get-OrNew (Get-SecretField $NsId "redis-secrets" "REDIS_PASSWORD")
 $redisRevPass   = Get-OrNew (Get-SecretField $NsId "redis-secrets" "REDIS_REVOCATION_PASSWORD")
 $redisRlPass    = Get-OrNew (Get-SecretField $NsId "redis-secrets" "REDIS_RATELIMIT_PASSWORD")
-# Coda di ingestione: istanza Redis separata, un utente per chi accoda e uno per chi consuma.
+# Ingestion queue: separate Redis instance, one user for the producer and one for the consumer.
 $queueIngestPass = Get-OrNew (Get-SecretField $NsApp "redis-queue-secrets" "REDIS_QUEUE_INGEST_PASSWORD")
 $queueWorkerPass = Get-OrNew (Get-SecretField $NsApp "redis-queue-secrets" "REDIS_QUEUE_WORKER_PASSWORD")
 $provisionToken = Get-OrNew (Get-SecretField $NsId "iam-secrets" "IAM_PROVISION_TOKEN") 32
@@ -362,17 +362,17 @@ if (-not $jwtPriv -or -not $jwtPub -or -not $modPriv -or -not $modPub -or -not $
     if (-not $jwtPriv -or -not $jwtPub) {
         $jwtPriv = $keysJson.jwt_private_pem; $jwtPub = $keysJson.jwt_public_pem
         kubectl delete secret iam-secrets -n $NsId --ignore-not-found | Out-Null
-        Write-Host "[+] Nuova coppia Ed25519 per i token dell'IAM."
+        Write-Host "[+] New Ed25519 pair for the IAM tokens."
     }
     if (-not $modPriv -or -not $modPub) {
         $modPriv = $keysJson.model_private_pem; $modPub = $keysJson.model_public_pem
         kubectl delete secret training-secrets -n $NsTrain --ignore-not-found | Out-Null
-        Write-Host "[+] Nuova coppia Ed25519 per la firma dei modelli."
+        Write-Host "[+] New Ed25519 pair for model signing."
     }
     if (-not $bkPub) {
         $bkPub = $keysJson.backup_public_b64
-        # La chiave privata dei backup resta fuori dal cluster; una precedente non viene
-        # sovrascritta perche' serve a decifrare i backup gia' fatti.
+        # The backup private key stays outside the cluster; an existing one is never
+        # overwritten because it is needed to decrypt the backups already taken.
         $bkDir = Join-Path $env:USERPROFILE ".config/scc-cluster"
         New-Item -ItemType Directory -Force -Path $bkDir | Out-Null
         $bkFile = Join-Path $bkDir "backup_private.b64"
@@ -380,11 +380,11 @@ if (-not $jwtPriv -or -not $jwtPub -or -not $modPriv -or -not $modPub -or -not $
             Move-Item $bkFile (Join-Path $bkDir ("backup_private." + (Get-Date).ToUniversalTime().ToString("yyyyMMddHHmmss") + ".b64"))
         }
         $keysJson.backup_private_b64 | Set-Content -Path $bkFile -Encoding ASCII
-        Write-Host "[+] Nuova coppia X25519 per i backup (privata in $bkFile)."
+        Write-Host "[+] New X25519 pair for the backups (private key in $bkFile)."
     }
 }
 
-# --- data: credenziali dei ruoli PostgreSQL (CNPG managed.roles, zero CREATEROLE) e dei job.
+# --- data: credentials of the PostgreSQL roles (CNPG managed.roles, zero CREATEROLE) and of the jobs.
 Ensure-Secret $NsData "saas-pg-auth" "generic" @("--type=kubernetes.io/basic-auth", "--from-literal=username=saas_migrator", "--from-literal=password=$pgPass")
 foreach ($pair in @(
     @("pg-role-iam", "saas_iam", $iamPw),
@@ -402,14 +402,14 @@ foreach ($pair in @(
     kubectl label secret $pair[0] -n $NsData cnpg.io/reload=true --overwrite | Out-Null
 }
 
-# Chiavi pubbliche: solo nei namespace dei servizi che le usano.
+# Public keys: only in the namespaces of the services that use them.
 Set-ConfigMap $NsData "pg-backup-public" @("--from-literal=BACKUP_PUBLIC_KEY_B64=$bkPub")
 foreach ($ns in @($NsId, $NsApp)) { Set-ConfigMap $ns "iam-jwt-public" @("--from-literal=JWT_PUBLIC_KEY_PEM=$jwtPub") }
 foreach ($ns in @($NsApp, $NsData)) { Set-ConfigMap $ns "model-signing-public" @("--from-literal=MODEL_SIGNING_PUBLIC_KEY_PEM=$modPub") }
 
 $pgSsl = "sslmode=verify-full&sslrootcert=/etc/pg-ca/ca.crt"
-# URL SQLAlchemy di un ruolo PostgreSQL: TLS verificato con la CA del cluster CNPG, che si
-# trova nella zona data (nome qualificato con il namespace).
+# SQLAlchemy URL of a PostgreSQL role: TLS verified with the CA of the CNPG cluster, which
+# lives in the data zone (name qualified with the namespace).
 function Get-PgUrl {
     param([string]$Role, [string]$Password)
     return "postgresql+psycopg://${Role}:${Password}@diabetes-pg-rw.${NsData}.svc:5432/diabetes_saas?${pgSsl}"
@@ -420,9 +420,9 @@ Ensure-Secret $NsData "migrator-secrets" "generic" @(
     "--from-literal=TRAINING_PSEUDO_SALT=$trainSalt")
 Ensure-Secret $NsData "aggregator-secrets" "generic" @("--from-literal=DATABASE_URL=$(Get-PgUrl saas_aggregator $aggregatorPw)")
 Ensure-Secret $NsData "retention-secrets" "generic" @("--from-literal=DATABASE_URL=$(Get-PgUrl saas_retention $retentionPw)")
-# Il Model Repository riceve solo il token di pubblicazione, non la chiave di firma.
+# The Model Repository receives only the publishing token, not the signing key.
 Ensure-Secret $NsData "model-repo-secrets" "generic" @("--from-literal=MODEL_REPO_UPLOAD_TOKEN=$modelRepoToken")
-# Il job di seed crea il paziente di test dell'SLA monitor con queste credenziali.
+# The seed job creates the SLA monitor test patient with these credentials.
 Ensure-Secret $NsData "sla-monitor-secrets" "generic" @(
     "--from-literal=SLA_PATIENT_PASSWORD=$slaPatientPw",
     "--from-literal=SLA_DEVICE_KEY=$slaDeviceKey")
@@ -432,12 +432,12 @@ Ensure-Secret $NsId "iam-secrets" "generic" @(
     "--from-literal=DATABASE_URL=$(Get-PgUrl saas_iam $iamPw)",
     "--from-literal=JWT_PRIVATE_KEY_PEM=$jwtPriv",
     "--from-literal=IAM_PROVISION_TOKEN=$provisionToken")
-# Chiave AES-256 dei segreti TOTP: Secret a parte, montato solo nell'IAM.
+# AES-256 key of the TOTP secrets: a separate Secret, mounted only in the IAM.
 Ensure-Secret $NsId "iam-totp-key" "generic" @("--from-literal=TOTP_ENCRYPTION_KEY=$(New-RandomHex -Bytes 32)")
 Ensure-Secret $NsId "redis-secrets" "generic" @("--from-literal=REDIS_PASSWORD=$redisPass", "--from-literal=REDIS_REVOCATION_PASSWORD=$redisRevPass", "--from-literal=REDIS_RATELIMIT_PASSWORD=$redisRlPass")
 
 # --- app
-# Il servizio paziente non registra pazienti: nessun token di provisioning.
+# The patient service does not register patients: no provisioning token.
 Ensure-Secret $NsApp "patient-secrets" "generic" @("--from-literal=DATABASE_URL=$(Get-PgUrl saas_patient $patientPw)")
 Ensure-Secret $NsApp "doctor-secrets" "generic" @(
     "--from-literal=DATABASE_URL=$(Get-PgUrl saas_doctor $doctorPw)",
@@ -451,21 +451,21 @@ Ensure-Secret $NsApp "redis-queue-secrets" "generic" @(
 # --- dmz
 Ensure-Secret $NsDmz "ingest-secrets" "generic" @("--from-literal=DATABASE_URL=$(Get-PgUrl saas_ingest $ingestPw)")
 
-# --- training: unico namespace con la chiave privata di firma dei modelli.
+# --- training: the only namespace with the model signing private key.
 Ensure-Secret $NsTrain "training-secrets" "generic" @(
     "--from-literal=DATABASE_URL=$(Get-PgUrl saas_trainer $trainerPw)",
     "--from-literal=MODEL_REPO_UPLOAD_TOKEN=$modelRepoToken",
     "--from-literal=MODEL_SIGNING_PRIVATE_KEY_PEM=$modPriv")
 
-# --- monitoring. ALERT_WEBHOOK_URL (canale di notifica degli amministratori) si aggiunge a mano.
+# --- monitoring. ALERT_WEBHOOK_URL (administrators' notification channel) is added by hand.
 Ensure-Secret $NsMon "sla-monitor-secrets" "generic" @(
     "--from-literal=DATABASE_URL=$(Get-PgUrl saas_sla $slaPw)",
     "--from-literal=SLA_PATIENT_PASSWORD=$slaPatientPw",
     "--from-literal=SLA_DEVICE_KEY=$slaDeviceKey")
 
-# URL Redis di ogni componente: derivati dalle password, si riscrivono a ogni deploy così
-# seguono la topologia (identity store nella zona identity, coda nella zona app). La patch
-# passa da un file per non dipendere dalle regole di quoting degli argomenti nativi.
+# Redis URL of each component: derived from the passwords, rewritten at every deploy so
+# they follow the topology (identity store in the identity zone, queue in the app zone). The patch
+# goes through a file so it does not depend on the quoting rules of native arguments.
 function Set-SecretValue {
     param([string]$Ns, [string]$Secret, [string]$Key, [string]$Value)
     $patchFile = New-TemporaryFile
@@ -489,11 +489,11 @@ foreach ($s in @("patient-secrets", "doctor-secrets", "manager-secrets")) {
 }
 Set-SecretValue $NsDmz "ingest-secrets" "REDIS_URL" (Get-RedisUrl "queue_ingest" $queueIngestPass $queueHost)
 Set-SecretValue $NsApp "worker-secrets" "REDIS_URL" (Get-RedisUrl "queue_worker" $queueWorkerPass $queueHost)
-Write-Host "[ok] Segreti presenti (esistenti conservati, mancanti generati)." -ForegroundColor Green
+Write-Host "[ok] Secrets present (existing ones kept, missing ones generated)." -ForegroundColor Green
 
 Write-Host "[+] Step 5: CloudNativePG Operator, PostgreSQL HA, NetworkPolicy..." -ForegroundColor Yellow
-# CloudNativePG 1.30.2: ultima release stabile (la 1.31 e' ancora in RC). Supporta PostgreSQL
-# 15-18 e Kubernetes 1.34-1.36, che e' la ragione del pin del nodo kind a 1.34.11.
+# CloudNativePG 1.30.2: latest stable release (1.31 is still an RC). It supports PostgreSQL
+# 15-18 and Kubernetes 1.34-1.36, which is why the kind node is pinned to 1.34.11.
 kubectl apply --server-side --force-conflicts -f k8s/vendor/cnpg-1.30.2.yaml
 kubectl rollout status deployment/cnpg-controller-manager -n cnpg-system --timeout=180s
 kubectl apply -f k8s/networkpolicy.yaml
@@ -501,16 +501,16 @@ kubectl apply -f k8s/postgres-ha.yaml
 Apply-TaggedManifest k8s/pg-backup-cronjob.yaml
 kubectl wait --for=condition=Ready cluster/diabetes-pg -n $NsData --timeout=600s
 
-# CA del cluster PostgreSQL (creata da CloudNativePG nella zona data): i client delle altre
-# zone ricevono una copia del solo certificato, a ogni deploy (CNPG la rinnova da sé).
+# CA of the PostgreSQL cluster (created by CloudNativePG in the data zone): the clients of the other
+# zones receive a copy of the certificate only, at every deploy (CNPG renews it by itself).
 $pgCaCrt = Get-SecretField $NsData "diabetes-pg-ca" 'ca\.crt'
 foreach ($ns in @($NsDmz, $NsId, $NsApp, $NsTrain, $NsMon)) {
     kubectl create secret generic diabetes-pg-ca -n $ns "--from-literal=ca.crt=$pgCaCrt" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
 }
 
 kubectl annotate cluster diabetes-pg -n $NsData ("scc.cluster/roles-sync=" + (Get-Date).ToUniversalTime().ToString("yyyyMMddHHmmss")) --overwrite | Out-Null
-# Le migrazioni concedono i permessi solo ai ruoli che esistono: si attende che CloudNativePG
-# abbia creato (o aggiornato) ogni ruolo con la password del suo Secret.
+# The migrations grant permissions only to the roles that exist: the deploy waits until CloudNativePG
+# has created (or updated) each role with the password of its Secret.
 foreach ($role in @("iam", "patient", "doctor", "manager", "ingest", "worker", "trainer", "aggregator", "retention", "sla")) {
     $expectedRv = kubectl get secret "pg-role-$role" -n $NsData -o jsonpath='{.metadata.resourceVersion}'
     $currentRv = ""
@@ -520,28 +520,28 @@ foreach ($role in @("iam", "patient", "doctor", "manager", "ingest", "worker", "
         Start-Sleep -Seconds 1
     }
     if ($currentRv -ne $expectedRv) {
-        throw "Timeout sincronizzazione managed.roles CNPG per saas_$role (atteso rv=$expectedRv, trovato=$currentRv)."
+        throw "Timeout syncing CNPG managed.roles for saas_$role (expected rv=$expectedRv, found=$currentRv)."
     }
 }
 
-Write-Host "[+] Step 6: Redis, Model Repository, firma baseline Ed25519, Alembic (10 ruoli + viste)..." -ForegroundColor Yellow
-# Redis non ha volume: un riavvio svuota coda e identity store, quindi lo si riavvia
-# solo quando i certificati sono stati rinnovati.
+Write-Host "[+] Step 6: Redis, Model Repository, Ed25519 baseline signature, Alembic (10 roles + views)..." -ForegroundColor Yellow
+# Redis has no volume: a restart empties the queue and the identity store, so it is restarted
+# only when the certificates have been renewed.
 kubectl apply -f k8s/redis.yaml
 Apply-TaggedManifest k8s/model-repo.yaml
 if ($certsRenewed) {
     kubectl rollout restart deployment/diabetes-redis-queue -n $NsApp
     kubectl rollout restart deployment/diabetes-redis-identity -n $NsId
 }
-# Il Model Repository tiene le versioni sul PVC (strategia Recreate): il riavvio non perde
-# nulla e serve a caricare l'immagine appena ricompilata, che ha lo stesso tag.
+# The Model Repository keeps the versions on the PVC (Recreate strategy): the restart loses
+# nothing and loads the freshly built image, which has the same tag.
 kubectl rollout restart deployment/diabetes-model-repo -n $NsData
 kubectl rollout status deployment/diabetes-redis-queue -n $NsApp --timeout=120s
 kubectl rollout status deployment/diabetes-redis-identity -n $NsId --timeout=120s
 kubectl rollout status deployment/diabetes-model-repo -n $NsData --timeout=120s
 
-# Firma il manifest baseline 1.0.0 con Ed25519 e lo pubblica sul Model Repository.
-# Token e chiave passano per variabili d'ambiente, rimosse subito dopo.
+# Signs the baseline 1.0.0 manifest with Ed25519 and publishes it to the Model Repository.
+# Token and key go through environment variables, removed right afterwards.
 $pfLog = [System.IO.Path]::GetTempFileName()
 $pfErr = [System.IO.Path]::GetTempFileName()
 $repoPf = Start-Process kubectl -ArgumentList "port-forward", "-n", $NsData, "svc/diabetes-model-repo", "18002:443" -NoNewWindow -PassThru -RedirectStandardOutput $pfLog -RedirectStandardError $pfErr
@@ -550,7 +550,7 @@ try {
     $env:MODEL_REPO_UPLOAD_TOKEN = $modelRepoToken
     $env:MODEL_SIGNING_PRIVATE_KEY_PEM = $modPriv
     & $pyExe scripts/publish_baseline_model.py
-    if ($LASTEXITCODE -ne 0) { throw "Pubblicazione del modello baseline fallita." }
+    if ($LASTEXITCODE -ne 0) { throw "Publishing the baseline model failed." }
 } finally {
     Remove-Item Env:MODEL_REPO_UPLOAD_TOKEN, Env:MODEL_SIGNING_PRIVATE_KEY_PEM -ErrorAction SilentlyContinue
     Stop-Process -Id $repoPf.Id -Force -ErrorAction SilentlyContinue
@@ -560,11 +560,11 @@ try {
 kubectl delete job diabetes-saas-seed -n $NsData --ignore-not-found | Out-Null
 Apply-TaggedManifest k8s/seed-job.yaml
 kubectl wait --for=condition=complete job/diabetes-saas-seed -n $NsData --timeout=180s
-# Le migrazioni possono aver tolto i permessi a un ruolo in ensure: absent: una nuova
-# riconciliazione permette a CloudNativePG di eliminarlo subito.
+# The migrations may have revoked the permissions of a role marked ensure: absent: a new
+# reconciliation lets CloudNativePG drop it straight away.
 kubectl annotate cluster diabetes-pg -n $NsData ("scc.cluster/roles-sync=" + (Get-Date).ToUniversalTime().ToString("yyyyMMddHHmmss") + "-post-migration") --overwrite | Out-Null
 
-Write-Host "[+] Step 7: Deploy microservizi per zona..." -ForegroundColor Yellow
+Write-Host "[+] Step 7: Deploying the per-zone microservices..." -ForegroundColor Yellow
 Apply-TaggedManifest k8s/deployment.yaml
 kubectl apply -f k8s/service.yaml
 kubectl apply -f k8s/ml-headless-service.yaml
@@ -585,9 +585,9 @@ Apply-TaggedManifest k8s/aggregation-cronjob.yaml
 Apply-TaggedManifest k8s/retention-cronjob.yaml
 Apply-TaggedManifest k8s/sla-monitor.yaml
 kubectl apply -f k8s/ingress.yaml
-# Un VirtualServer (o una VirtualServerRoute) che NGINX rifiuta lascia in uso la configurazione
-# precedente, con gli IP di pod che il rollout seguente elimina: il deploy si ferma invece di
-# lasciare il gateway senza servizi.
+# A VirtualServer (or VirtualServerRoute) that NGINX rejects leaves the earlier configuration
+# in use, with pod IPs that the following rollout removes: the deploy stops instead of
+# leaving the gateway without services.
 foreach ($res in @(
     @("virtualserver", $NsDmz, "diabetes-gateway"),
     @("virtualserverroute", $NsId, "iam-auth"),
@@ -597,8 +597,8 @@ foreach ($res in @(
     @("virtualserverroute", $NsApp, "doctor-api"),
     @("virtualserverroute", $NsApp, "manager-api")
 )) {
-    # Warning con il solo avviso "No endpoints found" e' atteso alla prima installazione: lo stato
-    # viene calcolato prima che i pod siano pronti e non viene ricalcolato quando compaiono.
+    # A Warning whose only message is "No endpoints found" is expected at the first installation: the state
+    # is computed before the pods are ready and is not recomputed when they appear.
     $state = ""
     for ($i = 0; $i -lt 30; $i++) {
         $state = kubectl get $res[0] $res[2] -n $res[1] -o jsonpath='{.status.state}' 2>$null
@@ -611,14 +611,14 @@ foreach ($res in @(
     $onlyMissingEndpoints = @($warnings | Where-Object { $_ -notlike "No endpoints found for service *" }).Count -eq 0
     if ($state -eq "Valid") { continue }
     if ($state -eq "Warning" -and $onlyMissingEndpoints) {
-        Write-Host "    $($res[0]) $($res[1])/$($res[2]): applicato, endpoint non ancora pronti (attesi dal rollout seguente)."
+        Write-Host "    $($res[0]) $($res[1])/$($res[2]): applied, endpoints not ready yet (expected after the following rollout)."
         continue
     }
-    throw "$($res[0]) $($res[1])/$($res[2]) stato '$state': $message"
+    throw "$($res[0]) $($res[1])/$($res[2]) state '$state': $message"
 }
-Write-Host "[OK] Gateway: VirtualServer e 6 VirtualServerRoute accettati da NGINX." -ForegroundColor Green
+Write-Host "[OK] Gateway: VirtualServer and 6 VirtualServerRoutes accepted by NGINX." -ForegroundColor Green
 
-# Deployment stateless per namespace: riavviati per caricare le immagini appena ricompilate.
+# Stateless Deployments per namespace: restarted to load the freshly built images.
 $deployments = @(
     @($NsApp, "diabetes-forecasting-api"), @($NsId, "diabetes-iam-api"), @($NsApp, "diabetes-patient-api"),
     @($NsApp, "diabetes-doctor-api"), @($NsApp, "diabetes-manager-api"), @($NsDmz, "diabetes-ingest-api"),
@@ -627,6 +627,6 @@ $deployments = @(
 foreach ($d in $deployments) { kubectl rollout restart "deployment/$($d[1])" -n $d[0] }
 foreach ($d in $deployments) { kubectl rollout status "deployment/$($d[1])" -n $d[0] --timeout=180s }
 
-Write-Host "`n[ok] Deployment HA per zone completato! Portale HTTPS: https://localhost" -ForegroundColor Green
+Write-Host "`n[ok] Per-zone HA deployment completed! HTTPS portal: https://localhost" -ForegroundColor Green
 kubectl get hpa -A
 foreach ($ns in $ProjectNamespaces) { kubectl get pods -n $ns -o wide }

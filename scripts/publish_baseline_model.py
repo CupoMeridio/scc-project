@@ -1,11 +1,11 @@
-"""Firma con Ed25519 il manifest del modello baseline e lo pubblica sul Model Repository.
+"""Sign the baseline model manifest with Ed25519 and publish it to the Model Repository.
 
-Usato da deploy_k8s.sh e deploy_k8s.ps1, con un port-forward verso diabetes-model-repo
-gia' aperto. Token e chiave privata arrivano da variabili d'ambiente, non da argomenti,
-cosi' non compaiono nell'elenco dei processi.
+Used by deploy_k8s.sh and deploy_k8s.ps1, with a port-forward towards diabetes-model-repo
+already open. Token and private key come from environment variables, not from arguments,
+so they do not appear in the process list.
 
-La pubblicazione e' ripetibile: con gli stessi pesi il repository risponde "resigned",
-con pesi diversi rifiuta con 409.
+Publishing can be repeated: with the same weights the repository answers "resigned",
+with different weights it refuses with 409.
 """
 
 import base64
@@ -34,14 +34,14 @@ def main() -> None:
         "metadata_b64": base64.b64encode(json.dumps(meta, indent=2).encode("utf-8")).decode("ascii"),
         "onnx_b64": base64.b64encode((model_dir / "model.onnx").read_bytes()).decode("ascii"),
     }
-    # Pesi esterni: presenti solo se l'esportazione ONNX li ha separati dal grafo.
+    # External weights: present only if the ONNX export separated them from the graph.
     data_path = model_dir / "model.onnx.data"
     if data_path.is_file():
         payload["data_b64"] = base64.b64encode(data_path.read_bytes()).decode("ascii")
-    # Il port-forward termina su 127.0.0.1: il certificato e' emesso per il nome del Service.
+    # The port-forward ends on 127.0.0.1: the certificate is issued for the Service name.
     r = httpx.put(url, json=payload, headers={"X-Repo-Token": token}, verify=False, timeout=15.0)
     r.raise_for_status()
-    print("[✓] Baseline modello 1.0.0 firmata Ed25519 e pubblicata nel Model Repository:", r.json())
+    print("[✓] Baseline model 1.0.0 signed with Ed25519 and published to the Model Repository:", r.json())
 
 
 if __name__ == "__main__":

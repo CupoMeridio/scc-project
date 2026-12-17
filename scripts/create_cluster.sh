@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # FILE: scripts/create_cluster.sh
-# RUOLO: crea il cluster KinD (1 nodo di controllo + 2 worker) con i Secret cifrati in etcd e
-#        l'audit log dell'API server. La chiave di cifratura viene generata alla prima
-#        creazione in ~/.config/scc-cluster/control-plane (fuori dal repository, permessi 600)
-#        e riusata per i cluster successivi; la policy dell'audit log viene dal repository.
-#        Usato da `make cluster-up` e da scripts/deploy_k8s.sh.
+# PURPOSE: creates the KinD cluster (1 control-plane node + 2 workers) with Secrets encrypted in etcd and
+#        the API server audit log. The encryption key is generated at the first
+#        creation in ~/.config/scc-cluster/control-plane (outside the repository, permissions 600)
+#        and reused for later clusters; the audit log policy comes from the repository.
+#        Used by `make cluster-up` and by scripts/deploy_k8s.sh.
 
 set -euo pipefail
 
@@ -17,8 +17,8 @@ mkdir -p "$CP_DIR"
 chmod 700 "$CP_DIR"
 ENC_FILE="${CP_DIR}/encryption-config.yaml"
 if [ ! -f "$ENC_FILE" ]; then
-  # secretbox (XSalsa20-Poly1305): il provider locale consigliato da Kubernetes. Il provider
-  # identity resta per ultimo solo per leggere eventuali Secret scritti prima della cifratura.
+  # secretbox (XSalsa20-Poly1305): the local provider recommended by Kubernetes. The identity
+  # provider stays last only to read any Secret written before encryption was enabled.
   umask 077
   cat > "$ENC_FILE" <<CONF
 apiVersion: apiserver.config.k8s.io/v1
@@ -33,7 +33,7 @@ resources:
               secret: $(openssl rand -base64 32)
       - identity: {}
 CONF
-  echo "[+] Chiave di cifratura dei Secret generata in ${ENC_FILE}."
+  echo "[+] Secret encryption key generated in ${ENC_FILE}."
 fi
 chmod 600 "$ENC_FILE"
 install -m 600 k8s/control-plane/audit-policy.yaml "${CP_DIR}/audit-policy.yaml"

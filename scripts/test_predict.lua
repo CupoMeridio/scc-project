@@ -1,33 +1,33 @@
 -- FILE: scripts/test_predict.lua
--- RUOLO: Script Lua interpretato dal benchmark multithread 'wrk' per generare richieste HTTP POST.
+-- PURPOSE: Lua script interpreted by the multithreaded 'wrk' benchmark to generate HTTP POST requests.
 
--- wrk.method: Imposta il verbo HTTP globale da utilizzare per tutte le richieste generate (POST).
+-- wrk.method: sets the global HTTP verb used for all generated requests (POST).
 wrk.method = "POST"
 
--- wrk.headers: Tabella Lua contenente gli header HTTP da includere in ciascuna richiesta.
--- "Content-Type": "application/json" dice al server FastAPI che il payload trasmesso è in formato JSON.
+-- wrk.headers: Lua table holding the HTTP headers included in each request.
+-- "Content-Type": "application/json" tells the FastAPI server that the payload is JSON.
 wrk.headers["Content-Type"] = "application/json"
 
--- math.randomseed(os.time()): Inizializza il generatore di numeri pseudocasuali di Lua
--- con i secondi correnti dell'orologio di sistema (Epoch time), per evitare che ogni esecuzione
--- generi la stessa identica sequenza di valori.
+-- math.randomseed(os.time()): initialises Lua's pseudo-random number generator
+-- with the current seconds of the system clock (Epoch time), so that each run does not
+-- generate the very same sequence of values.
 math.randomseed(os.time())
 
--- request(): Funzione speciale predefinita di wrk.
--- Viene invocata da wrk prima di inviare ciascuna richiesta HTTP per personalizzarne il contenuto.
+-- request(): special predefined wrk function.
+-- wrk calls it before sending each HTTP request, to customise its content.
 request = function()
-    -- math.random(10000, 59999): Genera un numero intero casuale compreso in un pool di 50.000 pazienti
-    -- (PATIENT_10000 .. PATIENT_59999), simulando i 50.000 clienti previsti dalla traccia di esame.
+    -- math.random(10000, 59999): random integer in a pool of 50,000 patients
+    -- (PATIENT_10000 .. PATIENT_59999), simulating the 50,000 customers expected by the assignment.
     local patient_id = "PATIENT_" .. math.random(10000, 59999)
     
-    -- Simula una glicemia casuale compresa tra 4.5 e 10.5 mmol/L.
+    -- Simulates a random glucose value between 4.5 and 10.5 mmol/L.
     local current_glucose = 4.5 + (math.random(0, 60) * 0.1)
     
-    -- Simula un livello di insulina (da 0 a 8 U) e tasso di assorbimento CHO Hovorka (da 0.0 a 6.0).
+    -- Simulates an insulin level (0 to 8 U) and a Hovorka CHO absorption rate (0.0 to 6.0).
     local recent_insulin = math.random(0, 8) * 1.0
     local recent_carbs = math.random(0, 60) * 0.1
 
-    -- Genera il payload conforme allo schema OhioT1DM (13 campioni di glucosio in mmol/L + 14 esogeni).
+    -- Builds the payload following the OhioT1DM schema (13 glucose samples in mmol/L + 14 exogenous).
     local payload = string.format([[{
   "patient_id": "%s",
   "glucose_history": [4.2, 4.0, 3.8, 3.6, 3.5, 3.7, 3.9, 4.3, 5.0, 5.5, 6.1, 6.7, %.1f],
@@ -37,11 +37,11 @@ request = function()
     return wrk.format("POST", "/predict", nil, payload)
 end
 
--- response(): Callback eseguito da wrk alla ricezione di ciascuna risposta HTTP.
--- Ispeziona lo status code e segnala immediatamente su stderr qualsiasi codice diverso da 200 OK
--- (es. 308 redirect, 429 rate limit o 503 unavailability), prevenendo falsi positivi nei report SLA.
+-- response(): callback run by wrk when each HTTP response arrives.
+-- It inspects the status code and immediately reports on stderr any code other than 200 OK
+-- (e.g. 308 redirect, 429 rate limit or 503 unavailability), preventing false positives in the SLA reports.
 response = function(status, headers, body)
     if status ~= 200 then
-        io.stderr:write(string.format("[WRK ATTENZIONE] Ricevuto codice HTTP %d (atteso 200 OK)\n", status))
+        io.stderr:write(string.format("[WRK WARNING] Received HTTP code %d (expected 200 OK)\n", status))
     end
 end

@@ -1,34 +1,34 @@
 #!/usr/bin/env bash
 # =============================================================================
 # FILE: scripts/setup_env.sh
-# RUOLO NEL PROGETTO: Crea gli ambienti virtuali Python (VENV) del progetto.
+# PURPOSE IN THE PROJECT: Creates the project's Python virtual environments (VENV).
 #
-# Due profili, entrambi solo CPU (il modello è già addestrato e incluso nel repo):
+# Two profiles, both CPU-only (the model is already trained and included in the repo):
 #   cpu-minimal : runtime FastAPI, ONNX Runtime, deploy e test (zero PyTorch, ~100MB)
-#   cpu-train   : tutto di cpu-minimal + PyTorch CPU per riaddestrare offline (default)
+#   cpu-train   : all of cpu-minimal + CPU PyTorch to retrain offline (default)
 # =============================================================================
 
-# set -e: interrompe immediatamente lo script se un comando fallisce
-# set -u: tratta variabili non definite come errori
-# set -o pipefail: restituisce il codice di errore dell'ultimo comando fallito in una pipeline
+# set -e: stops the script immediately if a command fails
+# set -u: treats undefined variables as errors
+# set -o pipefail: returns the error code of the last failed command in a pipeline
 set -euo pipefail
 
 HOST_OS="$(uname -s)"
 PYTHON_BIN="${PYTHON_BIN:-python3.14}"
 
-# Individua la cartella radice del progetto risalendo di un livello rispetto a scripts/
+# Finds the project root folder one level above scripts/
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENVS_DIR="${PROJECT_ROOT}/.venvs"
 SYMLINK_VENV="${PROJECT_ROOT}/venv"
 
-# Crea la directory nascosta .venvs se non esiste ancora
+# Creates the hidden .venvs directory if it does not exist yet
 mkdir -p "${VENVS_DIR}"
 
 PROFILE="${1:-cpu-train}"
 case "${PROFILE}" in
     cpu-minimal|cpu-train) ;;
     *)
-        echo "[-] Profilo non valido: ${PROFILE}. Profili validi: cpu-minimal, cpu-train."
+        echo "[-] Invalid profile: ${PROFILE}. Valid profiles: cpu-minimal, cpu-train."
         exit 1
         ;;
 esac
@@ -36,32 +36,32 @@ esac
 TARGET_VENV="${VENVS_DIR}/${PROFILE}"
 
 if ! command -v "${PYTHON_BIN}" >/dev/null 2>&1; then
-    echo "[-] Python 3.14 non trovato (comando: ${PYTHON_BIN})."
-    echo "    Installare Python 3.14 con supporto venv o impostare PYTHON_BIN al suo percorso."
+    echo "[-] Python 3.14 not found (command: ${PYTHON_BIN})."
+    echo "    Install Python 3.14 with venv support or set PYTHON_BIN to its path."
     exit 1
 fi
 
 PYTHON_VERSION="$("${PYTHON_BIN}" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
 if [ "${PYTHON_VERSION}" != "3.14" ]; then
-    echo "[-] È richiesto Python 3.14; trovato Python ${PYTHON_VERSION}."
+    echo "[-] Python 3.14 is required; found Python ${PYTHON_VERSION}."
     exit 1
 fi
 
 echo ""
 echo "====================================================================="
-echo "[*] Profilo selezionato: [ ${PROFILE} ]"
-echo "[*] Percorso ambiente  : ${TARGET_VENV}"
+echo "[*] Selected profile:   [ ${PROFILE} ]"
+echo "[*] Environment path:   ${TARGET_VENV}"
 echo "====================================================================="
 
 # -----------------------------------------------------------------------------
-# CONTROLLO REQUISITI DI BASE: python3-venv e ensurepip
+# BASIC REQUIREMENTS CHECK: python3-venv and ensurepip
 # -----------------------------------------------------------------------------
 if ! "${PYTHON_BIN}" -c "import ensurepip" >/dev/null 2>&1; then
-    echo "[-] Errore: il modulo 'ensurepip' di Python non e ancora installato sul sistema host."
+    echo "[-] Error: the Python 'ensurepip' module is not installed on the host system yet."
     if [ "${HOST_OS}" = "Darwin" ]; then
-        echo "    Installare Python 3 con Homebrew (brew install python) e riprovare."
+        echo "    Install Python 3 with Homebrew (brew install python) and try again."
     else
-        echo "    Su Debian/Ubuntu la gestione dei venv richiede il pacchetto 'python3-venv':"
+        echo "    On Debian/Ubuntu venv management requires the 'python3-venv' package:"
         echo "        sudo apt update && sudo apt install -y python3-venv python3-pip"
     fi
     exit 1
@@ -76,22 +76,22 @@ if [ -d "${TARGET_VENV}" ]; then
         VENV_VERSION="$("${TARGET_VENV}/bin/python3" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
     fi
     if [ "${VENV_VERSION}" != "3.14" ]; then
-        echo "[*] Ricreo il profilo '${PROFILE}' (Python ${VENV_VERSION}, richiesto 3.14)..."
+        echo "[*] Recreating the profile '${PROFILE}' (Python ${VENV_VERSION}, 3.14 required)..."
         rm -rf -- "${TARGET_VENV}"
     fi
 fi
 
 if [ -d "${TARGET_VENV}" ] && [ -f "${TARGET_VENV}/bin/python3" ] && [ -f "${TARGET_VENV}/bin/pip" ]; then
-    echo "[✓] L'ambiente '${PROFILE}' esiste gia ed e completo su Python 3.14."
-    echo "[*] Cambio istantaneo del puntatore 'venv' attivo..."
+    echo "[✓] The environment '${PROFILE}' already exists and is complete on Python 3.14."
+    echo "[*] Switching the active 'venv' pointer..."
 else
-    echo "[+] Creazione nuovo ambiente virtuale in ${TARGET_VENV}..."
+    echo "[+] Creating a new virtual environment in ${TARGET_VENV}..."
     "${PYTHON_BIN}" -m venv "${TARGET_VENV}"
     
-    echo "[+] Aggiornamento pip, setuptools e wheel..."
+    echo "[+] Upgrading pip, setuptools and wheel..."
     "${TARGET_VENV}/bin/pip" install --upgrade pip setuptools wheel
     
-    echo "[+] Installazione dipendenze base del microservizio, backend SaaS e suite di test..."
+    echo "[+] Installing the base dependencies of the microservice, SaaS backend and test suite..."
     "${TARGET_VENV}/bin/pip" install --require-hashes \
         -r "${PROJECT_ROOT}/requirements.lock" \
         -r "${PROJECT_ROOT}/requirements-saas.lock" \
@@ -99,11 +99,11 @@ else
 
     case "${PROFILE}" in
         cpu-minimal)
-            echo "[+] Profilo 'cpu-minimal': runtime API e test senza PyTorch."
+            echo "[+] Profile 'cpu-minimal': API runtime and tests without PyTorch."
             ;;
 
         cpu-train)
-            echo "[+] Profilo 'cpu-train': installazione PyTorch..."
+            echo "[+] Profile 'cpu-train': installing PyTorch..."
             if [ "${HOST_OS}" = "Darwin" ]; then
                 "${TARGET_VENV}/bin/pip" install "torch==2.15.0"
             else
@@ -111,33 +111,33 @@ else
                     "torch==2.15.0" \
                     --index-url https://download.pytorch.org/whl/cpu
             fi
-            echo "[+] Installazione dipendenze scientifiche per addestramento offline..."
+            echo "[+] Installing the scientific dependencies for offline training..."
             "${TARGET_VENV}/bin/pip" install --require-hashes -r "${PROJECT_ROOT}/requirements-train.lock"
             ;;
     esac
 fi
 
 # -----------------------------------------------------------------------------
-# CREAZIONE DEL SYMLINK UNIFICATO 'venv'
+# CREATION OF THE UNIFIED 'venv' SYMLINK
 # -----------------------------------------------------------------------------
 # ln -sfn:
-# -s: crea un link simbolico
-# -f: forza la sovrascrittura se il link esiste gia
-# -n: tratta il link a directory come un file normale evitando ricorsioni
-echo "[+] Aggiornamento link simbolico: ${SYMLINK_VENV} -> .venvs/${PROFILE}"
+# -s: creates a symbolic link
+# -f: forces overwriting if the link already exists
+# -n: treats a link to a directory as a normal file, avoiding recursion
+echo "[+] Updating the symbolic link: ${SYMLINK_VENV} -> .venvs/${PROFILE}"
 ln -sfn ".venvs/${PROFILE}" "${SYMLINK_VENV}"
 
 # -----------------------------------------------------------------------------
-# TEST DI VALIDAZIONE DELL'AMBIENTE ATTIVATO
+# VALIDATION TEST OF THE ACTIVATED ENVIRONMENT
 # -----------------------------------------------------------------------------
 echo ""
 echo "====================================================================="
-echo "[✓] Ambiente virtuale [ ${PROFILE} ] configurato ed agganciato con successo!"
+echo "[✓] Virtual environment [ ${PROFILE} ] configured and linked successfully!"
 echo "====================================================================="
-echo "Per l'attivazione manuale nella shell corrente, eseguire:"
+echo "To activate it manually in the current shell, run:"
 echo "    source venv/bin/activate"
 echo ""
-echo "Stato dei componenti rilevati in questo ambiente:"
+echo "Status of the components detected in this environment:"
 "${SYMLINK_VENV}/bin/python3" -c "
 import sys
 print(f'  - Python Executable : {sys.executable}')
@@ -145,18 +145,18 @@ try:
     import fastapi
     print(f'  - FastAPI           : v{fastapi.__version__} (OK)')
 except ImportError:
-    print('  - FastAPI           : Assente')
+    print('  - FastAPI           : Missing')
 
 try:
     import onnxruntime as ort
     print(f'  - ONNX Runtime      : v{ort.__version__} (OK)')
 except ImportError:
-    print('  - ONNX Runtime      : Assente')
+    print('  - ONNX Runtime      : Missing')
 
 try:
     import torch
     print(f'  - PyTorch           : v{torch.__version__} (CPU)')
 except ImportError:
-    print('  - PyTorch           : Non installato (modalita lightweight)')
+    print('  - PyTorch           : Not installed (lightweight mode)')
 "
 echo "====================================================================="

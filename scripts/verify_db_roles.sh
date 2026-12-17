@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # FILE: scripts/verify_db_roles.sh
-# RUOLO: Prova assertiva (V3) dei ruoli DB minimi (uno per servizio) e trigger append-only su PostgreSQL HA reale.
-#        Esce con codice != 0 se un permesso o un trigger è rotto; salva output grezzo in evidence/audit_reports/.
+# PURPOSE: Assertive check (V3) of the minimal DB roles (one per service) and of the append-only trigger on real PostgreSQL HA.
+#        Exits with a code != 0 if a permission or a trigger is broken; saves the raw output in evidence/audit_reports/.
 
 set -euo pipefail
 
@@ -29,8 +29,8 @@ PG_TRN=$(kubectl get secret -n "$NAMESPACE" pg-role-trainer -o jsonpath='{.data.
 PG_AGG=$(kubectl get secret -n "$NAMESPACE" pg-role-aggregator -o jsonpath='{.data.password}' | base64 -d)
 PG_RET=$(kubectl get secret -n "$NAMESPACE" pg-role-retention -o jsonpath='{.data.password}' | base64 -d)
 PG_SLA=$(kubectl get secret -n "$NAMESPACE" pg-role-sla -o jsonpath='{.data.password}' | base64 -d)
-# I controlli girano sul primario: su una replica le scritture fallirebbero per la sola
-# lettura e un DENY risulterebbe superato senza merito.
+# The checks run on the primary: on a replica writes would fail only because it is
+# read-only, and a DENY would pass undeservedly.
 PG_PRIMARY=$(kubectl get cluster diabetes-pg -n "$NAMESPACE" -o jsonpath='{.status.currentPrimary}')
 PG_MIG=$(kubectl get secret -n "$NAMESPACE" migrator-secrets -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
 
@@ -67,7 +67,7 @@ expect_deny saas_manager "$PG_MGR" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_man
 expect_ok saas_manager "$PG_MGR" "SELECT generated_at FROM v_manager_overview;"
 expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM v_training_cgm_series;"
 
-# Servizio medico: pazienti (con nome ed email), diete, flag e interventi; nessun pasto inserito.
+# Doctor service: patients (with name and email), diets, flags and interventions; no meal inserted.
 expect_ok saas_doctor "$PG_DOC" "SELECT count(*) FROM patients;"
 expect_ok saas_doctor "$PG_DOC" "SELECT count(full_name) FROM patients;"
 expect_ok saas_doctor "$PG_DOC" "SELECT count(*) FROM doctor_profiles;"
@@ -80,7 +80,7 @@ expect_deny saas_doctor "$PG_DOC" "INSERT INTO meals_predictions (patient_id, ca
 expect_deny saas_doctor "$PG_DOC" "UPDATE patients SET doctor_id = doctor_id WHERE false;"
 expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM refresh_tokens;"
 
-# Servizio paziente: profilo senza nome ed email, campioni e pasti; può solo inserire pasti.
+# Patient service: profile without name and email, samples and meals; it can only insert meals.
 expect_ok saas_patient "$PG_PAT" "SELECT count(patient_code) FROM patients;"
 expect_ok saas_patient "$PG_PAT" "SELECT count(full_name) FROM doctor_profiles;"
 expect_ok saas_patient "$PG_PAT" "SELECT count(*) FROM cgm_readings;"
@@ -94,13 +94,13 @@ expect_deny saas_patient "$PG_PAT" "SELECT count(*) FROM devices;"
 expect_deny saas_patient "$PG_PAT" "UPDATE patients SET diet_carb_limit_g = 1 WHERE false;"
 expect_deny saas_patient "$PG_PAT" "UPDATE meals_predictions SET flag_reviewed_at = now() WHERE false;"
 
-# Il ruolo del servizio unico precedente non esiste più (CloudNativePG, ensure: absent).
+# The saas_clinical role must not exist (CloudNativePG, ensure: absent).
 ROLE_GONE=$(kubectl exec -n "$NAMESPACE" "$PG_PRIMARY" -c postgres -- \
   psql -U postgres -d diabetes_saas -Atc "SELECT count(*) FROM pg_roles WHERE rolname='saas_clinical';" 2>/dev/null || echo "?")
 if [ "$ROLE_GONE" = "0" ]; then
-  say "[OK]   saas_clinical rimosso"
+  say "[OK]   saas_clinical absent"
 else
-  say "[FAIL] saas_clinical ancora presente (count=${ROLE_GONE})"
+  say "[FAIL] saas_clinical still present (count=${ROLE_GONE})"
   exit 1
 fi
 
@@ -131,7 +131,7 @@ expect_ok saas_worker "$PG_WRK" "SELECT count(*) FROM patients WHERE consent_giv
 expect_deny saas_worker "$PG_WRK" "SELECT count(expires_at) FROM refresh_tokens;"
 expect_deny saas_worker "$PG_WRK" "DELETE FROM revoked_tokens WHERE expires_at < now() - interval '100 years';"
 
-# Job di retention: solo cancellazioni (con le colonne per scegliere le righe) e audit log.
+# Retention job: deletions only (with the columns needed to pick the rows) and audit log.
 expect_ok saas_retention "$PG_RET" "DELETE FROM cgm_readings WHERE recorded_at < now() - interval '100 years';"
 expect_ok saas_retention "$PG_RET" "DELETE FROM revoked_tokens WHERE expires_at < now() - interval '100 years';"
 expect_ok saas_retention "$PG_RET" "SELECT count(*) FROM patients WHERE consent_withdrawn_at IS NOT NULL;"
@@ -144,7 +144,7 @@ expect_ok saas_retention "$PG_RET" "DELETE FROM sla_measures WHERE measured_at <
 expect_ok saas_retention "$PG_RET" "SELECT count(*) FROM users WHERE is_test_account;"
 expect_deny saas_retention "$PG_RET" "SELECT username FROM users LIMIT 1;"
 
-# SLA monitor: scrive solo le proprie misure, non legge nulla (nemmeno le misure).
+# SLA monitor: writes only its own measures, reads nothing (not even the measures).
 expect_ok saas_sla "$PG_SLA" "INSERT INTO sla_measures (measured_at, kind, ok) SELECT now(), 'forecast', true WHERE false;"
 expect_deny saas_sla "$PG_SLA" "SELECT count(*) FROM sla_measures;"
 expect_deny saas_sla "$PG_SLA" "SELECT count(*) FROM patients;"
@@ -153,7 +153,7 @@ expect_deny saas_sla "$PG_SLA" "DELETE FROM sla_measures WHERE false;"
 expect_ok saas_manager "$PG_MGR" "SELECT count(*) FROM sla_measures;"
 expect_deny saas_worker "$PG_WRK" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_overview;"
 
-# Job di aggregazione: solo REFRESH (MAINTAIN), nessuna lettura delle viste o delle tabelle.
+# Aggregation job: REFRESH only (MAINTAIN), no reads of the views or of the tables.
 expect_ok saas_aggregator "$PG_AGG" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_overview;"
 expect_ok saas_aggregator "$PG_AGG" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_risk_distribution;"
 expect_ok saas_aggregator "$PG_AGG" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_weekly_interventions;"
@@ -175,4 +175,4 @@ expect_deny saas_patient "$PG_PAT" "TRUNCATE TABLE audit_logs;"
 expect_deny saas_patient "$PG_PAT" "DROP TRIGGER audit_log_no_modification ON audit_logs;"
 expect_deny saas_migrator "$PG_MIG" "DELETE FROM audit_logs;"
 
-say "[✓] Tutti i controlli sui ruoli DB e sul trigger append-only sono passati. Report: $REPORT"
+say "[✓] All checks on the DB roles and on the append-only trigger passed. Report: $REPORT"

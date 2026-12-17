@@ -83,7 +83,7 @@ def test_ingest_sends_device_key_header_and_body(fake_server, capsys):
     assert body["insulin_u"] == 1.0
     assert body["insulin_next_u"] == [1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
     assert "recorded_at" in body
-    assert "Ingestione completata" in capsys.readouterr().out
+    assert "Ingestion completed" in capsys.readouterr().out
 
 
 def test_ingest_401_returns_nonzero(fake_server, capsys):
