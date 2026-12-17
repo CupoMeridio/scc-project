@@ -337,12 +337,12 @@ th {
   color: var(--red-fg);
 }
 
-/* RF11: riga con deviazione significativa tra previsto e misurato */
+/* RF11: row with a significant deviation between predicted and measured */
 tr.row-alert td {
   background: var(--red-bg);
 }
 
-/* RF12: elenco dei trend rilevati nel banner del medico */
+/* RF12: list of the detected trends in the doctor banner */
 .trend-list {
   margin: 6px 0 8px 18px;
   padding: 0;
@@ -393,7 +393,7 @@ tr.row-alert td {
   margin-bottom: 12px;
 }
 
-/* Utility classes per sostituire stili inline (rimozione CSP unsafe-inline) */
+/* Utility classes used instead of inline styles: the CSP does not allow 'unsafe-inline' */
 .btn-block { width: 100%; }
 .align-end { align-items: end; }
 .mb-0 { margin-bottom: 0; }

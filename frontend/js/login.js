@@ -30,7 +30,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         }),
       });
       if (data.mfa_required) {
-        // Password corretta: serve il codice TOTP (il server ha lasciato un cookie breve).
+        // Correct password: the TOTP code is needed (the server has set a short-lived cookie).
         form.classList.add("hidden");
         totpForm.classList.remove("hidden");
         totpInput.focus();

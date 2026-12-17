@@ -20,7 +20,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     e.preventDefault();
     const box = document.getElementById("mealOutcomeBox");
     box.className = "banner banner-info";
-    box.textContent = "Calcolo previsione a +30 minuti in corso...";
+    box.textContent = "Computing the +30 minute forecast...";
     box.classList.remove("hidden");
 
     try {
@@ -32,18 +32,18 @@ document.addEventListener("DOMContentLoaded", async () => {
 
       const style = outcomeStyle(res.outcome_code);
       box.className = `banner ${style.banner}`;
-      // Valori nulli (esito NO_RECENT_DATA): nessun numero inventato, si mostra "n/d" (N5).
+      // Null values (NO_RECENT_DATA outcome): no number is shown, only "n/a" (N5).
       const currentTxt =
-        res.current_glucose_mmol_l !== null ? `${res.current_glucose_mmol_l.toFixed(2)} mmol/L` : "n/d";
+        res.current_glucose_mmol_l !== null ? `${res.current_glucose_mmol_l.toFixed(2)} mmol/L` : "n/a";
       const forecastTxt =
         res.forecasted_glucose_mmol_l !== null
           ? `${res.forecasted_glucose_mmol_l.toFixed(2)} mmol/L (${res.forecasted_glucose_mg_dl.toFixed(0)} mg/dL)`
-          : "n/d";
+          : "n/a";
       box.innerHTML =
-        `<strong>${escapeHtml(style.label)}</strong> — Attuale: ${currentTxt} | ` +
-        `Previsione +30m: <strong>${forecastTxt}</strong><br>` +
+        `<strong>${escapeHtml(style.label)}</strong> — Current: ${currentTxt} | ` +
+        `Forecast +30m: <strong>${forecastTxt}</strong><br>` +
         `${escapeHtml(res.outcome_message)}` +
-        (res.doctor_flag ? "<br><em>Nota: evento segnalato silenziosamente al tuo diabetologo.</em>" : "");
+        (res.doctor_flag ? "<br><em>Note: the event was silently flagged to your diabetologist.</em>" : "");
 
       await loadSummary();
       await loadHistory(activeRange);
@@ -57,11 +57,11 @@ document.addEventListener("DOMContentLoaded", async () => {
 async function loadSummary() {
   const s = await apiFetch("/api/patient/summary");
   document.getElementById("kpiGlucose").textContent =
-    s.latest_glucose_mmol !== null ? `${s.latest_glucose_mmol.toFixed(2)} mmol/L` : "N/D";
+    s.latest_glucose_mmol !== null ? `${s.latest_glucose_mmol.toFixed(2)} mmol/L` : "N/A";
   document.getElementById("kpiGlucoseSub").textContent =
-    s.latest_glucose_mg_dl !== null ? `${s.latest_glucose_mg_dl.toFixed(0)} mg/dL (${formatDateTime(s.latest_reading_at)})` : "Nessuna lettura recente";
+    s.latest_glucose_mg_dl !== null ? `${s.latest_glucose_mg_dl.toFixed(0)} mg/dL (${formatDateTime(s.latest_reading_at)})` : "No recent reading";
   document.getElementById("kpiDiet").textContent = `${s.diet_carb_limit_g.toFixed(0)} g`;
-  document.getElementById("kpiDoctor").textContent = `Medico: ${s.doctor_name}`;
+  document.getElementById("kpiDoctor").textContent = `Doctor: ${s.doctor_name}`;
   document.getElementById("kpiMeals").textContent = s.total_meals_recorded;
   document.getElementById("kpiFlags").textContent = s.flagged_events_count;
 }
@@ -70,13 +70,13 @@ async function loadHistory(range) {
   const data = await apiFetch(`/api/patient/history?range=${encodeURIComponent(range)}`);
 
   const sampled = downsampleReadings(data.readings);
-  // Le previsioni a +30 min sono i valori reali prodotti dal modello alla dichiarazione
-  // del pasto (RF10), non un campo inventato per singola lettura.
+  // The +30 min forecasts are the real values the model produced when the meal
+  // was declared (RF10).
   const predicted = alignMealForecasts(sampled, data.meals);
 
   patientChart = renderGlucoseChart("patientChart", patientChart, sampled, [
     {
-      label: "Glicemia Misurata (mmol/L)",
+      label: "Measured Glucose (mmol/L)",
       data: sampled.map((r) => r.glucose_mmol),
       borderColor: "#162231",
       backgroundColor: "rgba(22, 34, 49, 0.08)",
@@ -84,7 +84,7 @@ async function loadHistory(range) {
       pointRadius: 2,
     },
     {
-      label: "Previsione +30 min (mmol/L)",
+      label: "Forecast +30 min (mmol/L)",
       data: predicted,
       borderColor: "#145da0",
       borderDash: [4, 4],
@@ -95,7 +95,7 @@ async function loadHistory(range) {
 
   const tbody = document.getElementById("mealsTableBody");
   if (data.meals.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6" class="muted">Nessun pasto registrato in questo intervallo.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" class="muted">No meal recorded in this range.</td></tr>';
     return;
   }
   tbody.innerHTML = data.meals
@@ -105,10 +105,10 @@ async function loadHistory(range) {
         <tr>
           <td>${escapeHtml(formatDateTime(m.declared_at))}</td>
           <td>${m.carbs_g.toFixed(0)} g</td>
-          <td>${m.current_glucose_mmol !== null ? `${m.current_glucose_mmol.toFixed(2)} mmol/L` : "n/d"}</td>
-          <td>${m.forecasted_glucose_mmol !== null ? `${m.forecasted_glucose_mmol.toFixed(2)} mmol/L` : "n/d"}</td>
+          <td>${m.current_glucose_mmol !== null ? `${m.current_glucose_mmol.toFixed(2)} mmol/L` : "n/a"}</td>
+          <td>${m.forecasted_glucose_mmol !== null ? `${m.forecasted_glucose_mmol.toFixed(2)} mmol/L` : "n/a"}</td>
           <td><span class="badge ${st.badge}">${escapeHtml(st.label)}</span></td>
-          <td>${m.doctor_flag ? '<span class="badge badge-red">Sì</span>' : "No"}</td>
+          <td>${m.doctor_flag ? '<span class="badge badge-red">Yes</span>' : "No"}</td>
         </tr>`;
     })
     .join("");

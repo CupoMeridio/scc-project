@@ -1,52 +1,52 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Secondo fattore — Sistema Monitoraggio Diabete T1D</title>
+  <title>Second factor — T1D Diabetes Monitoring System</title>
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
   <div class="login-shell">
     <div class="card login-card">
-      <h2>Secondo fattore (TOTP)</h2>
+      <h2>Second factor (TOTP)</h2>
       <p id="mfaIntro" class="muted"></p>
 
-      <!-- Attivazione: QR mostrato una sola volta, poi il primo codice conferma. -->
+      <!-- Enrolment: the QR code is shown only once, then the first code confirms it. -->
       <div id="enrollSection" class="hidden">
-        <button id="startEnrollBtn" type="button" class="btn btn-primary btn-block">Genera il codice QR</button>
+        <button id="startEnrollBtn" type="button" class="btn btn-primary btn-block">Generate the QR code</button>
         <div id="qrBox" class="hidden">
-          <p class="muted">Inquadra il QR con un'app di autenticazione (per esempio FreeOTP o Aegis). Viene mostrato una sola volta.</p>
-          <img id="qrImage" alt="Codice QR per l'app di autenticazione" width="220" height="220" />
-          <p class="muted">Se non puoi inquadrarlo, inserisci a mano questa chiave: <code id="manualSecret"></code></p>
+          <p class="muted">Scan the QR code with an authenticator app (for example FreeOTP or Aegis). It is shown only once.</p>
+          <img id="qrImage" alt="QR code for the authenticator app" width="220" height="220" />
+          <p class="muted">If you cannot scan it, enter this key by hand: <code id="manualSecret"></code></p>
           <form id="activateForm">
             <div class="form-row">
-              <label for="activateCode">Codice mostrato dall'app</label>
+              <label for="activateCode">Code shown by the app</label>
               <input id="activateCode" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="123456" />
             </div>
-            <button type="submit" class="btn btn-primary btn-block">Attiva</button>
+            <button type="submit" class="btn btn-primary btn-block">Activate</button>
           </form>
         </div>
       </div>
 
-      <!-- Secondo fattore attivo: i pazienti possono disattivarlo con password e codice. -->
+      <!-- Second factor active: patients can turn it off with password and code. -->
       <div id="activeSection" class="hidden">
-        <div class="banner banner-green">Il secondo fattore è attivo.</div>
+        <div class="banner banner-green">The second factor is active.</div>
         <form id="disableForm" class="hidden">
           <div class="form-row">
             <label for="disablePassword">Password</label>
             <input id="disablePassword" type="password" autocomplete="current-password" required />
           </div>
           <div class="form-row">
-            <label for="disableCode">Codice dell'app</label>
+            <label for="disableCode">App code</label>
             <input id="disableCode" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="123456" />
           </div>
-          <button type="submit" class="btn btn-outline btn-block">Disattiva il secondo fattore</button>
+          <button type="submit" class="btn btn-outline btn-block">Turn off the second factor</button>
         </form>
       </div>
 
       <div id="mfaError" class="banner banner-red hidden"></div>
-      <p><a id="homeLink" href="/index.html" class="hidden">Torna alla tua area</a></p>
+      <p><a id="homeLink" href="/index.html" class="hidden">Back to your area</a></p>
     </div>
   </div>
 

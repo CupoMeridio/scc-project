@@ -16,7 +16,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("activeSection").classList.remove("hidden");
     homeLink.classList.remove("hidden");
     if (user.role === "patient") {
-      intro.textContent = "Al login, dopo la password, ti viene chiesto il codice dell'app.";
+      intro.textContent = "At login, after the password, you are asked for the app code.";
       const disableForm = document.getElementById("disableForm");
       disableForm.classList.remove("hidden");
       disableForm.addEventListener("submit", async (e) => {
@@ -36,14 +36,14 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
       });
     } else {
-      intro.textContent = "Per il tuo ruolo il secondo fattore è obbligatorio e resta sempre attivo.";
+      intro.textContent = "For your role the second factor is mandatory and always stays active.";
     }
     return;
   }
 
   intro.textContent = user.mfa_setup_required
-    ? "Per il tuo ruolo il secondo fattore è obbligatorio: attivalo per accedere alla tua area."
-    : "Facoltativo: protegge il tuo account anche se qualcuno scopre la password.";
+    ? "For your role the second factor is mandatory: activate it to access your area."
+    : "Optional: it protects your account even if someone finds out the password.";
   if (!user.mfa_setup_required) homeLink.classList.remove("hidden");
   document.getElementById("enrollSection").classList.remove("hidden");
 

@@ -1,4 +1,4 @@
-/* Helper condivisi: sessione su cookie HttpOnly (nessun token in localStorage) e rendering sicuro */
+/* Shared helpers: session on an HttpOnly cookie (no token in localStorage) and safe rendering */
 const ROLE_HOME = {
   patient: "/patient.html",
   doctor: "/doctor.html",
@@ -8,19 +8,19 @@ const ROLE_HOME = {
 const CHANGE_PASSWORD_PAGE = "/change-password.html";
 const MFA_PAGE = "/mfa.html";
 const PENDING_STEPS = {
-  PASSWORD_CHANGE_REQUIRED: { page: CHANGE_PASSWORD_PAGE, message: "È necessario cambiare la password prima di continuare." },
-  MFA_SETUP_REQUIRED: { page: MFA_PAGE, message: "Attiva il secondo fattore prima di continuare." },
+  PASSWORD_CHANGE_REQUIRED: { page: CHANGE_PASSWORD_PAGE, message: "You must change your password before continuing." },
+  MFA_SETUP_REQUIRED: { page: MFA_PAGE, message: "Activate the second factor before continuing." },
 };
 
-/** Mostra un messaggio d'errore nel riquadro indicato. */
+/** Shows an error message in the given box. */
 function showError(box, message) {
   box.textContent = message;
   box.classList.remove("hidden");
 }
 
 /**
- * Passi in sospeso dell'account, in ordine: cambio della password temporanea, poi
- * attivazione del secondo fattore (obbligatorio per medici e responsabile del centro).
+ * Pending account steps, in order: change of the temporary password, then
+ * activation of the second factor (mandatory for doctors and the center manager).
  */
 function redirectToPendingStep(user) {
   if (!user) return false;
@@ -43,7 +43,7 @@ async function logout() {
       credentials: "same-origin",
     });
   } catch {
-    // Anche in caso di errore di rete reindirizza al login
+    // Redirect to the login even on a network error
   }
   window.location.href = "/index.html";
 }
@@ -51,9 +51,9 @@ async function logout() {
 let refreshInFlight = null;
 
 /**
- * Rinnova la sessione con il refresh token (cookie HttpOnly). Una sola richiesta alla volta:
- * più chiamate scadute insieme aspettano lo stesso rinnovo, perché il refresh token è
- * monouso e un secondo uso farebbe chiudere la sessione. 409 = rinnovata da un'altra scheda.
+ * Renews the session with the refresh token (HttpOnly cookie). One request at a time:
+ * several calls that expire together wait for the same renewal, because the refresh token is
+ * single-use and a second use would close the session. 409 = renewed by another tab.
  */
 function refreshSession() {
   if (!refreshInFlight) {
@@ -67,12 +67,12 @@ function refreshSession() {
   return refreshInFlight;
 }
 
-/** Login e rinnovo rispondono 401 per credenziali o sessione non valide: niente rinnovo. */
+/** Login and renewal answer 401 for invalid credentials or session: no renewal. */
 function isLoginCall(path) {
   return path.startsWith("/api/auth/login") || path === "/api/auth/refresh";
 }
 
-/** fetch con la sessione: su 401 rinnova una volta e ripete la richiesta. */
+/** fetch with the session: on 401 it renews once and repeats the request. */
 async function fetchWithSession(path, init) {
   const res = await fetch(path, { ...init, credentials: "same-origin" });
   if (res.status !== 401 || isLoginCall(path)) return res;
@@ -112,10 +112,10 @@ async function apiFetch(path, options = {}) {
   const res = await fetchWithSession(path, { ...options, headers });
   if (res.status === 401 && !isLoginCall(path)) {
     window.location.href = "/index.html";
-    throw new Error("Sessione non autenticata o scaduta");
+    throw new Error("Session not authenticated or expired");
   }
   const data = await res.json().catch(() => ({}));
-  // Il server impone un passo in sospeso (cambio password, secondo fattore): pagina dedicata.
+  // The server requires a pending step (password change, second factor): dedicated page.
   const pending = res.status === 403 && data.detail && PENDING_STEPS[data.detail.code];
   if (pending) {
     window.location.href = pending.page;
@@ -123,7 +123,7 @@ async function apiFetch(path, options = {}) {
   }
   if (!res.ok) {
     const detail = data.detail;
-    const message = typeof detail === "string" ? detail : (detail && detail.message) || `Errore HTTP ${res.status}`;
+    const message = typeof detail === "string" ? detail : (detail && detail.message) || `HTTP error ${res.status}`;
     throw new Error(message);
   }
   return data;
@@ -139,9 +139,9 @@ function escapeHtml(value) {
 }
 
 function formatDateTime(iso) {
-  if (!iso) return "N/D";
+  if (!iso) return "N/A";
   const d = new Date(iso);
-  return d.toLocaleString("it-IT", {
+  return d.toLocaleString("en-GB", {
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",
@@ -153,10 +153,10 @@ const FORECAST_HORIZON_MS = 30 * 60 * 1000;
 const CHART_MAX_BUCKETS = 80;
 
 /**
- * Riduce le letture CGM per il grafico senza perdere picchi e cali: divide la serie in
- * al più CHART_MAX_BUCKETS intervalli e di ognuno tiene la lettura minima e la massima,
- * in ordine di tempo. Un campionamento a passo fisso (una lettura ogni N) scarterebbe
- * proprio i valori estremi, cioè le ipoglicemie e le iperglicemie brevi.
+ * Reduces the CGM readings for the chart without losing peaks and dips: it splits the series into
+ * at most CHART_MAX_BUCKETS intervals and keeps the minimum and maximum reading of each,
+ * in time order. Fixed-step sampling (one reading every N) would discard exactly
+ * the extreme values, that is the short hypoglycemias and hyperglycemias.
  */
 function downsampleReadings(readings, maxBuckets = CHART_MAX_BUCKETS) {
   if (readings.length <= maxBuckets * 2) return readings.slice();
@@ -176,7 +176,7 @@ function downsampleReadings(readings, maxBuckets = CHART_MAX_BUCKETS) {
   return out;
 }
 
-/** Grafico della glicemia comune a paziente e medico: distrugge il precedente e ne crea uno nuovo. */
+/** Glucose chart shared by patient and doctor: destroys the previous one and creates a new one. */
 function renderGlucoseChart(canvasId, previousChart, sampledReadings, datasets) {
   if (previousChart) previousChart.destroy();
   return new Chart(document.getElementById(canvasId).getContext("2d"), {
@@ -190,7 +190,7 @@ function renderGlucoseChart(canvasId, previousChart, sampledReadings, datasets) 
   });
 }
 
-/** Indice del punto campionato più vicino a `timeMs`, oppure -1 se fuori dall'intervallo del grafico. */
+/** Index of the sampled point closest to `timeMs`, or -1 if outside the chart range. */
 function nearestReadingIndex(times, timeMs) {
   if (times.length === 0 || timeMs < times[0] || timeMs > times[times.length - 1]) return -1;
   let bestIdx = -1;
@@ -206,9 +206,9 @@ function nearestReadingIndex(times, timeMs) {
 }
 
 /**
- * Allinea le previsioni a +30 min dei pasti (dato reale del modello, RF10) ai punti del
- * grafico CGM campionati. Ogni previsione è posizionata all'istante a cui si riferisce,
- * cioè 30 minuti dopo il pasto, così si confronta con la glicemia misurata in quel momento (RF11).
+ * Aligns the +30 min meal forecasts (real model output, RF10) with the sampled points of the
+ * CGM chart. Each forecast is placed at the instant it refers to,
+ * that is 30 minutes after the meal, so it can be compared with the glucose measured at that moment (RF11).
  */
 function alignMealForecasts(sampledReadings, meals) {
   const points = new Array(sampledReadings.length).fill(null);
@@ -222,8 +222,8 @@ function alignMealForecasts(sampledReadings, meals) {
 }
 
 /**
- * RF11: posiziona le deviazioni significative (previsto vs misurato) sui punti del grafico,
- * all'istante a cui si riferisce la previsione.
+ * RF11: places the significant deviations (predicted vs measured) on the chart points,
+ * at the instant the forecast refers to.
  */
 function alignSignificantDeviations(sampledReadings, deviations) {
   const points = new Array(sampledReadings.length).fill(null);
@@ -238,19 +238,19 @@ function alignSignificantDeviations(sampledReadings, deviations) {
 
 function outcomeStyle(code) {
   if (code === "PROCEED_REGULAR") {
-    return { badge: "badge-green", banner: "banner-green", label: "Regolare" };
+    return { badge: "badge-green", banner: "banner-green", label: "Regular" };
   }
   if (code === "PROCEED_WITH_WARNING") {
-    return { badge: "badge-orange", banner: "banner-orange", label: "Avviso Dieta / Margine" };
+    return { badge: "badge-orange", banner: "banner-orange", label: "Diet / Margin Warning" };
   }
   if (code === "RISK_OF_HYPOGLYCEMIA") {
-    return { badge: "badge-red", banner: "banner-red", label: "Rischio Ipoglicemia" };
+    return { badge: "badge-red", banner: "banner-red", label: "Hypoglycemia Risk" };
   }
   if (code === "RISK_OF_HYPERGLYCEMIA") {
-    return { badge: "badge-red", banner: "banner-red", label: "Rischio Iperglicemia" };
+    return { badge: "badge-red", banner: "banner-red", label: "Hyperglycemia Risk" };
   }
   if (code === "NO_RECENT_DATA") {
-    return { badge: "badge-orange", banner: "banner-orange", label: "Dati Sensore Non Recenti" };
+    return { badge: "badge-orange", banner: "banner-orange", label: "Sensor Data Not Recent" };
   }
-  return { badge: "badge-red", banner: "banner-red", label: "Esito Sconosciuto" };
+  return { badge: "badge-red", banner: "banner-red", label: "Unknown Outcome" };
 }

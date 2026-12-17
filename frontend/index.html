@@ -1,36 +1,36 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Accesso — Sistema Monitoraggio Diabete T1D</title>
+  <title>Sign in — T1D Diabetes Monitoring System</title>
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
   <div class="login-shell">
     <div class="card login-card">
-      <h2>Diabete T1D — Portale Clinico SaaS</h2>
-      <p class="muted">Accedi con le tue credenziali personali. Il controllo degli accessi e dei ruoli avviene lato server tramite sessione sicura.</p>
+      <h2>T1D Diabetes — SaaS Clinical Portal</h2>
+      <p class="muted">Sign in with your personal credentials. Access and role checks happen on the server through a secure session.</p>
 
       <form id="loginForm">
         <div class="form-row">
-          <label for="username">Nome utente</label>
-          <input id="username" name="username" type="text" autocomplete="username" required placeholder="Inserisci username" />
+          <label for="username">Username</label>
+          <input id="username" name="username" type="text" autocomplete="username" required placeholder="Enter username" />
         </div>
         <div class="form-row">
           <label for="password">Password</label>
-          <input id="password" name="password" type="password" autocomplete="current-password" required placeholder="Inserisci password" />
+          <input id="password" name="password" type="password" autocomplete="current-password" required placeholder="Enter password" />
         </div>
-        <button type="submit" class="btn btn-primary btn-block">Accedi</button>
+        <button type="submit" class="btn btn-primary btn-block">Sign in</button>
       </form>
 
       <form id="totpForm" class="hidden">
-        <p class="muted">Inserisci il codice a 6 cifre mostrato dall'app di autenticazione.</p>
+        <p class="muted">Enter the 6-digit code shown by the authenticator app.</p>
         <div class="form-row">
-          <label for="totpCode">Codice di verifica</label>
+          <label for="totpCode">Verification code</label>
           <input id="totpCode" name="totpCode" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="123456" />
         </div>
-        <button type="submit" class="btn btn-primary btn-block">Verifica</button>
+        <button type="submit" class="btn btn-primary btn-block">Verify</button>
       </form>
 
       <div id="loginError" class="banner banner-red hidden"></div>

@@ -4,7 +4,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     window.location.href = "/index.html";
     return;
   }
-  // Se l'utente non deve cambiare password, torna alla propria area.
+  // A user who does not have to change the password goes back to their own area.
   if (!user.must_change_password) {
     window.location.href = ROLE_HOME[user.role] || "/index.html";
     return;
@@ -21,7 +21,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     errBox.classList.add("hidden");
 
     if (newInput.value !== confirmInput.value) {
-      showError(errBox, "La conferma non coincide con la nuova password.");
+      showError(errBox, "The confirmation does not match the new password.");
       return;
     }
 

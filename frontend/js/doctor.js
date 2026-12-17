@@ -1,6 +1,6 @@
 let doctorChart = null;
 let selectedPatientId = null;
-// Pazienti che hanno revocato il consenso (dalla lista): il pulsante di revoca non serve più.
+// Patients who withdrew consent (from the list): the withdrawal button is hidden for them.
 let withdrawnPatientIds = new Set();
 let activeDocRange = "week";
 
@@ -40,7 +40,7 @@ async function loadPatientsList(selectFirst = false) {
   const listEl = document.getElementById("patientsList");
 
   if (patients.length === 0) {
-    listEl.innerHTML = '<p class="muted">Nessun paziente assegnato.</p>';
+    listEl.innerHTML = '<p class="muted">No patient assigned.</p>';
     return;
   }
 
@@ -54,7 +54,7 @@ async function loadPatientsList(selectFirst = false) {
       <div class="patient-item ${p.patient_id === selectedPatientId ? "selected" : ""}" data-id="${p.patient_id}">
         <div>
           <strong>${escapeHtml(p.full_name)}</strong> <span class="muted">(#${escapeHtml(p.patient_code)})</span><br>
-          <span class="muted">${p.consent_withdrawn ? "Consenso revocato: dati in cancellazione" : escapeHtml(p.status_summary)}</span>
+          <span class="muted">${p.consent_withdrawn ? "Consent withdrawn: data being deleted" : escapeHtml(p.status_summary)}</span>
         </div>
         <span class="dot dot-${escapeHtml(p.status_color)}" title="${escapeHtml(p.status_summary)}"></span>
       </div>`
@@ -78,10 +78,10 @@ async function loadPatientsList(selectFirst = false) {
 async function loadPatientDetail(patientId, range) {
   const d = await apiFetch(`/api/doctor/patients/${patientId}?range=${encodeURIComponent(range)}`);
 
-  document.getElementById("detailName").textContent = `${d.full_name} (Codice ${d.patient_code})`;
+  document.getElementById("detailName").textContent = `${d.full_name} (Code ${d.patient_code})`;
   document.getElementById("detailMeta").textContent =
-    `Email: ${d.email} | Dieta attuale: ${d.diet_carb_limit_g} g | Target: ${d.target_min_mmol}–${d.target_max_mmol} mmol/L | ` +
-    `Pasti sopra dieta: ${d.trends.above_diet_meals_pct}% | Regolarità: ${d.trends.meal_regularity_per_day} pasti/giorno`;
+    `Email: ${d.email} | Current diet: ${d.diet_carb_limit_g} g | Target: ${d.target_min_mmol}–${d.target_max_mmol} mmol/L | ` +
+    `Meals above diet: ${d.trends.above_diet_meals_pct}% | Regularity: ${d.trends.meal_regularity_per_day} meals/day`;
 
   document.getElementById("withdrawConsentBtn").classList.toggle("hidden", withdrawnPatientIds.has(patientId));
 
@@ -97,37 +97,37 @@ async function loadPatientDetail(patientId, range) {
   trendBox.classList.remove("hidden");
   trendBox.className = `banner ${hasWarning || (hasMeanErr && Math.abs(meanErr) > 0.35) ? "banner-orange" : "banner-green"}`;
   trendBox.innerHTML =
-    `<strong>Trend del periodo (RF12):</strong><ul class="trend-list">` +
+    `<strong>Trends of the period (RF12):</strong><ul class="trend-list">` +
     t.detected_trends.map((x) => `<li>${escapeHtml(x.label)}</li>`).join("") +
     `</ul>` +
-    `<strong>Modello:</strong> ${escapeHtml(t.model_bias_label)} ` +
-    `(errore medio ${hasMeanErr ? `${meanErr >= 0 ? "+" : ""}${meanErr.toFixed(2)}` : "n/d"} mmol/L, ` +
-    `deviazioni significative ${t.significant_deviations_count} su ${t.evaluated_predictions} previsioni verificabili) — ` +
-    `Segnalazioni ipo/iper nel periodo: <strong>${t.flagged_events_count}</strong>.`;
+    `<strong>Model:</strong> ${escapeHtml(t.model_bias_label)} ` +
+    `(mean error ${hasMeanErr ? `${meanErr >= 0 ? "+" : ""}${meanErr.toFixed(2)}` : "n/a"} mmol/L, ` +
+    `significant deviations ${t.significant_deviations_count} out of ${t.evaluated_predictions} verifiable forecasts) — ` +
+    `Hypo/hyper flags in the period: <strong>${t.flagged_events_count}</strong>.`;
 
   const sampled = downsampleReadings(d.readings);
-  // Le previsioni a +30 min sono i valori reali prodotti dal modello alla dichiarazione
-  // del pasto (RF10), non un campo inventato per singola lettura.
+  // The +30 min forecasts are the real values the model produced when the meal
+  // was declared (RF10).
   const predicted = alignMealForecasts(sampled, d.meals);
   const significant = alignSignificantDeviations(sampled, d.deviations);
 
   doctorChart = renderGlucoseChart("doctorChart", doctorChart, sampled, [
     {
-      label: "Misurato CGM (mmol/L)",
+      label: "Measured CGM (mmol/L)",
       data: sampled.map((r) => r.glucose_mmol),
       borderColor: "#162231",
       tension: 0.25,
       pointRadius: 2,
     },
     {
-      label: "Predetto +30m (mmol/L)",
+      label: "Predicted +30m (mmol/L)",
       data: predicted,
       borderColor: "#145da0",
       tension: 0.25,
       pointRadius: 2,
     },
     {
-      label: "Deviazione significativa (RF11)",
+      label: "Significant deviation (RF11)",
       data: significant,
       borderColor: "#dc2626",
       backgroundColor: "#dc2626",
@@ -136,7 +136,7 @@ async function loadPatientDetail(patientId, range) {
       pointStyle: "rectRot",
     },
     {
-      label: "Soglia Target Max",
+      label: "Target Max Threshold",
       data: sampled.map(() => d.target_max_mmol),
       borderColor: "#dc2626",
       borderDash: [6, 4],
@@ -149,16 +149,16 @@ async function loadPatientDetail(patientId, range) {
 
   const ivBody = document.getElementById("interventionsTable");
   if (d.interventions.length === 0) {
-    ivBody.innerHTML = '<tr><td colspan="4" class="muted">Nessun intervento registrato per questo paziente.</td></tr>';
+    ivBody.innerHTML = '<tr><td colspan="4" class="muted">No intervention recorded for this patient.</td></tr>';
   } else {
     ivBody.innerHTML = d.interventions
       .map(
         (iv) => `
         <tr>
           <td>${escapeHtml(formatDateTime(iv.created_at))}</td>
-          <td>${escapeHtml(iv.intervention_type === "diet_change" ? "Cambio Dieta" : "Promemoria")}</td>
+          <td>${escapeHtml(iv.intervention_type === "diet_change" ? "Diet Change" : "Reminder")}</td>
           <td><span class="badge ${iv.cause === "model_error" ? "badge-orange" : "badge-red"}">${escapeHtml(
-            iv.cause === "model_error" ? "Errore Modello" : "Comportamento Paziente"
+            iv.cause === "model_error" ? "Model Error" : "Patient Behaviour"
           )}</span></td>
           <td>${escapeHtml(iv.notes)}</td>
         </tr>`
@@ -170,17 +170,17 @@ async function loadPatientDetail(patientId, range) {
 function renderDeviations(deviations) {
   const body = document.getElementById("deviationsTable");
   if (deviations.length === 0) {
-    body.innerHTML = '<tr><td colspan="5" class="muted">Nessuna previsione con valore misurato nel periodo.</td></tr>';
+    body.innerHTML = '<tr><td colspan="5" class="muted">No forecast with a measured value in the period.</td></tr>';
     return;
   }
-  // Più recenti in alto; le deviazioni significative sono evidenziate (RF11).
+  // Most recent first; significant deviations are highlighted (RF11).
   body.innerHTML = [...deviations]
     .reverse()
     .map((v) => {
       const sign = v.deviation_mmol >= 0 ? "+" : "";
       const badge = v.significant
-        ? `<span class="badge badge-red">${v.deviation_mmol >= 0 ? "Sovrastima" : "Sottostima"} significativa</span>`
-        : '<span class="badge badge-green">Nella tolleranza</span>';
+        ? `<span class="badge badge-red">Significant ${v.deviation_mmol >= 0 ? "overestimate" : "underestimate"}</span>`
+        : '<span class="badge badge-green">Within tolerance</span>';
       return `
         <tr class="${v.significant ? "row-alert" : ""}">
           <td>${escapeHtml(formatDateTime(v.target_at))}</td>
@@ -197,13 +197,13 @@ function renderPendingFlags(flags) {
   const body = document.getElementById("pendingFlagsTable");
   document.getElementById("reviewAllFlagsBtn").classList.toggle("hidden", flags.length === 0);
   if (flags.length === 0) {
-    body.innerHTML = '<tr><td colspan="6" class="muted">Nessuna segnalazione da rivedere.</td></tr>';
+    body.innerHTML = '<tr><td colspan="6" class="muted">No flag to review.</td></tr>';
     return;
   }
   body.innerHTML = flags
     .map((f) => {
       const style = outcomeStyle(f.outcome_code);
-      const fmt = (v) => (v === null || v === undefined ? "n/d" : `${v.toFixed(2)} mmol/L`);
+      const fmt = (v) => (v === null || v === undefined ? "n/a" : `${v.toFixed(2)} mmol/L`);
       return `
         <tr>
           <td>${escapeHtml(formatDateTime(f.declared_at))}</td>
@@ -211,7 +211,7 @@ function renderPendingFlags(flags) {
           <td>${escapeHtml(fmt(f.current_glucose_mmol))}</td>
           <td>${escapeHtml(fmt(f.forecasted_glucose_mmol))}</td>
           <td><span class="badge ${escapeHtml(style.badge)}">${escapeHtml(style.label)}</span></td>
-          <td><button type="button" class="btn btn-secondary btn-sm" data-meal-id="${Number(f.id)}">Vista</button></td>
+          <td><button type="button" class="btn btn-secondary btn-sm" data-meal-id="${Number(f.id)}">Mark reviewed</button></td>
         </tr>`;
     })
     .join("");
@@ -229,7 +229,7 @@ async function reviewFlags(mealIds) {
       body: JSON.stringify(mealIds ? { meal_ids: mealIds } : {}),
     });
     msg.className = "banner banner-green";
-    msg.textContent = `Segnalazioni segnate come viste: ${res.reviewed}. Ancora da rivedere: ${res.pending_flags_count}.`;
+    msg.textContent = `Flags marked as reviewed: ${res.reviewed}. Still to review: ${res.pending_flags_count}.`;
     msg.classList.remove("hidden");
     await loadPatientsList(false);
   } catch (err) {
@@ -239,12 +239,12 @@ async function reviewFlags(mealIds) {
   }
 }
 
-/** Il paziente ha revocato il consenso: da ora nessun nuovo dato, cancellazione entro un giorno. */
+/** The patient withdrew consent: from now on no new data, deletion within one day. */
 async function onWithdrawConsent() {
   if (!selectedPatientId) return;
   const ok = window.confirm(
-    "Registrare la revoca del consenso? Da subito i dati del paziente non vengono più raccolti " +
-      "ed entro un giorno vengono cancellati tutti, account compreso. L'operazione non è reversibile."
+    "Record the consent withdrawal? From now on the patient's data are no longer collected " +
+      "and within one day they are all deleted, account included. The operation cannot be undone."
   );
   if (!ok) return;
   try {
@@ -271,13 +271,13 @@ async function onRegisterPatient(e) {
         consent_confirmed: document.getElementById("regConsent").checked,
       }),
     });
-    // La password temporanea è generata dal server e mostrata una sola volta (N3).
+    // The temporary password is generated by the server and shown only once (N3).
     msgBox.className = "banner banner-green";
     msgBox.innerHTML =
-      `Paziente ${escapeHtml(created.full_name)} registrato. ` +
-      `Password temporanea (mostrata una sola volta, comunicala al paziente): ` +
+      `Patient ${escapeHtml(created.full_name)} registered. ` +
+      `Temporary password (shown only once, give it to the patient): ` +
       `<strong>${escapeHtml(created.temporary_password)}</strong>. ` +
-      `Il paziente dovrà cambiarla al primo accesso.`;
+      `The patient will have to change it at the first sign-in.`;
     msgBox.classList.remove("hidden");
     selectedPatientId = created.patient_id;
     e.target.reset();
@@ -303,7 +303,7 @@ async function onUpdateDiet(e) {
       }),
     });
     msg.className = "banner banner-green";
-    msg.textContent = "Dieta aggiornata con successo.";
+    msg.textContent = "Diet updated successfully.";
     msg.classList.remove("hidden");
     await loadPatientsList(false);
   } catch (err) {
@@ -330,7 +330,7 @@ async function onCreateIntervention(e) {
       }),
     });
     msg.className = "banner banner-green";
-    msg.textContent = "Intervento clinico registrato.";
+    msg.textContent = "Clinical intervention recorded.";
     msg.classList.remove("hidden");
     document.getElementById("ivNotes").value = "";
     await loadPatientsList(false);
