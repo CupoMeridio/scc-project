@@ -1,6 +1,6 @@
 # FILE: k8s/manager-deployment.yaml
-# RUOLO: Application Zone — Center Manager (ruolo DB: saas_manager -> SOLO viste aggregate).
-#        Verifica JWT EdDSA in locale + revoca Redis RO: ZERO credenziali né rotta di rete verso IAM (V1).
+# PURPOSE: Application Zone — Center Manager (DB role: saas_manager -> ONLY aggregate views).
+#        Local EdDSA JWT verification + read-only Redis revocation: ZERO credentials or network route towards the IAM (V1).
 
 apiVersion: apps/v1
 kind: Deployment
@@ -27,9 +27,9 @@ spec:
         zone: application
     spec:
       automountServiceAccountToken: false
-      # Repliche distribuite sui due worker (al più una di differenza): ogni servizio ha una
-      # replica su ciascun worker. Un nodo guasto riceve un taint ed esce dal conteggio
-      # (nodeTaintsPolicy: Honor), così le repliche perse si ricreano sull'altro.
+      # Replicas spread over the two workers (at most one of difference): each service has a
+      # replica on each worker. A failed node receives a taint and leaves the count
+      # (nodeTaintsPolicy: Honor), so the lost replicas are recreated on the other one.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -91,7 +91,7 @@ spec:
                 configMapKeyRef:
                   name: iam-jwt-public
                   key: JWT_PUBLIC_KEY_PEM
-            # Connessioni PostgreSQL per processo (pool + overflow), dentro il budget di max_connections.
+            # PostgreSQL connections per process (pool + overflow), within the max_connections budget.
             - name: DB_POOL_SIZE
               value: "2"
             - name: DB_MAX_OVERFLOW

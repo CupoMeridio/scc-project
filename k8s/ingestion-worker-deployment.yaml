@@ -1,5 +1,5 @@
 # FILE: k8s/ingestion-worker-deployment.yaml
-# RUOLO: Worker asincroni dedicati che svuotano la coda Redis TLS CGM verso PostgreSQL HA (2 repliche).
+# PURPOSE: Dedicated asynchronous workers that drain the TLS Redis CGM queue into PostgreSQL HA (2 replicas).
 
 apiVersion: apps/v1
 kind: Deployment
@@ -19,9 +19,9 @@ spec:
         app: diabetes-ingestion-worker
     spec:
       automountServiceAccountToken: false
-      # Repliche distribuite sui due worker (al più una di differenza): ogni servizio ha una
-      # replica su ciascun worker. Un nodo guasto riceve un taint ed esce dal conteggio
-      # (nodeTaintsPolicy: Honor), così le repliche perse si ricreano sull'altro.
+      # Replicas spread over the two workers (at most one of difference): each service has a
+      # replica on each worker. A failed node receives a taint and leaves the count
+      # (nodeTaintsPolicy: Honor), so the lost replicas are recreated on the other one.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

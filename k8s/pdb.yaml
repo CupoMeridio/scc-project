@@ -1,7 +1,7 @@
 # FILE: k8s/pdb.yaml
-# RUOLO: PodDisruptionBudget (PDB) per garantire l'alta disponibilità continua (SLA 99.5%).
-# Impedisce che operazioni amministrative sul cluster (node drain, upgrade) possano
-# rendere indisponibili più di 1 replica contemporaneamente.
+# PURPOSE: PodDisruptionBudget (PDB) for continuous high availability (SLA 99.5%).
+# It prevents administrative operations on the cluster (node drain, upgrade) from
+# making more than 1 replica unavailable at the same time.
 
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -11,7 +11,7 @@ metadata:
   labels:
     app: diabetes-forecasting-api
 spec:
-  # minAvailable: 2 -> Garantisce che almeno 2 delle 3 repliche siano SEMPRE attive e pronte a rispondere
+  # minAvailable: 2 -> at least 2 of the 3 replicas are ALWAYS up and ready to answer
   minAvailable: 2
   selector:
     matchLabels:

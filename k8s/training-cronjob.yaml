@@ -1,9 +1,9 @@
 # FILE: k8s/training-cronjob.yaml
-# RUOLO: Training Zone isolata — retraining periodico Champion/Challenger con bootstrap CI e firma Ed25519 (V4).
+# PURPOSE: Isolated Training Zone — periodic Champion/Challenger retraining with bootstrap CI and Ed25519 signature (V4).
 
-# Il job pubblica soltanto nel Model Repository: la messa in servizio è un'azione
-# dell'amministratore (make model-promote). Per questo il ServiceAccount non ha alcun
-# permesso sull'orchestratore e il token non viene montato nel pod.
+# The job only publishes to the Model Repository: putting a version in service is an action
+# of the administrator (make model-promote). That is why the ServiceAccount has no
+# permission on the orchestrator and the token is not mounted in the pod.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -20,8 +20,8 @@ metadata:
     app: diabetes-model-trainer
     zone: training
 spec:
-  # Settimanale (domenica alle 02:00): l'errore del modello cambia con la popolazione di
-  # pazienti nell'arco di settimane, e una settimana di previsioni basta per confrontarlo.
+  # Weekly (Sunday at 02:00): the model error changes with the patient population
+  # over weeks, and one week of forecasts is enough to compare it.
   schedule: "0 2 * * 0"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3

@@ -1,6 +1,6 @@
 # FILE: k8s/seed-job.yaml
-# RUOLO: Job Kubernetes dedicato alle migrazioni Alembic, creazione delle viste di sicurezza
-#        e assegnazione permessi ai 6 ruoli gestiti da CloudNativePG (`managed.roles`, V8).
+# PURPOSE: Kubernetes Job dedicated to the Alembic migrations, creation of the security views
+#        and permission grants to the 6 roles managed by CloudNativePG (`managed.roles`, V8).
 
 apiVersion: batch/v1
 kind: Job
@@ -46,7 +46,7 @@ spec:
                 secretKeyRef:
                   name: migrator-secrets
                   key: TRAINING_PSEUDO_SALT
-            # Account di test dell'SLA monitor, riallineati al Secret a ogni deploy.
+            # SLA monitor test accounts, realigned with the Secret at every deploy.
             - name: SLA_PATIENT_PASSWORD
               valueFrom:
                 secretKeyRef:

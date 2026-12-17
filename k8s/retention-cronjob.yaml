@@ -1,6 +1,6 @@
 # FILE: k8s/retention-cronjob.yaml
-# RUOLO: Job di retention giornaliero: dati oltre la conservazione, pazienti che hanno revocato il consenso, token scaduti.
-#        Ruolo DB saas_retention: solo DELETE (e le colonne per scegliere le righe) e INSERT nell'audit log.
+# PURPOSE: Daily retention job: data past the retention period, patients who withdrew consent, expired tokens.
+#        DB role saas_retention: only DELETE (and the columns to pick the rows) and INSERT into the audit log.
 
 apiVersion: batch/v1
 kind: CronJob
@@ -42,7 +42,7 @@ spec:
               env:
                 - name: SAAS_ENV
                   value: "production"
-                # Periodo di conservazione concordato con il centro (prima del backup delle 03:00).
+                # Retention period agreed with the center (before the 03:00 backup).
                 - name: RETENTION_DAYS
                   value: "365"
                 - name: DATABASE_URL

@@ -1,7 +1,7 @@
 # FILE: k8s/pg-backup-cronjob.yaml
-# RUOLO: Backup giornaliero cifrato autenticato (X25519 + HKDF-SHA256 + AES-256-GCM, V6).
-#        Il cluster contiene SOLO la chiave pubblica (`pg-backup-public`): nessun pod compromesso
-#        può decifrare i backup e qualsiasi manomissione fallisce il tag GCM in decifratura.
+# PURPOSE: Daily authenticated encrypted backup (X25519 + HKDF-SHA256 + AES-256-GCM, V6).
+#        The cluster holds ONLY the public key (`pg-backup-public`): no compromised pod
+#        can decrypt the backups and any tampering fails the GCM tag at decryption.
 
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -48,8 +48,8 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: pgdump
-              # pg_dump 18.7 dall'immagine CNPG minimal (0C/0H Docker Scout): stessa major del server,
-              # nessuna CVE critica/alta a differenza di postgres:18-alpine (4C/30H da Go stdlib in gosu).
+              # pg_dump 18.7 from the minimal CNPG image (0C/0H Docker Scout): same major as the server,
+              # no critical/high CVE, unlike postgres:18-alpine (4C/30H from the Go stdlib in gosu).
               image: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie@sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9
               command:
                 - sh
@@ -96,9 +96,9 @@ spec:
                   OUT="/backups/diabetes_saas_$(date -u +%Y%m%dT%H%M%SZ).dump.enc"
                   python3 -m saas_app.backup_crypto seal --in /work/raw.dump --out "$OUT"
                   rm -f /work/raw.dump
-                  echo "[✓] Backup cifrato autenticato scritto: $OUT"
-                  # Copie conservate 30 giorni: un dato cancellato per errore resta recuperabile
-                  # per un mese, poi sparisce anche dai backup (diritto alla cancellazione).
+                  echo "[✓] Authenticated encrypted backup written: $OUT"
+                  # Copies kept for 30 days: data deleted by mistake stays recoverable
+                  # for a month, then disappears from the backups too (right to erasure).
                   find /backups -name '*.dump.enc' -mtime +30 -delete
               env:
                 - name: BACKUP_PUBLIC_KEY_B64

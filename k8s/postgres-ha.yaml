@@ -1,7 +1,7 @@
 # FILE: k8s/postgres-ha.yaml
-# RUOLO: Data Zone HA — Cluster PostgreSQL 18 replicato (1 Primary + 1 Standby con failover automatico) via CloudNativePG.
-#        I 6 ruoli applicativi minimi sono gestiti dichiarativamente con `managed.roles`:
-#        saas_migrator NON possiede CREATEROLE (V8).
+# PURPOSE: HA Data Zone — replicated PostgreSQL 18 cluster (1 primary + 1 standby with automatic failover) through CloudNativePG.
+#        The 6 minimal application roles are managed declaratively with `managed.roles`:
+#        saas_migrator does NOT have CREATEROLE (V8).
 
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
@@ -12,34 +12,32 @@ metadata:
     zone: data
 spec:
   instances: 2
-  # Immagine PostgreSQL 18, fissata per digest dell'indice multi-arch (stessa policy delle
-  # immagini di base: il tag si puo' ri-puntare, il digest no).
-  # Storia: 16.4 (minor del 2024, 10 CRITICAL / 97 HIGH su Docker Scout) -> 16.14 -> 18.4 -> 18.7.
-  # La major 18 e' supportata dall'operatore CloudNativePG 1.30 (15-18: la 14 non riceve piu'
-  # fix dal 12 novembre 2026) e da PostgreSQL fino a novembre 2030; la 19 esiste ma richiede
-  # l'operatore 1.31, ancora in RC.
-  # 18.7 e' la minor indicata dalle release note di CNPG 1.30.2 per le correzioni CVE. E' pinnata
-  # nella variante minimal e su base Debian 13 (trixie): bullseye e' fuori LTS e 18.7-minimal-bullseye
-  # non esiste. Il cambio di major non richiede migrazioni: il deploy e' distruttivo e ricrea il DB.
-  # Variante "minimal" e non il tag semplice: il tag semplice porta con se' Python e Barman Cloud,
-  # che qui non usiamo (i backup sono il CronJob con pg_dump). Su Docker Scout la minimal-trixie
-  # risulta 0 CRITICAL / 0 HIGH (la minimal-bookworm ha 54 HIGH: scartata). La minimal ha gli
-  # stessi binari PostgreSQL, incluso pg_basebackup/pg_rewind per le repliche.
-  # L'instance manager non viene dall'immagine ma dall'initContainer bootstrap-controller
-  # dell'operatore, quindi la variante minimal e' pienamente supportata.
-  # ATTENZIONE: i client pg_dump/pg_restore devono essere >= della major del server.
+  # PostgreSQL 18 image, pinned by the digest of the multi-arch index (same policy as the
+  # base images: a tag can be re-pointed, a digest cannot).
+  # Major 18 is supported by the CloudNativePG 1.30 operator (15-18) and by PostgreSQL until
+  # November 2030; 19 exists but needs operator 1.31, still an RC.
+  # 18.7 is the minor version named in the CNPG 1.30.2 release notes for the CVE fixes. It is pinned
+  # in the minimal variant on Debian 13 (trixie): bullseye is out of LTS and 18.7-minimal-bullseye
+  # does not exist.
+  # "minimal" variant instead of the plain tag: the plain tag brings Python and Barman Cloud,
+  # which are not used here (backups are the pg_dump CronJob). On Docker Scout minimal-trixie
+  # shows 0 CRITICAL / 0 HIGH (minimal-bookworm has 54 HIGH). The minimal variant has the
+  # same PostgreSQL binaries, including pg_basebackup/pg_rewind for the replicas.
+  # The instance manager does not come from the image but from the operator's bootstrap-controller
+  # initContainer, so the minimal variant is fully supported.
+  # WARNING: the pg_dump/pg_restore clients must be >= the server major version.
   # Digest: docker buildx imagetools inspect ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie@sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9
   primaryUpdateStrategy: unsupervised
   stopDelay: 15
   switchoverDelay: 15
-  # Replica sincrona "preferita": con lo standby attivo ogni commit aspetta la sua conferma
-  # (nessun dato perso al failover); se lo standby manca, il primary continua ad accettare
-  # scritture invece di bloccarle, e torna sincrono quando lo standby rientra.
+  # "Preferred" synchronous replication: with the standby up each commit waits for its confirmation
+  # (no data lost at failover); if the standby is missing, the primary keeps accepting
+  # writes instead of blocking them, and becomes synchronous again when the standby returns.
   postgresql:
-    # Budget delle connessioni: la somma di (processi x (pool + overflow)) di tutti i servizi al
-    # massimo delle repliche HPA, più i job, resta almeno 30 sotto max_connections (riserva per
-    # l'operatore, la replica e il superuser). Verificato da tests/test_zone_architecture.py.
+    # Connection budget: the sum of (processes x (pool + overflow)) of all services at the
+    # maximum HPA replicas, plus the jobs, stays at least 30 below max_connections (reserve for
+    # the operator, the replica and the superuser). Checked by tests/test_zone_architecture.py.
     parameters:
       max_connections: "200"
     synchronous:
@@ -69,8 +67,8 @@ spec:
         ensure: present
         passwordSecret:
           name: pg-role-doctor
-      # Ruolo del servizio unico paziente+medico, sostituito dai due sopra: CloudNativePG lo
-      # elimina appena la migrazione 009 gli ha tolto ogni permesso.
+      # saas_clinical must not exist: CloudNativePG drops it as soon as migration 009 has
+      # revoked all its permissions.
       - name: saas_clinical
         ensure: absent
       - name: saas_manager

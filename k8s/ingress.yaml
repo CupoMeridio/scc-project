@@ -1,55 +1,48 @@
 # FILE: k8s/ingress.yaml
-# RUOLO: Gateway F5 NGINX Ingress Controller con VirtualServer + Policy CRD-native.
+# PURPOSE: F5 NGINX Ingress Controller gateway with CRD-native VirtualServer + Policy.
 #
-# NAMESPACE: il VirtualServer, le Policy e il certificato TLS stanno nella zona dmz con il
-# front-end e l'endpoint di ingestione. Un VirtualServer raggiunge solo i Service del proprio
-# namespace: le route verso l'IAM (identity) e verso i servizi paziente, medico e manager (app)
-# sono delegate a VirtualServerRoute nei rispettivi namespace, che usano le Policy della dmz.
-# Sostituisce i 6 Ingress community (archiviati) con configurazione strutturata.
+# NAMESPACE: the VirtualServer, the Policies and the TLS certificate live in the dmz zone with the
+# front-end and the ingestion endpoint. A VirtualServer reaches only the Services of its own
+# namespace: the routes towards the IAM (identity) and towards the patient, doctor and manager
+# services (app) are delegated to VirtualServerRoutes in their namespaces, which use the dmz Policies.
 #
-# MIGRAZIONE: community ingress-nginx v1.15.1 (29C/107H, archiviato)
-#             -> F5 5.8.1-alpine (0C/3H: busybox fixable, musl fixable, protobuf not-fixed).
-# Paradigma: CRD-native (VirtualServer, Policy) al posto di annotation-driven
-# (nginx.ingress.kubernetes.io/*). Zero snippet arbitrari (-enable-snippets=false nel
-# Deployment del controller; ConfigMap server-tokens: "false").
+# CONTROLLER: F5 NGINX Ingress Controller 5.8.1-alpine (0 critical / 3 high CVEs: busybox
+# fixable, musl fixable, protobuf not fixed). Configuration is CRD-native (VirtualServer,
+# Policy), with no annotations and no arbitrary snippets (-enable-snippets=false in the
+# controller Deployment; ConfigMap server-tokens: "false").
 #
-# RATE LIMIT per IP (punto 10), prima barriera contro il DoS, anche per chi non e'
-# autenticato. Lo SLA e' 5000 richieste/min (~83/s): un IP ha 10 r/s sostenute con
-# raffiche fino a 50 (burst) e 20 connessioni, abbastanza per un ambulatorio con piu'
-# utenti dietro lo stesso NAT. Il limite per singolo utente e' nell'applicazione
-# (120/min, 6 pasti/min), con la chiave sull'utente autenticato e non sull'IP.
-# Le richieste oltre il limite ricevono 429 (rejectCode esplicito in ogni Policy).
-# In KinD tutto il traffico dall'host arriva dallo stesso IP del gateway Docker: in
-# locale il limite per IP vale per tutti insieme. Lo stress test fullpath usa
-# un'eccezione temporanea (scripts/run_stress_test.sh), registrata nel report.
+# PER-IP RATE LIMIT (point 10), the first barrier against DoS, also for unauthenticated
+# clients. The SLA is 5000 requests/min (~83/s): an IP gets 10 r/s sustained with
+# bursts up to 50 and 20 connections, enough for a clinic with several users behind
+# the same NAT. The per-user limit is in the application (120/min, 6 meals/min), keyed
+# on the authenticated user rather than on the IP.
+# Requests over the limit receive 429 (explicit rejectCode in every Policy).
+# In KinD all the traffic from the host comes from the same Docker gateway IP: locally
+# the per-IP limit applies to everyone together. The fullpath stress test uses a
+# temporary exception (scripts/run_stress_test.sh), recorded in the report.
 #
-# INSTRADAMENTO PER RUOLO (punto 11, cloud_mechanisms "Load balancer"): prima di
-# inoltrare una richiesta a /api/patient, /api/doctor o /api/manager, NGINX chiede
-# allo IAM (externalAuth Policy -> GET /api/auth/verify?role=...) se la sessione e'
-# valida, l'account attivo e il ruolo quello del servizio. 401/403 vengono
-# restituiti al client e la richiesta non arriva al servizio: un paziente non
-# raggiunge mai il servizio del medico o del manager.
+# ROLE-BASED ROUTING (point 11, cloud_mechanisms "Load balancer"): before forwarding a
+# request to /api/patient, /api/doctor or /api/manager, NGINX asks the IAM
+# (externalAuth Policy -> GET /api/auth/verify?role=...) whether the session is valid,
+# the account active and the role the one of the service. 401/403 are returned to the
+# client and the request does not reach the service: a patient never reaches the
+# doctor or manager service.
 #
-# AUTENTICAZIONE ESTERNA — decisione Gate 1b:
-# F5 ExternalAuth Policy NON supporta caching integrato (auth-cache-key /
-# auth-cache-duration non hanno equivalente CRD). GO senza caching: la riduzione
-# CVE (29C/107H -> 0C/3H) e' decisiva; IAM fa verifica JWT Ed25519 (~1ms) + Redis
-# (~1ms), subrequest in-cluster ~5-10ms con 2 repliche IAM. La revoca JWT resta
-# immediata via Redis (la cache 30s del community era ottimizzazione, non controllo
-# di sicurezza). I servizi mantengono la verifica JWT locale.
-# - fail-closed: se lo IAM non risponde, NGINX rifiuta la richiesta (auth_request).
-# - sslEnabled: true (HTTPS verso diabetes-iam-service:443 nel namespace identity).
-# - sslVerify: false (certificato self-signed in KinD; equivalente al community
-#   backend-protocol:HTTPS che non verifica il certificato upstream).
-#   NOTA: per abilitare la verifica servirebbe trustedCertSecret + EgressMTLS Policy.
-# - Nessun authResponseHeaders: i servizi rifanno i propri controlli JWT.
-# Fallback documentato: se lo stress test fallisce p99 <=1000ms, aggiungere UN
-# location-snippet controllato in VirtualServer per proxy_cache (snippet CRD
-# strutturato, non annotation arbitraria).
+# EXTERNAL AUTHENTICATION (Gate 1b decision):
+# The F5 ExternalAuth Policy has no built-in caching, so every protected request causes
+# one subrequest to the IAM: JWT Ed25519 verification (~1ms) + Redis (~1ms), ~5-10ms
+# in-cluster with 2 IAM replicas. JWT revocation takes effect immediately through Redis.
+# The services keep their own local JWT verification.
+# - fail-closed: if the IAM does not answer, NGINX rejects the request (auth_request).
+# - sslEnabled: true (HTTPS towards diabetes-iam-service:443 in the identity namespace).
+# - sslVerify: false (self-signed certificate in KinD; the upstream certificate is not verified).
+#   NOTE: verifying it would need trustedCertSecret + an EgressMTLS Policy.
+# - No authResponseHeaders: the services repeat their own JWT checks.
+# Documented fallback: if the stress test misses p99 <= 1000ms, add ONE controlled
+# location-snippet in the VirtualServer for proxy_cache (structured CRD snippet).
 
 # ---------------------------------------------------------------------------
 # POLICY: rate limit API (10 r/s, burst 50)
-# Equivalente community: limit-rps:10 + limit-burst-multiplier:5
 # ---------------------------------------------------------------------------
 apiVersion: k8s.nginx.org/v1
 kind: Policy
@@ -66,9 +59,8 @@ spec:
     zoneSize: 10m
 ---
 # POLICY: rate limit login (20 r/m, burst 20)
-# Equivalente community: limit-rpm:20 + limit-burst-multiplier:1
-# 20 tentativi/min per IP, senza raffiche oltre il limite. Lo IAM aggiunge
-# 12 tentativi/min per IP e per username, condivisi tra le repliche via Redis.
+# 20 attempts/min per IP, without bursts beyond the limit. The IAM adds
+# 12 attempts/min per IP and per username, shared across replicas through Redis.
 apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
@@ -84,8 +76,7 @@ spec:
     zoneSize: 10m
 ---
 # POLICY: rate limit frontend (20 r/s, burst 100)
-# Equivalente community: limit-rps:20 + limit-burst-multiplier:5
-# Portale statico: una pagina carica 10-15 file, quindi raffiche piu' ampie.
+# Static portal: a page loads 10-15 files, hence larger bursts.
 apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
@@ -100,8 +91,7 @@ spec:
     rejectCode: 429
     zoneSize: 10m
 ---
-# POLICY: connection limit API e frontend (20 connessioni per IP)
-# Equivalente community: limit-connections:20
+# POLICY: API and frontend connection limit (20 connections per IP)
 apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
@@ -114,8 +104,7 @@ spec:
     key: ${binary_remote_addr}
     rejectCode: 429
 ---
-# POLICY: connection limit login (5 connessioni per IP)
-# Equivalente community: limit-connections:5
+# POLICY: login connection limit (5 connections per IP)
 apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
@@ -129,7 +118,7 @@ spec:
     rejectCode: 429
 ---
 # POLICY: external auth patient
-# Subrequest GET verso IAM: /api/auth/verify?role=patient con cookie inoltrato.
+# GET subrequest to the IAM: /api/auth/verify?role=patient with the cookie forwarded.
 apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
@@ -146,7 +135,7 @@ spec:
     sslVerify: false
 ---
 # POLICY: external auth doctor
-# Subrequest GET verso IAM: /api/auth/verify?role=doctor con cookie inoltrato.
+# GET subrequest to the IAM: /api/auth/verify?role=doctor with the cookie forwarded.
 apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
@@ -163,7 +152,7 @@ spec:
     sslVerify: false
 ---
 # POLICY: external auth manager
-# Subrequest GET verso IAM: /api/auth/verify?role=manager con cookie inoltrato.
+# GET subrequest to the IAM: /api/auth/verify?role=manager with the cookie forwarded.
 apiVersion: k8s.nginx.org/v1
 kind: Policy
 metadata:
@@ -180,9 +169,9 @@ spec:
     sslVerify: false
 ---
 # ---------------------------------------------------------------------------
-# VIRTUALSERVER (dmz): gateway unico per host localhost con TLS e instradamento per zona.
-# /predict e /metrics non sono esposti (nessuna route li definisce); /api/cgm/ingest
-# riceve i campioni dei dispositivi CGM (chiave del dispositivo verificata dal servizio).
+# VIRTUALSERVER (dmz): single gateway for the localhost host with TLS and per-zone routing.
+# /predict and /metrics are not exposed (no route defines them); /api/cgm/ingest
+# receives the samples of the CGM devices (device key verified by the service).
 # ---------------------------------------------------------------------------
 apiVersion: k8s.nginx.org/v1
 kind: VirtualServer
@@ -198,7 +187,7 @@ spec:
       enable: true
       code: 308
   upstreams:
-    # Ingestion endpoint: campioni dei dispositivi, body piccolo.
+    # Ingestion endpoint: device samples, small body.
     - name: ingest
       service: diabetes-ingest-service
       port: 443
@@ -214,28 +203,28 @@ spec:
       port: 80
       client-max-body-size: 1m
   routes:
-    # Campioni CGM dei dispositivi: limite per indirizzo qui, per dispositivo nel servizio.
+    # Device CGM samples: per-address limit here, per-device limit in the service.
     - path: =/api/cgm/ingest
       policies:
         - name: api-rate-limit
         - name: api-conn-limit
       action:
         pass: ingest
-    # Zona identity: login, sessioni, verifica dei token, health e ready del servizio.
+    # Identity zone: login, sessions, token verification, health and ready of the service.
     - path: /api/auth
       route: identity/iam-auth
     - path: /api/health
       route: identity/iam-health
     - path: /api/ready
       route: identity/iam-ready
-    # Zona app: ogni ruolo ha il proprio servizio e la propria verifica del ruolo.
+    # App zone: each role has its own service and its own role check.
     - path: /api/patient
       route: app/patient-api
     - path: /api/doctor
       route: app/doctor-api
     - path: /api/manager
       route: app/manager-api
-    # Frontend: prefix match per / (portale statico, rate limit piu' ampio).
+    # Frontend: prefix match for / (static portal, larger rate limit).
     - path: /
       policies:
         - name: frontend-rate-limit
@@ -243,7 +232,7 @@ spec:
       action:
         pass: frontend
 ---
-# IDENTITY — route /api/auth delegate dal VirtualServer della dmz.
+# IDENTITY — /api/auth routes delegated by the dmz VirtualServer.
 apiVersion: k8s.nginx.org/v1
 kind: VirtualServerRoute
 metadata:
@@ -260,15 +249,15 @@ spec:
         enable: true
       client-max-body-size: 1m
       buffer-size: 16k
-      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      # proxy_buffers consistent with buffer-size: with the default (8x4k) NGINX rejects the config.
       buffers:
         number: 4
         size: 16k
       connect-timeout: 5s
       read-timeout: 10s
       send-timeout: 10s
-    # Login: body 16k (piu' restrittivo). Upstream separato per un client-max-body-size
-    # diverso sulla stessa service:port.
+    # Login: 16k body (more restrictive). Separate upstream for a different client-max-body-size
+    # on the same service:port.
     - name: iam-login
       service: diabetes-iam-service
       port: 443
@@ -279,9 +268,9 @@ spec:
       read-timeout: 10s
       send-timeout: 10s
   subroutes:
-    # Login: limite piu' stretto (20/min, 5 connessioni). Le subroute delegate devono usare
-    # tutte lo stesso tipo di match: con il prefix match NGINX sceglie il prefisso piu' lungo,
-    # quindi /api/auth/login prevale su /api/auth.
+    # Login: stricter limit (20/min, 5 connections). The delegated subroutes must all use
+    # the same match type: with prefix matching NGINX picks the longest prefix,
+    # so /api/auth/login wins over /api/auth.
     - path: /api/auth/login
       policies:
         - name: login-rate-limit
@@ -290,7 +279,7 @@ spec:
           namespace: dmz
       action:
         pass: iam-login
-    # Resto di /api/auth (refresh, logout, verify, MFA): lo IAM verifica da se' sessione e token.
+    # Rest of /api/auth (refresh, logout, verify, MFA): the IAM verifies session and token itself.
     - path: /api/auth
       policies:
         - name: api-rate-limit
@@ -300,7 +289,7 @@ spec:
       action:
         pass: iam
 ---
-# IDENTITY — /api/health del servizio IAM, rate limit API standard.
+# IDENTITY — /api/health of the IAM service, standard API rate limit.
 apiVersion: k8s.nginx.org/v1
 kind: VirtualServerRoute
 metadata:
@@ -317,7 +306,7 @@ spec:
         enable: true
       client-max-body-size: 1m
       buffer-size: 16k
-      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      # proxy_buffers consistent with buffer-size: with the default (8x4k) NGINX rejects the config.
       buffers:
         number: 4
         size: 16k
@@ -334,7 +323,7 @@ spec:
       action:
         pass: iam
 ---
-# IDENTITY — /api/ready del servizio IAM, rate limit API standard.
+# IDENTITY — /api/ready of the IAM service, standard API rate limit.
 apiVersion: k8s.nginx.org/v1
 kind: VirtualServerRoute
 metadata:
@@ -351,7 +340,7 @@ spec:
         enable: true
       client-max-body-size: 1m
       buffer-size: 16k
-      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      # proxy_buffers consistent with buffer-size: with the default (8x4k) NGINX rejects the config.
       buffers:
         number: 4
         size: 16k
@@ -368,8 +357,8 @@ spec:
       action:
         pass: iam
 ---
-# APP — /api/patient: prima di inoltrare, lo IAM verifica sessione, account e ruolo patient
-# (externalAuth); un cookie di un altro ruolo riceve 403 e non raggiunge il servizio.
+# APP — /api/patient: before forwarding, the IAM verifies session, account and the patient role
+# (externalAuth); a cookie of another role receives 403 and does not reach the service.
 apiVersion: k8s.nginx.org/v1
 kind: VirtualServerRoute
 metadata:
@@ -386,7 +375,7 @@ spec:
         enable: true
       client-max-body-size: 1m
       buffer-size: 16k
-      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      # proxy_buffers consistent with buffer-size: with the default (8x4k) NGINX rejects the config.
       buffers:
         number: 4
         size: 16k
@@ -405,8 +394,8 @@ spec:
       action:
         pass: patient
 ---
-# APP — /api/doctor: prima di inoltrare, lo IAM verifica sessione, account e ruolo doctor
-# (externalAuth); un cookie di un altro ruolo riceve 403 e non raggiunge il servizio.
+# APP — /api/doctor: before forwarding, the IAM verifies session, account and the doctor role
+# (externalAuth); a cookie of another role receives 403 and does not reach the service.
 apiVersion: k8s.nginx.org/v1
 kind: VirtualServerRoute
 metadata:
@@ -423,7 +412,7 @@ spec:
         enable: true
       client-max-body-size: 1m
       buffer-size: 16k
-      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      # proxy_buffers consistent with buffer-size: with the default (8x4k) NGINX rejects the config.
       buffers:
         number: 4
         size: 16k
@@ -442,8 +431,8 @@ spec:
       action:
         pass: doctor
 ---
-# APP — /api/manager: prima di inoltrare, lo IAM verifica sessione, account e ruolo manager
-# (externalAuth); un cookie di un altro ruolo riceve 403 e non raggiunge il servizio.
+# APP — /api/manager: before forwarding, the IAM verifies session, account and the manager role
+# (externalAuth); a cookie of another role receives 403 and does not reach the service.
 apiVersion: k8s.nginx.org/v1
 kind: VirtualServerRoute
 metadata:
@@ -460,7 +449,7 @@ spec:
         enable: true
       client-max-body-size: 1m
       buffer-size: 16k
-      # proxy_buffers coerenti con buffer-size: con il default (8x4k) NGINX rifiuta la config.
+      # proxy_buffers consistent with buffer-size: with the default (8x4k) NGINX rejects the config.
       buffers:
         number: 4
         size: 16k

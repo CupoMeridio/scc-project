@@ -1,9 +1,9 @@
 # FILE: k8s/seed-demo-job.yaml
-# RUOLO: Job one-shot OPT-IN per il caricamento dei dati demo OhioT1DM da volume montato.
+# PURPOSE: OPT-IN one-shot Job loading the OhioT1DM demo data from a mounted volume.
 
-# Il dataset è montato in sola lettura su ogni nodo KinD (k8s/kind-config.yaml). Il livello
-# restricted dei Pod Security Standards vieta i volumi hostPath nei pod: l'amministratore
-# crea un PersistentVolume statico su quel percorso e il job lo usa tramite un claim.
+# The dataset is mounted read-only on each KinD node (k8s/kind-config.yaml). The
+# restricted level of the Pod Security Standards forbids hostPath volumes in pods: the administrator
+# creates a static PersistentVolume on that path and the job uses it through a claim.
 apiVersion: v1
 kind: PersistentVolume
 metadata:
@@ -99,9 +99,9 @@ spec:
                   key: DEMO_MANAGER_PASSWORD
             - name: DATASET_DIR
               value: "/mnt/ohiot1dm"
-            # Le previsioni dei pasti demo vengono dal modello vero (punto 3): stessa URL e
-            # stessa CA interna del servizio paziente. Se il servizio ML non risponde, il seed
-            # crea account e letture ma nessun pasto.
+            # The forecasts of the demo meals come from the real model (point 3): same URL and
+            # same internal CA as the patient service. If the ML service does not answer, the seed
+            # creates accounts and readings but no meals.
             - name: ML_SERVICE_URL
               value: "https://diabetes-forecasting-service.app.svc"
             - name: ML_CA_CERT_PATH

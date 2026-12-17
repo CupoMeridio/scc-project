@@ -1,53 +1,53 @@
 # FILE: k8s/kind-config.yaml
-# RUOLO: File di configurazione per la creazione del cluster Kubernetes locale tramite KinD.
-#        Si usa tramite scripts/create_cluster.sh (o deploy_k8s.ps1), che sostituisce
-#        __SCC_CONTROL_PLANE_DIR__ con la cartella, fuori dal repository, che contiene la
-#        chiave di cifratura dei Secret e la policy dell'audit log.
+# PURPOSE: Configuration file for creating the local Kubernetes cluster with KinD.
+#        It is used through scripts/create_cluster.sh (or deploy_k8s.ps1), which replaces
+#        __SCC_CONTROL_PLANE_DIR__ with the folder, outside the repository, that holds the
+#        Secret encryption key and the audit log policy.
 #
-# SECRET CIFRATI IN ETCD E AUDIT LOG: l'API server cifra i Secret (secretbox) prima di
-# scriverli in etcd, con una chiave che è un file sul nodo di controllo e non sta in etcd, e
-# scrive l'audit log in /var/log/kubernetes/audit sul nodo di controllo (rotazione: 100 MB
-# per file, 10 file, 30 giorni).
+# SECRETS ENCRYPTED IN ETCD AND AUDIT LOG: the API server encrypts the Secrets (secretbox) before
+# writing them to etcd, with a key that is a file on the control-plane node and is not in etcd, and
+# writes the audit log to /var/log/kubernetes/audit on the control-plane node (rotation: 100 MB
+# per file, 10 files, 30 days).
 
-# kind: Specifica il tipo di risorsa da creare. In questo caso è un 'Cluster' KinD.
-# NOTA CNI: kind usa kindnet come CNI predefinito. L'enforcement delle NetworkPolicy
-# dipende dalla versione di kind installata: scripts/verify_netpol.sh lo verifica e
-# registra la versione misurata. Se le policy non risultano applicate, impostare
-# disableDefaultCNI: true e installare Calico o Cilium.
+# kind: the type of resource to create. Here it is a KinD 'Cluster'.
+# CNI NOTE: kind uses kindnet as the default CNI. NetworkPolicy enforcement
+# depends on the installed kind version: scripts/verify_netpol.sh checks it and
+# records the measured version. If the policies are not enforced, set
+# disableDefaultCNI: true and install Calico or Cilium.
 kind: Cluster
 
-# apiVersion: Versione delle API di KinD utilizzate per interpretare questo file YAML.
+# apiVersion: version of the KinD API used to interpret this YAML file.
 apiVersion: kind.x-k8s.io/v1alpha4
 
-# nodes: Lista che definisce i nodi (le "macchine virtuali", simulate come container Docker) del cluster.
+# nodes: list of the cluster nodes (the "virtual machines", simulated as Docker containers).
 #
-# VERSIONE KUBERNETES PINNATA PER DIGEST su ogni nodo: kind usa per default la versione del
-# binario installato, quindi un aggiornamento di kind cambierebbe silenziosamente il cluster.
-# v1.34.11 e' la scelta perche' rientra nella matrice supportata da CloudNativePG 1.30.x
-# (1.34-1.36) ed e' compatibile con l'F5 NGINX Ingress Controller 5.8.1-alpine pinnato in k8s/vendor/.
-# Digest ufficiale da: https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0
-# Richiede kind >= v0.33 (verifica fatta con 0.33.0; il binario 0.25 non conosce Kubernetes 1.34).
+# KUBERNETES VERSION PINNED BY DIGEST on every node: by default kind uses the version of the
+# installed binary, so a kind upgrade would silently change the cluster.
+# v1.34.11 is chosen because it is in the matrix supported by CloudNativePG 1.30.x
+# (1.34-1.36) and is compatible with the F5 NGINX Ingress Controller 5.8.1-alpine pinned in k8s/vendor/.
+# Official digest from: https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0
+# Requires kind >= v0.33 (checked with 0.33.0; the 0.25 binary does not know Kubernetes 1.34).
 nodes:
   # ----------------------------------------------------------------------------
-  # NODO 1: CONTROL-PLANE (IL NODO MASTER)
+  # NODE 1: CONTROL-PLANE (THE MASTER NODE)
   # ----------------------------------------------------------------------------
-  # role: control-plane -> Questo nodo ospita il "cervello" di Kubernetes:
-  # l'API Server, il controller manager, lo scheduler e il database distribuito etcd.
+  # role: control-plane -> this node hosts the "brain" of Kubernetes:
+  # the API Server, the controller manager, the scheduler and the distributed etcd database.
   - role: control-plane
     image: kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
     
-    # kubeadmConfigPatches: Permette di iniettare configurazioni personalizzate durante l'inizializzazione del nodo.
+    # kubeadmConfigPatches: injects custom configuration during node initialisation.
     kubeadmConfigPatches:
       - |
         kind: InitConfiguration
         nodeRegistration:
           kubeletExtraArgs:
-            # Assegna l'etichetta (label) 'ingress-ready=true' a questo nodo.
-            # Questo dice al controller NGINX Ingress di installarsi fisicamente su questa macchina,
-            # così potrà ricevere il traffico proveniente dall'esterno.
+            # Adds the label 'ingress-ready=true' to this node.
+            # This tells the NGINX Ingress controller to run on this machine,
+            # so it can receive the traffic coming from outside.
             node-labels: "ingress-ready=true"
-      # Cifratura dei Secret in etcd e audit log dell'API server: i file arrivano nel nodo
-      # tramite l'extraMount /etc/kubernetes/scc qui sotto.
+      # Secret encryption in etcd and API server audit log: the files reach the node
+      # through the extraMount /etc/kubernetes/scc below.
       - |
         kind: ClusterConfiguration
         apiServer:
@@ -70,31 +70,31 @@ nodes:
               readOnly: false
               pathType: DirectoryOrCreate
             
-    # extraPortMappings: Mappatura delle porte di rete tra il sistema host e il container del nodo master.
-    # Corrisponde alla funzionalità del flag '-p 80:80' di Docker.
+    # extraPortMappings: port mapping between the host system and the master node container.
+    # Equivalent to Docker's '-p 80:80' flag.
     extraPortMappings:
-      # containerPort 80: La porta interna del cluster dove NGINX Ingress ascolta il traffico HTTP in chiaro.
-      # hostPort 80: Porta sul sistema host; all'indirizzo http://localhost, la richiesta entra qui.
-      # protocol TCP: Protocollo di trasporto standard per il traffico web.
+      # containerPort 80: the internal cluster port where NGINX Ingress listens for plain HTTP traffic.
+      # hostPort 80: port on the host system; a request to http://localhost enters here.
+      # protocol TCP: standard transport protocol for web traffic.
       - containerPort: 80
         hostPort: 80
         protocol: TCP
         
-      # containerPort 443: La porta interna per il traffico cifrato HTTPS.
-      # hostPort 443: Porta HTTPS sul sistema host (https://localhost).
+      # containerPort 443: the internal port for encrypted HTTPS traffic.
+      # hostPort 443: HTTPS port on the host system (https://localhost).
       - containerPort: 443
         hostPort: 443
         protocol: TCP
 
-    # extraMounts: Monta la cartella locale del dataset dentro il container del nodo,
-    # così il Job di seed (hostPath /mnt/ohiot1dm) può leggerla senza che il dataset
-    # entri nell'immagine o nel git. kind risolve l'hostPath relativo
-    # rispetto alla directory da cui si esegue `kind create cluster` (radice del repo).
+    # extraMounts: mounts the local dataset folder inside the node container,
+    # so the seed Job (hostPath /mnt/ohiot1dm) can read it without the dataset
+    # entering the image or git. kind resolves the relative hostPath
+    # from the directory where `kind create cluster` runs (repo root).
     extraMounts:
       - hostPath: Diabetes/GlucoseClassification
         containerPath: /mnt/ohiot1dm
         readOnly: true
-      # Chiave di cifratura dei Secret e policy dell'audit log (generate da create_cluster.sh).
+      # Secret encryption key and audit log policy (generated by create_cluster.sh).
       - hostPath: __SCC_CONTROL_PLANE_DIR__
         containerPath: /etc/kubernetes/scc
         readOnly: true
@@ -102,7 +102,7 @@ nodes:
   # ----------------------------------------------------------------------------
   # NODO 2: PRIMO WORKER NODE
   # ----------------------------------------------------------------------------
-  # role: worker -> Nodo lavoratore dedicato esclusivamente all'esecuzione dei pod applicativi.
+  # role: worker -> worker node dedicated to running the application pods.
   - role: worker
     image: kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
     extraMounts:
@@ -113,8 +113,8 @@ nodes:
   # ----------------------------------------------------------------------------
   # NODO 3: SECONDO WORKER NODE
   # ----------------------------------------------------------------------------
-  # Avere 2 nodi worker separati rispetta il Requisito F della traccia ("one or more worker nodes")
-  # e garantisce l'alta disponibilità: se un worker node esaurisce la RAM, l'altro continua a lavorare!
+  # Having 2 separate worker nodes meets Requirement F of the assignment ("one or more worker nodes")
+  # and gives high availability: if a worker node runs out of RAM, the other keeps working.
   - role: worker
     image: kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
     extraMounts:

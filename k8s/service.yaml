@@ -1,40 +1,40 @@
 # FILE: k8s/service.yaml
-# RUOLO: Bilanciatore di carico interno e indirizzo IP virtuale stabile (Kubernetes Service).
+# PURPOSE: Internal load balancer and stable virtual IP address (Kubernetes Service).
 
-# apiVersion: Versione delle API di base (core/v1) di Kubernetes.
+# apiVersion: version of the Kubernetes core API (core/v1).
 apiVersion: v1
 
-# kind: Service -> Astrazione di rete fondamentale di Kubernetes.
-# Poiché i Pod sono volatili (nascono, muoiono e cambiano indirizzo IP continuamente),
-# un Service crea un punto di accesso permanente e immutabile dotato di un nome DNS interno stabile.
+# kind: Service -> fundamental Kubernetes network abstraction.
+# Since Pods are volatile (they are born, die and change IP address all the time),
+# a Service creates a permanent, immutable access point with a stable internal DNS name.
 kind: Service
 
-# metadata: Identificativi della risorsa
+# metadata: resource identifiers
 metadata:
-  # name: Nome del servizio (es. 'diabetes-forecasting-service').
-  # Altri pod nel cluster possono contattarlo semplicemente usando questo nome come host:
+  # name: name of the service (e.g. 'diabetes-forecasting-service').
+  # Other pods in the cluster can reach it simply by using this name as the host:
   # http://diabetes-forecasting-service/predict
   name: diabetes-forecasting-service
   namespace: app
   labels:
     app: diabetes-forecasting-api
 
-# spec: Specifica tecnica del comportamento di rete
+# spec: technical specification of the network behaviour
 spec:
-  # type: ClusterIP -> È il tipo di servizio predefinito.
-  # Assegna un indirizzo IP virtuale raggiungibile SOLO dall'interno del cluster Kubernetes.
-  # MOTIVAZIONE DI SICUREZZA: I pod applicativi non sono esposti direttamente a internet!
-  # L'Ingress non instrada più /predict: l'unico client autorizzato dalla
-  # NetworkPolicy è il backend SaaS (saas_app/ml_client.py).
+  # type: ClusterIP -> the default service type.
+  # It assigns a virtual IP address reachable ONLY from inside the Kubernetes cluster.
+  # SECURITY RATIONALE: the application pods are not exposed directly to the internet.
+  # The Ingress does not route /predict: the only clients allowed by the
+  # NetworkPolicy are the SaaS backend services (saas_app/ml_client.py).
   type: ClusterIP
 
-  # selector: Il meccanismo di aggancio (binding) con i pod.
-  # Il Service cerca costantemente nel cluster tutti i pod che possiedono l'etichetta 'app: diabetes-forecasting-api'
-  # e che hanno superato con successo la Readiness Probe (/ready).
+  # selector: the binding mechanism with the pods.
+  # The Service keeps looking in the cluster for all the pods with the label 'app: diabetes-forecasting-api'
+  # that have passed the Readiness Probe (/ready).
   selector:
     app: diabetes-forecasting-api
 
-  # ports: Mappatura delle porte di rete
+  # ports: network port mapping
   ports:
     - name: https
       port: 443

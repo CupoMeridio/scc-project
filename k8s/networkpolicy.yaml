@@ -1,11 +1,11 @@
 # FILE: k8s/networkpolicy.yaml
-# RUOLO: firewall interno. Una zona per namespace (dmz, identity, app, data, training,
-#        monitoring): in ognuno una policy nega tutto il traffico in ingresso e in uscita,
-#        un'altra permette la risoluzione DNS, le altre solo i flussi tra servizi elencati.
-#        Ogni sorgente e destinazione è indicata con namespace + label del pod: una label
-#        copiata in un altro namespace non apre nessun flusso.
-#        File generato con lo stesso schema per ogni flusso: si modifica a mano con cura.
-# Zona dmz: nessun flusso se non quelli consentiti dalle policy seguenti.
+# PURPOSE: internal firewall. One zone per namespace (dmz, identity, app, data, training,
+#        monitoring): in each one a policy denies all ingress and egress traffic,
+#        another allows DNS resolution, the others only the listed flows between services.
+#        Every source and destination is given as namespace + pod label: a label
+#        copied into another namespace opens no flow.
+#        The file follows the same pattern for every flow: edit it by hand with care.
+# dmz zone: no flow except those allowed by the following policies.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -40,7 +40,7 @@ spec:
         - protocol: TCP
           port: 53
 ---
-# Zona identity: nessun flusso se non quelli consentiti dalle policy seguenti.
+# identity zone: no flow except those allowed by the following policies.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -75,7 +75,7 @@ spec:
         - protocol: TCP
           port: 53
 ---
-# Zona app: nessun flusso se non quelli consentiti dalle policy seguenti.
+# app zone: no flow except those allowed by the following policies.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -110,7 +110,7 @@ spec:
         - protocol: TCP
           port: 53
 ---
-# Zona data: nessun flusso se non quelli consentiti dalle policy seguenti.
+# data zone: no flow except those allowed by the following policies.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -145,7 +145,7 @@ spec:
         - protocol: TCP
           port: 53
 ---
-# Zona training: nessun flusso se non quelli consentiti dalle policy seguenti.
+# training zone: no flow except those allowed by the following policies.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -180,7 +180,7 @@ spec:
         - protocol: TCP
           port: 53
 ---
-# Zona monitoring: nessun flusso se non quelli consentiti dalle policy seguenti.
+# monitoring zone: no flow except those allowed by the following policies.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -215,7 +215,7 @@ spec:
         - protocol: TCP
           port: 53
 ---
-# DMZ — front-end statico: raggiungibile solo dal gateway, nessuna uscita.
+# DMZ — static front-end: reachable only from the gateway, no egress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -240,8 +240,8 @@ spec:
         - protocol: TCP
           port: 8080
 ---
-# DMZ — endpoint di ingestione: campioni dei dispositivi dal gateway; accoda sulla coda
-# (zona app) e verifica il dispositivo su PostgreSQL. Nessun accesso all'identity store.
+# DMZ — ingestion endpoint: device samples from the gateway; it enqueues on the queue
+# (app zone) and checks the device on PostgreSQL. No access to the identity store.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -287,8 +287,8 @@ spec:
         - protocol: TCP
           port: 5432
 ---
-# Identity — IAM: dal gateway (login, verifica dei token) e dal servizio medico (solo
-# registrazione dei pazienti). Il manager e il servizio paziente non lo raggiungono.
+# Identity — IAM: from the gateway (login, token verification) and from the doctor service (patient
+# registration only). The manager and the patient service do not reach it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -340,8 +340,8 @@ spec:
         - protocol: TCP
           port: 6379
 ---
-# Identity — identity store (revoche, contatori): IAM e servizi paziente, medico e
-# manager. L'endpoint di ingestione no. Nessuna uscita.
+# Identity — identity store (revocations, counters): IAM and patient, doctor and
+# manager services. Not the ingestion endpoint. No egress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -384,7 +384,7 @@ spec:
         - protocol: TCP
           port: 6379
 ---
-# App — servizio paziente: previsione, PostgreSQL, identity store. Nessun accesso all'IAM.
+# App — patient service: prediction, PostgreSQL, identity store. No access to the IAM.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -440,7 +440,7 @@ spec:
         - protocol: TCP
           port: 6379
 ---
-# App — servizio medico: IAM (solo registrazione), PostgreSQL, identity store. Nessuna previsione.
+# App — doctor service: IAM (registration only), PostgreSQL, identity store. No prediction.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -496,8 +496,8 @@ spec:
         - protocol: TCP
           port: 6379
 ---
-# App — servizio manager: metriche del modello, viste aggregate e misure SLA, identity store.
-# Nessun accesso all'IAM.
+# App — manager service: model metrics, aggregate views and SLA measures, identity store.
+# No access to the IAM.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -553,8 +553,8 @@ spec:
         - protocol: TCP
           port: 6379
 ---
-# App — servizio di previsione: chiamato dai servizi paziente e manager e dal job di seed
-# (previsioni dei pasti dimostrativi); scarica i modelli firmati dal Model Repository.
+# App — prediction service: called by the patient and manager services and by the seed job
+# (forecasts of the demo meals); downloads the signed models from the Model Repository.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -602,7 +602,7 @@ spec:
         - protocol: TCP
           port: 8002
 ---
-# App — coda di ingestione: solo l'endpoint che accoda (dmz) e il worker che consuma. Nessuna uscita.
+# App — ingestion queue: only the enqueuing endpoint (dmz) and the consuming worker. No egress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -633,7 +633,7 @@ spec:
         - protocol: TCP
           port: 6379
 ---
-# App — worker: legge la coda e scrive i campioni. Nessun ingresso.
+# App — worker: reads the queue and writes the samples. No ingress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -668,8 +668,8 @@ spec:
         - protocol: TCP
           port: 5432
 ---
-# Data — PostgreSQL (CloudNativePG): ogni servizio con il proprio ruolo; l'operatore e le
-# istanze tra loro (replica, stato) sulla porta 8000; le istanze parlano con il kube-apiserver.
+# Data — PostgreSQL (CloudNativePG): each service with its own role; the operator and the
+# instances among themselves (replication, status) on port 8000; the instances talk to the kube-apiserver.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -794,7 +794,7 @@ spec:
           port: 5432
         - protocol: TCP
           port: 8000
-    # Instance manager CNPG -> kube-apiserver (verificati da scripts/verify_netpol.sh).
+    # CNPG instance manager -> kube-apiserver (checked by scripts/verify_netpol.sh).
     - to:
         - ipBlock:
             cidr: 10.96.0.1/32
@@ -808,8 +808,8 @@ spec:
         - protocol: TCP
           port: 6443
 ---
-# Data — Model Repository: download dal servizio di previsione, pubblicazione dal training,
-# report di qualità per l'SLA monitor. Nessuna uscita.
+# Data — Model Repository: downloads by the prediction service, publication by training,
+# quality reports for the SLA monitor. No egress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -846,7 +846,7 @@ spec:
         - protocol: TCP
           port: 8002
 ---
-# Data — job di seed e migrazioni: PostgreSQL e servizio di previsione.
+# Data — seed and migration job: PostgreSQL and prediction service.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -881,7 +881,7 @@ spec:
         - protocol: TCP
           port: 8000
 ---
-# Data — backup cifrato: solo PostgreSQL.
+# Data — encrypted backup: PostgreSQL only.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -906,7 +906,7 @@ spec:
         - protocol: TCP
           port: 5432
 ---
-# Data — job di aggregazione: solo PostgreSQL (REFRESH delle viste).
+# Data — aggregation job: PostgreSQL only (view REFRESH).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -931,7 +931,7 @@ spec:
         - protocol: TCP
           port: 5432
 ---
-# Data — job di retention: solo PostgreSQL.
+# Data — retention job: PostgreSQL only.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -956,8 +956,8 @@ spec:
         - protocol: TCP
           port: 5432
 ---
-# Training — job di addestramento: vista pseudonimizzata su PostgreSQL e pubblicazione sul
-# Model Repository. Nessun ingresso, nessun accesso al kube-apiserver.
+# Training — training job: pseudonymised view on PostgreSQL and publication to the
+# Model Repository. No ingress, no access to the kube-apiserver.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -992,8 +992,8 @@ spec:
         - protocol: TCP
           port: 8002
 ---
-# Monitoring — SLA monitor: misura dal gateway come un client esterno, registra le misure
-# su PostgreSQL e legge il report di qualità dal Model Repository. Nessun ingresso.
+# Monitoring — SLA monitor: measures from the gateway like an external client, stores the measures
+# on PostgreSQL and reads the quality report from the Model Repository. No ingress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -1038,8 +1038,8 @@ spec:
         - protocol: TCP
           port: 8002
 ---
-# Controller F5 NGINX Ingress (namespace nginx-ingress, terze parti): esce solo verso i servizi
-# esposti, il DNS e il kube-apiserver.
+# F5 NGINX Ingress controller (nginx-ingress namespace, third party): egress only towards the exposed
+# services, DNS and the kube-apiserver.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -1108,7 +1108,7 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Controller -> kube-apiserver (watch delle risorse).
+    # Controller -> kube-apiserver (resource watch).
     - to:
         - ipBlock:
             cidr: 10.96.0.1/32

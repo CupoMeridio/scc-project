@@ -1,10 +1,10 @@
 # FILE: k8s/namespaces.yaml
-# RUOLO: una zona per namespace. In ognuno: Pod Security Standards al livello restricted
-#        (enforce, oltre ad audit e warn), service account di default senza token montato,
-#        quota di risorse e valori di default per i container che non dichiarano le proprie
-#        (i pod temporanei delle verifiche).
+# PURPOSE: one zone per namespace. In each one: Pod Security Standards at the restricted level
+#        (enforce, plus audit and warn), default service account without a mounted token,
+#        resource quota and default values for the containers that do not declare their own
+#        (the temporary pods of the checks).
 ---
-# DMZ: front-end statico ed endpoint di ingestione dei dispositivi.
+# DMZ: static front-end and device ingestion endpoint.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -16,7 +16,7 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
 ---
-# Nessun servizio del progetto usa l'API di Kubernetes: il token non viene montato.
+# No project service uses the Kubernetes API: the token is not mounted.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -52,7 +52,7 @@ spec:
         cpu: 200m
         memory: 128Mi
 ---
-# Identity: IAM e identity store (revoche, contatori).
+# Identity: IAM and identity store (revocations, counters).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -64,7 +64,7 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
 ---
-# Nessun servizio del progetto usa l'API di Kubernetes: il token non viene montato.
+# No project service uses the Kubernetes API: the token is not mounted.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -100,7 +100,7 @@ spec:
         cpu: 200m
         memory: 128Mi
 ---
-# Application: servizi paziente, medico e manager, previsione, coda e worker.
+# Application: patient, doctor and manager services, prediction, queue and worker.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -112,7 +112,7 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
 ---
-# Nessun servizio del progetto usa l'API di Kubernetes: il token non viene montato.
+# No project service uses the Kubernetes API: the token is not mounted.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -148,7 +148,7 @@ spec:
         cpu: 200m
         memory: 128Mi
 ---
-# Data: PostgreSQL, Model Repository, job di backup, retention, aggregazione e seed.
+# Data: PostgreSQL, Model Repository, backup, retention, aggregation and seed jobs.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -160,7 +160,7 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
 ---
-# Nessun servizio del progetto usa l'API di Kubernetes: il token non viene montato.
+# No project service uses the Kubernetes API: the token is not mounted.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -196,7 +196,7 @@ spec:
         cpu: 200m
         memory: 128Mi
 ---
-# Training: job di addestramento.
+# Training: training job.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -208,7 +208,7 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
 ---
-# Nessun servizio del progetto usa l'API di Kubernetes: il token non viene montato.
+# No project service uses the Kubernetes API: the token is not mounted.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -256,7 +256,7 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
 ---
-# Nessun servizio del progetto usa l'API di Kubernetes: il token non viene montato.
+# No project service uses the Kubernetes API: the token is not mounted.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

@@ -1,8 +1,8 @@
 # FILE: k8s/patient-deployment.yaml
-# RUOLO: Application Zone — servizio paziente (ruolo DB: saas_patient): pasti, esiti,
-#        storico. Verifica i JWT EdDSA in locale + revoche sull'identity store (ACL sola
-#        lettura); chiama il servizio di previsione. Non legge nome ed email dei pazienti
-#        e non può registrare pazienti né cambiare diete (servizio medico).
+# PURPOSE: Application Zone — patient service (DB role: saas_patient): meals, outcomes,
+#        history. It verifies the EdDSA JWTs locally + revocations on the identity store (read-only
+#        ACL); it calls the prediction service. It does not read the patients' name and email
+#        and cannot register patients or change diets (doctor service).
 
 apiVersion: apps/v1
 kind: Deployment
@@ -29,9 +29,9 @@ spec:
         zone: application
     spec:
       automountServiceAccountToken: false
-      # Repliche distribuite sui due worker (al più una di differenza): ogni servizio ha una
-      # replica su ciascun worker. Un nodo guasto riceve un taint ed esce dal conteggio
-      # (nodeTaintsPolicy: Honor), così le repliche perse si ricreano sull'altro.
+      # Replicas spread over the two workers (at most one of difference): each service has a
+      # replica on each worker. A failed node receives a taint and leaves the count
+      # (nodeTaintsPolicy: Honor), so the lost replicas are recreated on the other one.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -91,7 +91,7 @@ spec:
                 configMapKeyRef:
                   name: iam-jwt-public
                   key: JWT_PUBLIC_KEY_PEM
-            # Connessioni PostgreSQL per processo (pool + overflow), dentro il budget di max_connections.
+            # PostgreSQL connections per process (pool + overflow), within the max_connections budget.
             - name: DB_POOL_SIZE
               value: "4"
             - name: DB_MAX_OVERFLOW

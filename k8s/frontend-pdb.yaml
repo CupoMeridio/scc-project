@@ -1,5 +1,5 @@
 # FILE: k8s/frontend-pdb.yaml
-# RUOLO: PodDisruptionBudget per il Frontend Web UI (almeno 1 replica sempre attiva su 2).
+# PURPOSE: PodDisruptionBudget for the Web UI frontend (at least 1 of 2 replicas always up).
 
 apiVersion: policy/v1
 kind: PodDisruptionBudget

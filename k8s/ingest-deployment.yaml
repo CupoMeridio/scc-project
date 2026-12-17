@@ -1,5 +1,5 @@
 # FILE: k8s/ingest-deployment.yaml
-# RUOLO: DMZ Queue Entry — riceve campioni CGM via X-Device-Key (solo interno) e accoda su Redis TLS.
+# PURPOSE: DMZ Queue Entry — receives CGM samples through X-Device-Key (internal only) and enqueues them on TLS Redis.
 
 apiVersion: apps/v1
 kind: Deployment
@@ -26,9 +26,9 @@ spec:
         zone: dmz
     spec:
       automountServiceAccountToken: false
-      # Repliche distribuite sui due worker (al più una di differenza): ogni servizio ha una
-      # replica su ciascun worker. Un nodo guasto riceve un taint ed esce dal conteggio
-      # (nodeTaintsPolicy: Honor), così le repliche perse si ricreano sull'altro.
+      # Replicas spread over the two workers (at most one of difference): each service has a
+      # replica on each worker. A failed node receives a taint and leaves the count
+      # (nodeTaintsPolicy: Honor), so the lost replicas are recreated on the other one.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -77,7 +77,7 @@ spec:
               value: "ingest"
             - name: REDIS_CA_CERT_PATH
               value: "/etc/internal-ca/ca.crt"
-            # Connessioni PostgreSQL per processo (pool + overflow), dentro il budget di max_connections.
+            # PostgreSQL connections per process (pool + overflow), within the max_connections budget.
             - name: DB_POOL_SIZE
               value: "2"
             - name: DB_MAX_OVERFLOW

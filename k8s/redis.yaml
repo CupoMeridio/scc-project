@@ -1,15 +1,15 @@
 # FILE: k8s/redis.yaml
-# RUOLO: Due istanze Redis 8 separate, entrambe con TLS obbligatorio (`port 0`) e senza volume:
-#  - redis-queue: coda di ingestione (zona data). L'endpoint di ingestione può solo accodare,
-#    il worker solo consumare; nessun altro utente. I campioni persi in un riavvio vengono
-#    reinviati dai dispositivi.
-#  - redis-identity: identity store (zona identity): revoche dei token, tentativi di login
-#    falliti, contatori dei limiti. L'IAM legge e scrive tutto; i servizi leggono solo le
-#    revoche e aggiornano solo i contatori. Dopo un riavvio è vuoto: l'IAM ricarica le revoche
-#    da PostgreSQL e scrive il marcatore `revoked:loaded`; finché manca, i servizi rifiutano
-#    le sessioni (fail-closed).
+# PURPOSE: Two separate Redis 8 instances, both with mandatory TLS (`port 0`) and without a volume:
+#  - redis-queue: ingestion queue (app zone). The ingestion endpoint can only enqueue,
+#    the worker only consume; no other user. The samples lost in a restart are
+#    sent again by the devices.
+#  - redis-identity: identity store (identity zone): token revocations, failed login
+#    attempts, limit counters. The IAM reads and writes everything; the services read only the
+#    revocations and update only the counters. After a restart it is empty: the IAM reloads the revocations
+#    from PostgreSQL and writes the `revoked:loaded` marker; while it is missing, the services reject
+#    sessions (fail-closed).
 
-# Coda di ingestione.
+# Ingestion queue.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -32,8 +32,8 @@ spec:
         zone: data
     spec:
       automountServiceAccountToken: false
-      # Nessun volume: se il nodo non risponde il pod si ricrea sull'altro worker dopo 30 s
-      # (default 300 s), senza aspettare un disco legato al nodo perso.
+      # No volume: if the node does not answer, the pod is recreated on the other worker after 30 s
+      # (default 300 s), without waiting for a disk tied to the lost node.
       tolerations:
         - key: node.kubernetes.io/not-ready
           operator: Exists
@@ -122,7 +122,7 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 10
       volumes:
-        # Solo il file di configurazione generato all'avvio (le password non stanno nell'immagine).
+        # Only the configuration file generated at startup (the passwords are not in the image).
         - name: config
           emptyDir:
             medium: Memory
@@ -173,8 +173,8 @@ spec:
         zone: identity
     spec:
       automountServiceAccountToken: false
-      # Nessun volume: se il nodo non risponde il pod si ricrea sull'altro worker dopo 30 s
-      # (default 300 s), senza aspettare un disco legato al nodo perso.
+      # No volume: if the node does not answer, the pod is recreated on the other worker after 30 s
+      # (default 300 s), without waiting for a disk tied to the lost node.
       tolerations:
         - key: node.kubernetes.io/not-ready
           operator: Exists
@@ -268,7 +268,7 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 10
       volumes:
-        # Solo il file di configurazione generato all'avvio (le password non stanno nell'immagine).
+        # Only the configuration file generated at startup (the passwords are not in the image).
         - name: config
           emptyDir:
             medium: Memory

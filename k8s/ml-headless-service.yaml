@@ -1,5 +1,5 @@
 # FILE: k8s/ml-headless-service.yaml
-# RUOLO: Service Headless per permettere al Center Manager di raccogliere /metrics da tutti i pod ML.
+# PURPOSE: Headless Service that lets the Center Manager collect /metrics from all the ML pods.
 
 apiVersion: v1
 kind: Service

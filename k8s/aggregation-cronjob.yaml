@@ -1,6 +1,6 @@
 # FILE: k8s/aggregation-cronjob.yaml
-# RUOLO: Job di aggregazione ogni 15 minuti: rigenera le viste aggregate lette dal manager.
-#        Ruolo DB saas_aggregator con il solo privilegio MAINTAIN sulle viste (nessuna lettura).
+# PURPOSE: Aggregation job every 15 minutes: refreshes the aggregate views read by the manager.
+#        DB role saas_aggregator with only the MAINTAIN privilege on the views (no reads).
 
 apiVersion: batch/v1
 kind: CronJob

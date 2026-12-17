@@ -1,5 +1,5 @@
 # FILE: k8s/frontend-deployment.yaml
-# RUOLO: Web UI NGINX non-root (Login + 3 Dashboard HTML/CSS/JS) — 2 repliche HA.
+# PURPOSE: Non-root NGINX Web UI (Login + 3 HTML/CSS/JS dashboards) — 2 HA replicas.
 
 apiVersion: apps/v1
 kind: Deployment
@@ -25,9 +25,9 @@ spec:
         app: diabetes-frontend
     spec:
       automountServiceAccountToken: false
-      # Repliche distribuite sui due worker (al più una di differenza): ogni servizio ha una
-      # replica su ciascun worker. Un nodo guasto riceve un taint ed esce dal conteggio
-      # (nodeTaintsPolicy: Honor), così le repliche perse si ricreano sull'altro.
+      # Replicas spread over the two workers (at most one of difference): each service has a
+      # replica on each worker. A failed node receives a taint and leaves the count
+      # (nodeTaintsPolicy: Honor), so the lost replicas are recreated on the other one.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

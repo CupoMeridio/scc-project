@@ -1,5 +1,5 @@
 # FILE: k8s/worker-pdb.yaml
-# RUOLO: garantisce almeno 1 Ingestion Worker attivo durante drain/upgrade del cluster.
+# PURPOSE: keeps at least 1 Ingestion Worker up during cluster drain/upgrade.
 
 apiVersion: policy/v1
 kind: PodDisruptionBudget

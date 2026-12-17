@@ -1,5 +1,5 @@
 # FILE: k8s/frontend-service.yaml
-# RUOLO: ClusterIP interno per la Web UI statica.
+# PURPOSE: Internal ClusterIP for the static Web UI.
 
 apiVersion: v1
 kind: Service

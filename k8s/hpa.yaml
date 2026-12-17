@@ -1,8 +1,8 @@
 # FILE: k8s/hpa.yaml
-# RUOLO: Automated Scaling Listener (attach/arch.pdf + V8) sui due servizi del percorso di
-#        previsione: ML (3→6, scaling misurato con wrk) e il servizio paziente (2→4, ogni pasto passa da qui).
-#        Gli altri servizi (medico, manager, ingestione, frontend) restano a 2 repliche fisse: scaliamo
-#        solo ciò che è nel percorso critico e che possiamo misurare sotto carico.
+# PURPOSE: Automated Scaling Listener (attach/arch.pdf + V8) on the two services of the
+#        forecast path: ML (3→6, scaling measured with wrk) and the patient service (2→4, every meal goes through it).
+#        The other services (doctor, manager, ingestion, frontend) stay at 2 fixed replicas: only what is
+#        on the critical path and can be measured under load is scaled.
 
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -48,8 +48,8 @@ spec:
           type: Utilization
           averageUtilization: 70
 ---
-# IAM: la verifica dell'identità avviene a ogni richiesta (nessuna cache al gateway), quindi
-# l'IAM scala con il carico come i servizi sul percorso della previsione.
+# IAM: identity is verified at every request (no cache at the gateway), so
+# the IAM scales with the load like the services on the forecast path.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:

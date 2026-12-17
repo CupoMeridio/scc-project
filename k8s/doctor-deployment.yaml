@@ -1,8 +1,8 @@
 # FILE: k8s/doctor-deployment.yaml
-# RUOLO: Application Zone — servizio medico (ruolo DB: saas_doctor): pazienti, andamenti,
-#        diete, interventi, registrazione. Verifica i JWT EdDSA in locale + revoche
-#        sull'identity store; chiama l'IAM SOLO per il provisioning in due passi dei
-#        pazienti (IAM_PROVISION_TOKEN su HTTPS interno). Non chiama il modello.
+# PURPOSE: Application Zone — doctor service (DB role: saas_doctor): patients, trends,
+#        diets, interventions, registration. It verifies the EdDSA JWTs locally + revocations
+#        on the identity store; it calls the IAM ONLY for the two-step patient
+#        provisioning (IAM_PROVISION_TOKEN over internal HTTPS). It does not call the model.
 
 apiVersion: apps/v1
 kind: Deployment
@@ -29,9 +29,9 @@ spec:
         zone: application
     spec:
       automountServiceAccountToken: false
-      # Repliche distribuite sui due worker (al più una di differenza): ogni servizio ha una
-      # replica su ciascun worker. Un nodo guasto riceve un taint ed esce dal conteggio
-      # (nodeTaintsPolicy: Honor), così le repliche perse si ricreano sull'altro.
+      # Replicas spread over the two workers (at most one of difference): each service has a
+      # replica on each worker. A failed node receives a taint and leaves the count
+      # (nodeTaintsPolicy: Honor), so the lost replicas are recreated on the other one.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -91,7 +91,7 @@ spec:
                 configMapKeyRef:
                   name: iam-jwt-public
                   key: JWT_PUBLIC_KEY_PEM
-            # Connessioni PostgreSQL per processo (pool + overflow), dentro il budget di max_connections.
+            # PostgreSQL connections per process (pool + overflow), within the max_connections budget.
             - name: DB_POOL_SIZE
               value: "2"
             - name: DB_MAX_OVERFLOW

@@ -1,9 +1,9 @@
 # ==============================================================================
-# SLA monitor (zona monitoring): una replica, agente di polling sul percorso della previsione.
-# Dichiara un pasto ogni 30 s attraverso il gateway con il paziente di test, invia i campioni
-# del dispositivo simulato ogni 5 minuti e legge lo stato del controllo di qualità del
-# Champion; scrive le misure in sla_measures (ruolo saas_sla: solo INSERT).
-# Avvisi: riga [ALERT] nel log e webhook opzionale (ALERT_WEBHOOK_URL nel Secret).
+# SLA monitor (monitoring zone): one replica, polling agent on the forecast path.
+# It declares a meal every 30 s through the gateway with the test patient, sends the samples
+# of the simulated device every 5 minutes and reads the status of the Champion quality
+# check; it writes the measures to sla_measures (role saas_sla: INSERT only).
+# Alerts: an [ALERT] line in the log and an optional webhook (ALERT_WEBHOOK_URL in the Secret).
 # ==============================================================================
 apiVersion: apps/v1
 kind: Deployment
@@ -44,7 +44,7 @@ spec:
               value: "production"
             - name: LOG_LEVEL
               value: "INFO"
-            # Il gateway visto dall'interno: stesso nome (SNI e Host) e stesso certificato dei browser.
+            # The gateway seen from inside: same name (SNI and Host) and same certificate as the browsers.
             - name: GATEWAY_URL
               value: "https://nginx-ingress-controller.nginx-ingress.svc"
             - name: GATEWAY_HOST
@@ -115,8 +115,8 @@ spec:
             items:
               - key: ca.crt
                 path: ca.crt
-        # Solo il certificato pubblico del gateway (copiato dal deploy in una ConfigMap del
-        # namespace monitoring): la chiave resta nel namespace dmz.
+        # Only the public certificate of the gateway (copied by the deploy into a ConfigMap of the
+        # monitoring namespace): the key stays in the dmz namespace.
         - name: gateway-ca
           configMap:
             name: gateway-ca

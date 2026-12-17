@@ -1,66 +1,66 @@
 # FILE: k8s/deployment.yaml
-# RUOLO: Dichiarazione dello stato desiderato dei pod (repliche, sicurezza, risorse, sonde).
+# PURPOSE: Desired state of the pods (replicas, security, resources, probes).
 
-# apiVersion: Gruppo di API di Kubernetes per la gestione delle applicazioni (apps) e versione (v1).
+# apiVersion: Kubernetes API group for application management (apps) and version (v1).
 apiVersion: apps/v1
 
-# kind: Tipo di risorsa. Un 'Deployment' gestisce il ciclo di vita, gli aggiornamenti
-# e la sostituzione automatica dei pod senza interruzione del servizio.
+# kind: resource type. A 'Deployment' manages the life cycle, the updates
+# and the automatic replacement of the pods without service interruption.
 kind: Deployment
 
-# metadata: Informazioni descrittive per identificare la risorsa all'interno del cluster.
+# metadata: descriptive information identifying the resource in the cluster.
 metadata:
-  # name: Nome univoco del deployment in questo namespace
+  # name: unique name of the deployment in this namespace
   name: diabetes-forecasting-api
-  # namespace: Raggruppamento logico isolato (namespace 'default')
+  # namespace: the app zone (one namespace per zone)
   namespace: app
-  # labels: Coppie chiave-valore usate per filtrare e organizzare le risorse
+  # labels: key-value pairs used to filter and organise the resources
   labels:
     app: diabetes-forecasting-api
     tier: api
     security-level: hardened
 
-# spec: Specifica tecnica che descrive COME deve comportarsi il deployment
+# spec: technical specification describing HOW the deployment behaves
 spec:
   # ----------------------------------------------------------------------------
-  # 1. REPLICHE E ALTA DISPONIBILITÀ (Requisito SLA: 99.5% Uptime)
+  # 1. REPLICAS AND HIGH AVAILABILITY (SLA requirement: 99.5% uptime)
   # ----------------------------------------------------------------------------
-  # replicas: 3 -> Kubernetes mantiene SEMPRE 3 copie indipendenti dell'applicazione in esecuzione,
-  # distribuendole sui 2 nodi worker. Se una replica muore o un nodo viene riavviato,
-  # le altre due continuano a rispondere ai pazienti, eliminando il Single Point of Failure (SPOF).
+  # replicas: 3 -> Kubernetes ALWAYS keeps 3 independent copies of the application running,
+  # spread over the 2 worker nodes. If a replica dies or a node restarts,
+  # the other two keep answering the patients, removing the Single Point of Failure (SPOF).
   replicas: 3
 
-  # strategy: Regola la modalità di aggiornamento in occasione del rilascio di una nuova versione del codice o del modello
+  # strategy: how the pods are updated when a new version of the code or of the model is released
   strategy:
-    type: RollingUpdate # RollingUpdate: aggiornamento graduale "a caldo" senza fermare il servizio (Zero Downtime)
+    type: RollingUpdate # RollingUpdate: gradual "hot" update without stopping the service (zero downtime)
     rollingUpdate:
-      # maxSurge: 1 -> Durante l'aggiornamento, Kubernetes può avviare al massimo 1 pod in più (3 + 1 = 4)
+      # maxSurge: 1 -> during the update Kubernetes can start at most 1 extra pod (3 + 1 = 4)
       maxSurge: 1
-      # maxUnavailable: 0 -> IMPONE CHE ZERO POD POSSANO ESSERE INDISPONIBILI DURANTE L'AGGIORNAMENTO!
-      # La vecchia versione viene spenta SOLO dopo che la nuova versione ha superato con successo la readiness probe.
+      # maxUnavailable: 0 -> NO POD MAY BE UNAVAILABLE DURING THE UPDATE.
+      # The old version is stopped ONLY after the new version has passed the readiness probe.
       maxUnavailable: 0
 
-  # selector: Dice al Deployment quali pod deve controllare nel cluster
+  # selector: tells the Deployment which pods of the cluster it controls
   selector:
     matchLabels:
-      # Prende in carico tutti i pod che possiedono questa etichetta
+      # It takes over all the pods carrying this label
       app: diabetes-forecasting-api
 
-  # template: Il "progetto costruttivo" (blueprint) usato per generare ciascuno dei 3 pod
+  # template: the blueprint used to create each of the 3 pods
   template:
     metadata:
       labels:
-        # Questa etichetta DEVE corrispondere esattamente a 'matchLabels' definito sopra!
+        # This label MUST match the 'matchLabels' defined above exactly.
         app: diabetes-forecasting-api
     spec:
-      # automountServiceAccountToken: false -> Impedisce a Kubernetes di iniettare automaticamente
-      # il token di autenticazione del ServiceAccount nel pod: il microservizio non necessita
-      # di comunicare con le API di Kubernetes, eliminando il rischio di furto credenziali (Credential Exfiltration).
+      # automountServiceAccountToken: false -> stops Kubernetes from automatically injecting
+      # the ServiceAccount authentication token into the pod: the microservice does not need
+      # to talk to the Kubernetes API, which removes the risk of credential exfiltration.
       automountServiceAccountToken: false
 
-      # Repliche distribuite sui due worker (al più una di differenza): ogni servizio ha una
-      # replica su ciascun worker. Un nodo guasto riceve un taint ed esce dal conteggio
-      # (nodeTaintsPolicy: Honor), così le repliche perse si ricreano sull'altro.
+      # Replicas spread over the two workers (at most one of difference): each service has a
+      # replica on each worker. A failed node receives a taint and leaves the count
+      # (nodeTaintsPolicy: Honor), so the lost replicas are recreated on the other one.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -73,24 +73,24 @@ spec:
               app: diabetes-forecasting-api
 
       # ------------------------------------------------------------------------
-      # 2. POD SECURITY CONTEXT (Sicurezza a livello di Macchina/Pod)
+      # 2. POD SECURITY CONTEXT (machine/pod level security)
       # ------------------------------------------------------------------------
       securityContext:
-        # runAsNonRoot: true -> Il demone kubelet rifiuterà di avviare il container se rileva che tenta di girare come root (UID 0)
+        # runAsNonRoot: true -> the kubelet refuses to start the container if it tries to run as root (UID 0)
         runAsNonRoot: true
-        # runAsUser: 10001 -> Impone l'identificativo numerico utente non privilegiato creato nel Dockerfile
+        # runAsUser: 10001 -> enforces the numeric ID of the unprivileged user created in the Dockerfile
         runAsUser: 10001
-        # runAsGroup: 10001 -> Impone l'identificativo numerico del gruppo non privilegiato
+        # runAsGroup: 10001 -> enforces the numeric ID of the unprivileged group
         runAsGroup: 10001
-        # fsGroup: 10001 -> I file creati o montati erediteranno i permessi di questo gruppo
+        # fsGroup: 10001 -> files created or mounted inherit the permissions of this group
         fsGroup: 10001
         # seccompProfile (Secure Computing Mode):
-        # type: RuntimeDefault -> Filtra le chiamate di sistema (syscall) del kernel Linux,
-        # bloccando syscall pericolose usate da exploit per manomettere il sistema operativo dell'host.
+        # type: RuntimeDefault -> filters the Linux kernel system calls (syscalls),
+        # blocking dangerous syscalls used by exploits to tamper with the host operating system.
         seccompProfile:
           type: RuntimeDefault
 
-      # containers: Lista dei container che compongono il pod (1 solo container per pod)
+      # containers: list of the containers of the pod (a single container per pod)
       containers:
         - name: api
           image: diabetes-api:1.0.0
