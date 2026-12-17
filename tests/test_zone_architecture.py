@@ -10,6 +10,7 @@ import io
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -329,18 +330,43 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
             assert clin_tc.get("/api/doctor/patients").status_code == 401
 
 
-def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: pytest.MonkeyPatch):
+BASELINE_DIR = Path(__file__).resolve().parent.parent / "model"
+REPO_TOKEN = "r" * 40
+
+
+def _publish_payload(metadata, onnx_bytes: bytes, include_baseline_data: bool = True) -> dict:
+    """Corpo di PUT /models/publish: manifest (dict o byte) e pesi in base64; i pesi esterni
+    facoltativi della baseline si aggiungono se esistono (l'esportazione attuale li tiene in model.onnx)."""
+    meta_bytes = metadata if isinstance(metadata, bytes) else json.dumps(metadata).encode("utf-8")
+    payload = {
+        "metadata_b64": base64.b64encode(meta_bytes).decode("ascii"),
+        "onnx_b64": base64.b64encode(onnx_bytes).decode("ascii"),
+    }
+    data_path = BASELINE_DIR / "model.onnx.data"
+    if include_baseline_data and data_path.is_file():
+        payload["data_b64"] = base64.b64encode(data_path.read_bytes()).decode("ascii")
+    return payload
+
+
+@pytest.fixture()
+def model_repo_env(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Model Repository su una cartella temporanea con la baseline del repository e chiavi di firma nuove."""
+    priv_pem, pub_pem = generate_ed25519_pair()
+    storage_dir = tmp_path / "repo_storage"
+    monkeypatch.setattr(model_repo_config, "MODEL_REPO_DIR", storage_dir)
+    monkeypatch.setattr(model_repo_config, "BASELINE_MODEL_DIR", BASELINE_DIR)
+    monkeypatch.setattr(model_repo_config, "MODEL_REPO_UPLOAD_TOKEN", REPO_TOKEN)
+    monkeypatch.setattr(model_repo_config, "MODEL_SIGNING_PUBLIC_KEY_PEM", pub_pem)
+    monkeypatch.setattr(model_repo_config, "SAAS_ENV", "test")
+    return SimpleNamespace(priv_pem=priv_pem, pub_pem=pub_pem, storage_dir=storage_dir)
+
+
+def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: pytest.MonkeyPatch, model_repo_env):
     """V4: Model Repository verifica SHA-256 + Ed25519; ML è fail-closed se non firmato o alterato."""
     from common.model_signing import sign_manifest_ed25519
 
-    priv_pem, pub_pem = generate_ed25519_pair()
-    repo_root = Path(__file__).resolve().parent.parent / "model"
-    storage_dir = tmp_path / "repo_storage"
-    monkeypatch.setattr(model_repo_config, "MODEL_REPO_DIR", storage_dir)
-    monkeypatch.setattr(model_repo_config, "BASELINE_MODEL_DIR", repo_root)
-    monkeypatch.setattr(model_repo_config, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
-    monkeypatch.setattr(model_repo_config, "MODEL_SIGNING_PUBLIC_KEY_PEM", pub_pem)
-    monkeypatch.setattr(model_repo_config, "SAAS_ENV", "test")
+    priv_pem, pub_pem = model_repo_env.priv_pem, model_repo_env.pub_pem
+    repo_root = BASELINE_DIR
 
     with TestClient(model_repo.app) as repo_tc:
         ready = repo_tc.get("/ready")
@@ -351,19 +377,10 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
 
         meta_bytes = (repo_root / "model_metadata.json").read_bytes()
         onnx_bytes = (repo_root / "model.onnx").read_bytes()
-        # Pesi esterni facoltativi: l'esportazione attuale li tiene dentro model.onnx.
-        data_path = repo_root / "model.onnx.data"
-        data_extra = (
-            {"data_b64": base64.b64encode(data_path.read_bytes()).decode("ascii")} if data_path.is_file() else {}
-        )
-
         bad_auth = repo_tc.put(
             "/models/publish",
             headers={"X-Repo-Token": "wrong"},
-            json={
-                "metadata_b64": base64.b64encode(meta_bytes).decode("ascii"),
-                "onnx_b64": base64.b64encode(onnx_bytes).decode("ascii"),
-            },
+            json=_publish_payload(meta_bytes, onnx_bytes, include_baseline_data=False),
         )
         assert bad_auth.status_code == 401
 
@@ -371,13 +388,7 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
         unsigned_meta = json.loads(meta_bytes.decode("utf-8"))
         unsigned_meta["model_version"] = "2.0.0-unsigned"
         unsigned_res = repo_tc.put(
-            "/models/publish",
-            headers={"X-Repo-Token": "r" * 40},
-            json={
-                "metadata_b64": base64.b64encode(json.dumps(unsigned_meta).encode("utf-8")).decode("ascii"),
-                "onnx_b64": base64.b64encode(onnx_bytes).decode("ascii"),
-                **data_extra,
-            },
+            "/models/publish", headers={"X-Repo-Token": REPO_TOKEN}, json=_publish_payload(unsigned_meta, onnx_bytes)
         )
         assert unsigned_res.status_code == 422
 
@@ -386,25 +397,13 @@ def test_model_repo_integrity_publish_and_ml_fail_closed(tmp_path, monkeypatch: 
         signed_meta["model_version"] = "2.0.0-challenger"
         signed_meta["manifest_signature"] = sign_manifest_ed25519(signed_meta, priv_pem)
         tampered = repo_tc.put(
-            "/models/publish",
-            headers={"X-Repo-Token": "r" * 40},
-            json={
-                "metadata_b64": base64.b64encode(json.dumps(signed_meta).encode("utf-8")).decode("ascii"),
-                "onnx_b64": base64.b64encode(b"corrupted-onnx").decode("ascii"),
-                **data_extra,
-            },
+            "/models/publish", headers={"X-Repo-Token": REPO_TOKEN}, json=_publish_payload(signed_meta, b"corrupted-onnx")
         )
         assert tampered.status_code == 422
 
         # Pubblicazione valida e firmata
         pub_ok = repo_tc.put(
-            "/models/publish",
-            headers={"X-Repo-Token": "r" * 40},
-            json={
-                "metadata_b64": base64.b64encode(json.dumps(signed_meta).encode("utf-8")).decode("ascii"),
-                "onnx_b64": base64.b64encode(onnx_bytes).decode("ascii"),
-                **data_extra,
-            },
+            "/models/publish", headers={"X-Repo-Token": REPO_TOKEN}, json=_publish_payload(signed_meta, onnx_bytes)
         )
         assert pub_ok.status_code == 200
         # Pubblicata ma non in servizio finché l'amministratore non la promuove.
@@ -479,26 +478,17 @@ def _signed_bundle(
     meta["model_sha256"] = hashlib.sha256(onnx_bytes).hexdigest()
     meta["artifacts_integrity"] = {"model.onnx": meta["model_sha256"]}
     meta["manifest_signature"] = sign_manifest_ed25519(meta, priv_pem)
-    return {
-        "metadata_b64": base64.b64encode(json.dumps(meta).encode("utf-8")).decode("ascii"),
-        "onnx_b64": base64.b64encode(onnx_bytes).decode("ascii"),
-    }
+    return _publish_payload(meta, onnx_bytes, include_baseline_data=False)
 
 
-def test_model_repo_keeps_versions_and_restores_previous(tmp_path, monkeypatch: pytest.MonkeyPatch, capsys):
+def test_model_repo_keeps_versions_and_restores_previous(monkeypatch: pytest.MonkeyPatch, capsys, model_repo_env):
     """Punto 8: versioni immutabili, puntatore attivo, rollback verificato, conservazione limitata."""
     from common.model_signing import sign_manifest_ed25519
 
-    priv_pem, pub_pem = generate_ed25519_pair()
-    repo_root = Path(__file__).resolve().parent.parent / "model"
-    storage_dir = tmp_path / "repo_storage"
-    monkeypatch.setattr(model_repo_config, "MODEL_REPO_DIR", storage_dir)
-    monkeypatch.setattr(model_repo_config, "BASELINE_MODEL_DIR", repo_root)
-    monkeypatch.setattr(model_repo_config, "MODEL_REPO_UPLOAD_TOKEN", "r" * 40)
-    monkeypatch.setattr(model_repo_config, "MODEL_SIGNING_PUBLIC_KEY_PEM", pub_pem)
-    monkeypatch.setattr(model_repo_config, "SAAS_ENV", "test")
+    priv_pem, storage_dir = model_repo_env.priv_pem, model_repo_env.storage_dir
+    repo_root = BASELINE_DIR
     monkeypatch.setattr(model_repo_config, "MODEL_REPO_MAX_VERSIONS", 3)
-    headers = {"X-Repo-Token": "r" * 40}
+    headers = {"X-Repo-Token": REPO_TOKEN}
     base_meta = json.loads((repo_root / "model_metadata.json").read_text(encoding="utf-8"))
 
     with TestClient(model_repo.app) as tc:
@@ -507,11 +497,8 @@ def test_model_repo_keeps_versions_and_restores_previous(tmp_path, monkeypatch: 
         # Il deploy rifirma la baseline: stessi pesi, solo il manifest cambia; la versione attiva resta.
         signed_base = dict(base_meta)
         signed_base["manifest_signature"] = sign_manifest_ed25519(signed_base, priv_pem)
-        resign = tc.put("/models/publish", headers=headers, json={
-            "metadata_b64": base64.b64encode(json.dumps(signed_base).encode("utf-8")).decode("ascii"),
-            "onnx_b64": base64.b64encode((repo_root / "model.onnx").read_bytes()).decode("ascii"),
-        } | ({"data_b64": base64.b64encode((repo_root / "model.onnx.data").read_bytes()).decode("ascii")}
-             if (repo_root / "model.onnx.data").is_file() else {}))
+        resign = tc.put("/models/publish", headers=headers,
+                        json=_publish_payload(signed_base, (repo_root / "model.onnx").read_bytes()))
         assert resign.status_code == 200 and resign.json()["status"] == "resigned"
 
         # Pubblicazione di 1.0.1: resta in attesa, la versione in servizio non cambia.
