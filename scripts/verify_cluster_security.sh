@@ -39,7 +39,9 @@ total=0; plain=0
 for ns in $PROJECT_NAMESPACES; do
   for key in $(etcdctl get --prefix "/registry/secrets/${ns}/" --keys-only | grep -v '^$'); do
     total=$((total + 1))
-    prefix=$(etcdctl get "$key" --print-value-only | head -c 26 | tr -d '\0')
+    # head stops reading after the prefix: with process substitution the SIGPIPE of etcdctl
+    # does not fail the check under pipefail.
+    prefix=$(head -c 26 < <(etcdctl get "$key" --print-value-only) | tr -d '\0')
     if [ "$prefix" != "k8s:enc:secretbox:v1:key1:" ]; then
       plain=$((plain + 1))
       say "      not encrypted: ${key}"
@@ -55,7 +57,7 @@ CONFIG_IN_ETCD=$(etcdctl get --prefix /registry --keys-only | grep -c "encryptio
 say "    etcd keys containing 'encryption': ${CONFIG_IN_ETCD} (the key is in a file on the node, not in etcd)"
 
 say ""
-say "[+] 2. Audit log dell'API server"
+say "[+] 2. API server audit log"
 # The Metadata level does not write the request content: the change is recognised by verb,
 # resource and object, counting the entries before and after.
 count_ns_patches() {
