@@ -1,12 +1,12 @@
 """
 FILE: model/quality_check.py
-RUOLO: Qualità in servizio del Champion, controllata a ogni giro settimanale del trainer.
+PURPOSE: In-service quality of the Champion, checked at every weekly run of the trainer.
 
-Sulle previsioni dell'ultima settimana fatte dalla versione in servizio (vista pseudonimizzata
-v_training_forecasts, con la glicemia misurata 30 minuti dopo) calcola RMSE e accuratezza
-delle fasce e le confronta con i valori scritti nel manifest alla valutazione. Se l'RMSE
-peggiora di oltre il 20% o l'accuratezza perde più di 5 punti, il report è un "alert":
-l'SLA monitor lo legge dal Model Repository e avvisa gli amministratori.
+On the last week of forecasts made by the version in service (pseudonymised view
+v_training_forecasts, with the glucose measured 30 minutes later) it computes RMSE and band
+accuracy and compares them with the values written in the manifest at evaluation time. If RMSE
+worsens by more than 20% or the accuracy loses more than 5 points, the report is an "alert":
+the SLA monitor reads it from the Model Repository and notifies the administrators.
 """
 
 import datetime
@@ -17,9 +17,9 @@ from typing import Any, Dict, Iterable, List
 from common import classify_glucose
 
 QUALITY_WINDOW_DAYS = 7
-MAX_RMSE_INCREASE = 0.20        # +20% rispetto al manifest
-MAX_ACCURACY_DROP = 0.05        # -5 punti percentuali
-# Sotto questo numero di previsioni verificate il confronto non è significativo.
+MAX_RMSE_INCREASE = 0.20        # +20% over the manifest
+MAX_ACCURACY_DROP = 0.05        # -5 percentage points
+# Below this number of verified forecasts the comparison is not meaningful.
 MIN_FORECASTS = 30
 
 
@@ -31,7 +31,7 @@ class ForecastOutcome:
 
 
 def psycopg_dsn(database_url: str) -> str:
-    """L'URL SQLAlchemy dei Secret (postgresql+psycopg://) nella forma accettata da psycopg."""
+    """The SQLAlchemy URL of the Secrets (postgresql+psycopg://) in the form psycopg accepts."""
     return database_url.replace("postgresql+psycopg://", "postgresql://")
 
 
@@ -52,7 +52,7 @@ def check_champion_quality(
     champion_meta: Dict[str, Any],
     now: datetime.datetime,
 ) -> Dict[str, Any]:
-    """Report del controllo: status ok, alert o insufficient_data, con i valori confrontati."""
+    """Check report: status ok, alert or insufficient_data, with the compared values."""
     version = str(champion_meta.get("model_version", "unknown"))
     reference = champion_meta.get("test_metrics") or {}
     ref_rmse = reference.get("test_rmse_mmol_l")
@@ -80,11 +80,11 @@ def check_champion_quality(
     report["band_accuracy"] = round(acc, 4)
     if rmse > float(ref_rmse) * (1.0 + MAX_RMSE_INCREASE):
         report["reasons"].append(
-            f"RMSE {rmse:.3f} mmol/L oltre il +{MAX_RMSE_INCREASE:.0%} del manifest ({float(ref_rmse):.3f})"
+            f"RMSE {rmse:.3f} mmol/L above +{MAX_RMSE_INCREASE:.0%} of the manifest ({float(ref_rmse):.3f})"
         )
     if acc < float(ref_acc) - MAX_ACCURACY_DROP:
         report["reasons"].append(
-            f"accuratezza delle fasce {acc:.1%} oltre {MAX_ACCURACY_DROP * 100:.0f} punti sotto il manifest ({float(ref_acc):.1%})"
+            f"band accuracy {acc:.1%} more than {MAX_ACCURACY_DROP * 100:.0f} points below the manifest ({float(ref_acc):.1%})"
         )
     report["status"] = "alert" if report["reasons"] else "ok"
     return report

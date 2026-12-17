@@ -963,7 +963,7 @@ def test_champion_quality_check_and_reports(tmp_path, monkeypatch: pytest.Monkey
     worse = check_champion_quality(forecasts(1.25), meta, now)  # +25% di RMSE
     assert worse["status"] == "alert" and "RMSE" in worse["reasons"][0]
     bands = check_champion_quality(forecasts(0.0, n=28) + forecasts(3.0, n=12), meta, now)  # 70%
-    assert bands["band_accuracy"] < 0.75 and any("accuratezza" in r for r in bands["reasons"])
+    assert bands["band_accuracy"] < 0.75 and any("band accuracy" in r for r in bands["reasons"])
     # Previsioni di un'altra versione o troppo poche: il confronto non è significativo.
     assert check_champion_quality(forecasts(3.0, version="1.0.1"), meta, now)["status"] == "insufficient_data"
     assert check_champion_quality(forecasts(3.0, n=MIN_FORECASTS - 1), meta, now)["status"] == "insufficient_data"

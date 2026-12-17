@@ -2,82 +2,82 @@
 """
 ===============================================================================
 FILE: model/train_lstm.py
-RUOLO: Pipeline completa di addestramento offline (Task A) ed esportazione ONNX
+PURPOSE: Complete offline training pipeline (Task A) and ONNX export
 DATASET: OhioT1DM Preprocessed (GlucoseClassification/)
-OBIETTIVO CLINICO:
-    Previsione della glicemia a 30 minuti (orizzonte temporale t+6) e
-    classificazione automatica del rischio glicemico (7 classi cliniche).
+CLINICAL GOAL:
+    Forecast glucose 30 minutes ahead (time horizon t+6) and
+    classify the glycemic risk automatically (7 clinical classes).
     
-    NOTA REGOLATORIA E CLINICA (Software as a Medical Device - SaMD):
-    Come chiarito dal docente, il dosaggio dell'insulina è responsabilità
-    esclusiva del personale medico. L'algoritmo non effettua decisioni
-    terapeutiche sul dosaggio farmacologico, ma agisce da 'Early Warning System'
-    (sistema di allerta precoce) per allertare il paziente su imminenti ipoglicemie o iperglicemie.
+    REGULATORY AND CLINICAL NOTE (Software as a Medical Device - SaMD):
+    As the course instructor clarified, insulin dosing is the sole responsibility
+    of the medical staff. The algorithm makes no therapeutic decision on drug
+    dosing: it acts as an Early Warning System that alerts the patient to
+    impending hypoglycemia or hyperglycemia.
     
-    VARIABILI ESOGENE FUTURE ANNUNCIATE:
-    Nelle applicazioni cliniche per il diabete, i pasti e i boli di insulina
-    vengono inseriti dal paziente in anticipo rispetto alla consumazione.
-    Pertanto, le feature I(t+k) e CHO(t+k) per k in [1..6] (prossimi 30 minuti)
-    costituiscono variabili esogene note al tempo t (annunciate dal paziente).
+    ANNOUNCED FUTURE EXOGENOUS VARIABLES:
+    In clinical diabetes applications, meals and insulin boluses are entered
+    by the patient before they are consumed.
+    The features I(t+k) and CHO(t+k) for k in [1..6] (next 30 minutes) are
+    therefore exogenous variables known at time t (announced by the patient).
 ===============================================================================
 """
 
-import argparse  # Gestione dei parametri passati da riga di comando (es. --epochs, --data)
-import datetime  # Generazione di timestamp per tracciare la data esatta di addestramento
-import inspect  # Ispezione firma torch.onnx.export (compatibilità PyTorch >=2.9 dynamo=False)
-import json  # Serializzazione e salvataggio dei metadati e dei parametri di normalizzazione
-import os  # Modulo standard per la manipolazione di cartelle e percorsi nel filesystem
+import argparse  # Command-line parameters (e.g. --epochs, --data)
+import datetime  # Timestamps recording the exact training date
+import inspect  # Inspects the torch.onnx.export signature (PyTorch >=2.9 compatibility, dynamo=False)
+import json  # Serialises and saves the metadata and the normalisation parameters
+import os  # Folders and paths on the filesystem
 from typing import Any, Dict, NamedTuple, Tuple
 
-import numpy as np  # Libreria fondamentale per il calcolo scientifico e la manipolazione di tensori
-import pandas as pd  # Manipolazione e analisi strutturata di dati tabulari (DataFrames)
+import numpy as np  # Scientific computing and tensor handling
+import pandas as pd  # Structured handling and analysis of tabular data (DataFrames)
 
-# PyTorch: Framework leader per il Deep Learning e la ricerca su reti neurali
+# PyTorch: Deep Learning framework
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
 # =============================================================================
-# 1. DEFINIZIONE DELLE FEATURE CLINICHE E DELLE SOGLIE MEDICHE
+# 1. CLINICAL FEATURES AND MEDICAL THRESHOLDS
 # =============================================================================
 
-# STORICO GLICEMICO (13 intervalli temporali da 5 minuti = 60 minuti di monitoraggio):
-# G(t-12) rappresenta la misurazione di 60 minuti fa, G(t) rappresenta la misurazione attuale.
+# GLUCOSE HISTORY (13 time steps of 5 minutes = 60 minutes of monitoring):
+# G(t-12) is the measurement of 60 minutes ago, G(t) is the current measurement.
 G_HIST = [f"G(t-{k})" for k in range(12, 0, -1)] + ["G(t)"]
 
-# STORICO DELLE VARIAZIONI DI GLUCOSIO (dG):
-# Rappresenta la velocità istantanea di salita o discesa del glucosio nel sangue.
-# dG(t-m-1) = G(t-m) - G(t-m-1). Per il primo istante temporale G(t-12) non esiste
-# una misurazione precedente nel dataset, quindi il primo valore è None (sarà inizializzato a 0.0).
+# GLUCOSE VARIATION HISTORY (dG):
+# The instantaneous rate at which blood glucose rises or falls.
+# dG(t-m-1) = G(t-m) - G(t-m-1). For the first time step G(t-12) the dataset has no
+# previous measurement, so the first value is None (initialised to 0.0).
 DG_HIST = [None] + [f"dG(t-{m + 1})" for m in range(11, -1, -1)]
 
-# FEATURE ESOGENE (14 valori):
-# Comprendono l'insulina I(t) e i carboidrati assunti al momento attuale CHO(t),
-# più le dosi e i pasti pianificati/annunciati per i successivi 6 intervalli da 5 min (t+1 .. t+6 = 30 min).
+# EXOGENOUS FEATURES (14 values):
+# Insulin I(t) and carbohydrates taken at the current time CHO(t),
+# plus the doses and meals planned/announced for the next 6 steps of 5 min (t+1 .. t+6 = 30 min).
 EXOG = ["I(t)", "CHO(t)"] + [f"{v}(t+{k})" for k in range(1, 7) for v in ("I", "CHO")]
 
-# VARIABILI TARGET:
-# TARGET: Valore continuo di glicemia a 30 minuti (G(t+6)) espresso in mmol/L.
-# CLASS_TARGET: Classe di rischio discreta calcolata dal dataset ufficiale OhioT1DM.
+# TARGET VARIABLES:
+# TARGET: continuous glucose value at 30 minutes (G(t+6)) in mmol/L.
+# CLASS_TARGET: discrete risk class computed by the official OhioT1DM dataset.
 TARGET = "G(t+6)"
 CLASS_TARGET = "RiskClass(t+6)"
 
-# SEGNALI ESCLUSI DALL'ANALISI:
-# ST(t) = Skin Temperature (temperatura cutanea)
-# EA(t) = Electrodermal Activity (conduttanza cutanea)
-# HR(t) = Heart Rate (frequenza cardiaca)
-# Nel dataset sono spesso costanti (= 1) o non disponibili in produzione, quindi vengono scartati
-# per non indurre rumore nel gradiente della rete neurale (non compaiono tra le colonne lette).
+# SIGNALS LEFT OUT OF THE ANALYSIS:
+# ST(t) = Skin Temperature
+# EA(t) = Electrodermal Activity
+# HR(t) = Heart Rate
+# In the dataset they are often constant (= 1) or unavailable in production, so they are dropped
+# to keep noise out of the network gradient (they are not among the columns read).
 
-# SOGLIE CLINICHE INTERNAZIONALI PER IL DIABETE DI TIPO 1 (in mmol/L):
-# 1 mmol/L equivale a 18.018 mg/dL.
-# - Classe 1: [0.0, 3.0)  -> Ipoglicemia Severa (pericolo immediato di perdita di coscienza)
-# - Classe 2: [3.0, 3.9)  -> Ipoglicemia Lieve/Moderata (necessità di assumere zuccheri rapidi)
-# - Classe 3: [3.9, 5.0)  -> Fascia di sicurezza pre-prandiale bassa
-# - Classe 4: [5.0, 7.8)  -> TARGET OTTIMALE (euglicemia perfetta per un paziente diabetico)
-# - Classe 5: [7.8, 10.0) -> Lievemente sopra il target (iperglicemia post-prandiale accettabile)
-# - Classe 6: [10.0, 13.9) -> Iperglicemia Elevata (necessità di monitoraggio)
-# - Classe 7: [13.9, +inf) -> Iperglicemia Grave (rischio chetoacidosi diabetica - DKA)
+# INTERNATIONAL CLINICAL THRESHOLDS FOR TYPE 1 DIABETES (in mmol/L):
+# 1 mmol/L equals 18.018 mg/dL.
+# - Class 1: [0.0, 3.0)  -> Severe Hypoglycemia (immediate risk of losing consciousness)
+# - Class 2: [3.0, 3.9)  -> Mild/Moderate Hypoglycemia (fast-acting sugars needed)
+# - Class 3: [3.9, 5.0)  -> Low pre-meal safety band
+# - Class 4: [5.0, 7.8)  -> OPTIMAL TARGET (euglycemia for a diabetic patient)
+# - Class 5: [7.8, 10.0) -> Slightly above target (acceptable post-meal hyperglycemia)
+# - Class 6: [10.0, 13.9) -> High Hyperglycemia (monitoring needed)
+# - Class 7: [13.9, +inf) -> Severe Hyperglycemia (risk of diabetic ketoacidosis - DKA)
 from common import CLASS_BINS, MMOL_TO_MGDL, RISK_CLASSES
 from common.dataset_split import SPLIT_GAP_ROWS, heldout_start, ohio_csv_paths
 from common.model_integrity import sha256_file
@@ -86,12 +86,12 @@ from common.normalization import build_zscore_scaler, normalize_zscore
 
 def to_class(glucose_mmol: np.ndarray) -> np.ndarray:
     """
-    Assegna ogni valore di glicemia continua (in mmol/L) alla corrispondente
-    classe di rischio discreta (da 1 a 7).
+    Assign each continuous glucose value (in mmol/L) to its
+    discrete risk class (1 to 7).
     
-    Versione vettoriale di common.classify_glucose (stessi confini CLASS_BINS):
-    np.digitize suddivide i valori in intervalli semi-aperti [a, b); aggiungendo 1
-    gli indici 0..6 diventano le classi 1..7.
+    Vectorised version of common.classify_glucose (same CLASS_BINS boundaries):
+    np.digitize splits the values into half-open intervals [a, b); adding 1
+    turns the indices 0..6 into the classes 1..7.
     """
     return np.digitize(glucose_mmol, CLASS_BINS[1:-1]) + 1
 
@@ -102,11 +102,11 @@ def export_onnx_model(
     dummy_exog: torch.Tensor,
     onnx_path: str,
 ) -> None:
-    """Esporta la rete LSTM in formato ONNX (opset 18, compatibile con PyTorch <2.5 e >=2.9)."""
+    """Export the LSTM network to ONNX (opset 18, compatible with PyTorch <2.5 and >=2.9)."""
     model.eval()
     extra_kwargs: Dict[str, Any] = {}
     if "dynamo" in inspect.signature(torch.onnx.export).parameters:
-        # PyTorch 2.9+ imposta dynamo=True di default (richiede onnxscript non incluso nel trainer).
+        # PyTorch 2.9+ defaults to dynamo=True (which needs onnxscript, not installed in the trainer).
         extra_kwargs["dynamo"] = False
     torch.onnx.export(
         model,
@@ -127,108 +127,108 @@ def export_onnx_model(
 
 
 # =============================================================================
-# 2. CARICAMENTO DATI E COSTRUZIONE DEI TENSIORI DI TRAINING
+# 2. DATA LOADING AND TRAINING TENSORS
 # =============================================================================
 
 def load_patient_csvs(data_dir: str, split: str) -> list[pd.DataFrame]:
     """
-    Individua e carica tutti i file CSV corrispondenti allo split specificato
-    ('training' o 'testing') per ciascuno dei 12 pazienti.
+    Find and load every CSV file of the given split
+    ('training' or 'testing') for each of the 12 patients.
     
-    PARAMETRI:
-    - data_dir (str): Percorso della cartella contenente le cartelle dei pazienti.
-    - split (str): 'training' per i dati di addestramento, 'testing' per la validazione finale.
+    PARAMETERS:
+    - data_dir (str): path of the folder holding the patient folders.
+    - split (str): 'training' for the training data, 'testing' for the final validation.
     
-    RITORNA:
-    - frames (list[pd.DataFrame]): Lista di DataFrame pandas, uno per ogni paziente.
+    RETURNS:
+    - frames (list[pd.DataFrame]): list of pandas DataFrames, one per patient.
     """
     csv_paths = ohio_csv_paths(data_dir, split)
         
     frames = []
     for path in csv_paths:
         df = pd.read_csv(path)
-        # Salva l'identificativo del paziente (es. '540') per consentire analisi per-paziente
+        # Keeps the patient identifier (e.g. '540') for per-patient analyses
         patient_id = os.path.basename(os.path.dirname(path))
         df["patient"] = patient_id
         frames.append(df)
         
-    print(f"[✓] Caricati {len(frames)} file CSV per lo split '{split}' da {data_dir}")
+    print(f"[✓] Loaded {len(frames)} CSV files for split '{split}' from {data_dir}")
     return frames
 
 
 def extract_features_and_targets(df: pd.DataFrame):
     """
-    Estrae le matrici numeriche strutturate dal DataFrame grezzo:
-    1. Ramo Temporale (LSTM): sequenza di 13 passi temporali con 2 canali [Glucosio, Delta_Glucosio].
-    2. Ramo Esogeno (Dense MLP): 14 feature di carboidrati e insulina presente e futura.
-    3. Target (Delta G): variazione di glucosio a 30 minuti rispetto al momento attuale.
+    Extract the structured numeric matrices from the raw DataFrame:
+    1. Temporal branch (LSTM): sequence of 13 time steps with 2 channels [Glucose, Delta_Glucose].
+    2. Exogenous branch (Dense MLP): 14 features of present and future carbohydrates and insulin.
+    3. Target (Delta G): glucose change at 30 minutes from the current time.
     
-    FORMULAZIONE MATEMATICA DEL TARGET:
-    Predire direttamente G(t+6) rischia di far apprendere al modello la funzione banale f(x) = x,
-    poiché la glicemia a t+6 è fortemente correlata con G(t).
-    Predicendo invece la variazione:
+    MATHEMATICAL FORMULATION OF THE TARGET:
+    Predicting G(t+6) directly risks the model learning the trivial function f(x) = x,
+    because glucose at t+6 is strongly correlated with G(t).
+    Predicting the change instead:
         delta_y = G(t+6) - G(t)
-    la rete è costretta a imparare la DINAMICA biologica (impatto dei pasti e dell'insulina).
-    A runtime, il valore predetto sarà semplicemente:
+    forces the network to learn the biological DYNAMICS (effect of meals and insulin).
+    At runtime the predicted value is simply:
         G_pred(t+6) = G(t) + delta_y_pred
     """
-    # 1. Glucosio storico [N, 13]
+    # 1. Glucose history [N, 13]
     g = df[G_HIST].to_numpy(np.float32)
     
-    # 2. Variazione storica di glucosio [N, 13] (il primo passo temporale viene riempito con 0.0)
+    # 2. Glucose change history [N, 13] (the first time step is filled with 0.0)
     dg = np.stack(
         [np.zeros(len(df), dtype=np.float32) if col is None else df[col].to_numpy(np.float32)
          for col in DG_HIST],
         axis=1
     )
     
-    # Concatena lungo il terzo asse (features per timestamp): shape finale [N, 13, 2]
-    # Questo tensore rappresenta la serie temporale che entra nella LSTM
+    # Concatenated along the third axis (features per timestamp): final shape [N, 13, 2]
+    # This tensor is the time series fed to the LSTM
     seq = np.stack([g, dg], axis=2)
     
-    # 3. Feature esogene [N, 14]: insulina e pasti attuali e annunciati per i successivi 30 min
+    # 3. Exogenous features [N, 14]: current insulin and meals, and those announced for the next 30 min
     exog = df[EXOG].to_numpy(np.float32)
     
-    # 4. Glicemia attuale G(t) [N]
+    # 4. Current glucose G(t) [N]
     g_now = df["G(t)"].to_numpy(np.float32)
     
-    # 5. Target differenziale: delta_y = G(t+6) - G(t)
+    # 5. Differential target: delta_y = G(t+6) - G(t)
     y_delta = df[TARGET].to_numpy(np.float32) - g_now
     
-    # 6. Classe di rischio clinica target (da 1 a 7)
+    # 6. Target clinical risk class (1 to 7)
     target_classes = df[CLASS_TARGET].to_numpy(int)
     
     return seq, exog, y_delta, g_now, target_classes
 
 
 # =============================================================================
-# 3. ARCHITETTURA DELLA RETE NEURALE: GlucoseHybridLSTM
+# 3. NEURAL NETWORK ARCHITECTURE: GlucoseHybridLSTM
 # =============================================================================
 
 class GlucoseHybridLSTM(nn.Module):
     """
-    Rete neurale ibrida concepita per serie temporali multivariata con segnali esogeni:
+    Hybrid neural network for multivariate time series with exogenous signals:
     
-    1. Modulo LSTM (Long Short-Term Memory):
-       - Modella le dipendenze temporali non lineari e il trend glicemico degli ultimi 60 minuti.
-       - input_size = 2: per ogni intervallo temporale analizza la coppia [Glicemia, Velocità dG].
-       - hidden_size = 64: dimensione dello stato interno della cella di memoria.
-       - num_layers = 2: due strati ricorrenti sovrapposti per estrarre pattern ad alto livello.
-       - dropout = 0.2: regolarizzazione per prevenire l'overfitting.
-       - batch_first = True: il primo asse del tensore è la dimensione del batch [Batch, Seq, Features].
+    1. LSTM module (Long Short-Term Memory):
+       - Models the non-linear temporal dependencies and the glucose trend of the last 60 minutes.
+       - input_size = 2: for each time step it reads the pair [Glucose, dG rate].
+       - hidden_size = 64: size of the memory cell's internal state.
+       - num_layers = 2: two stacked recurrent layers to extract higher-level patterns.
+       - dropout = 0.2: regularisation against overfitting.
+       - batch_first = True: the first tensor axis is the batch dimension [Batch, Seq, Features].
        
-    2. Modulo Esogeno (Dense MLP):
-       - Processa i 14 valori tabulari di insulina e carboidrati (noti a priori).
-       - Linear(14, 32) -> ReLU(): proietta i carboidrati e l'insulina in uno spazio latente a 32 dimensioni.
+    2. Exogenous module (Dense MLP):
+       - Processes the 14 tabular insulin and carbohydrate values (known in advance).
+       - Linear(14, 32) -> ReLU(): projects carbohydrates and insulin into a 32-dimensional latent space.
        
-    3. Testa di Regressione (Head):
-       - Concatena l'ultimo stato nascosto della LSTM (64 dim) con l'embedding esogeno (32 dim) = 96 dimensioni.
-       - Linear(96, 32) -> ReLU() -> Linear(32, 1): genera lo scalare finale delta_y (variazione stimata).
+    3. Regression head:
+       - Concatenates the last LSTM hidden state (64 dims) with the exogenous embedding (32 dims) = 96 dims.
+       - Linear(96, 32) -> ReLU() -> Linear(32, 1): produces the final scalar delta_y (estimated change).
     """
     def __init__(self, n_seq_features: int = 2, n_exog_features: int = 14, hidden_dim: int = 64):
         super().__init__()
         
-        # Ramo Ricorrente (LSTM) per la serie temporale sequenziale
+        # Recurrent branch (LSTM) for the sequential time series
         self.lstm = nn.LSTM(
             input_size=n_seq_features,
             hidden_size=hidden_dim,
@@ -237,13 +237,13 @@ class GlucoseHybridLSTM(nn.Module):
             dropout=0.2
         )
         
-        # Ramo Feed-Forward per le variabili esogene istantanee e future
+        # Feed-forward branch for the instantaneous and future exogenous variables
         self.exog_net = nn.Sequential(
             nn.Linear(n_exog_features, 32),
             nn.ReLU()
         )
         
-        # Testa di fusione multimodale e regressione
+        # Multimodal fusion and regression head
         self.head = nn.Sequential(
             nn.Linear(hidden_dim + 32, 32),
             nn.ReLU(),
@@ -252,61 +252,61 @@ class GlucoseHybridLSTM(nn.Module):
 
     def forward(self, seq: torch.Tensor, exog: torch.Tensor) -> torch.Tensor:
         """
-        Passaggio in avanti (Forward Pass):
-        - seq: tensore di shape [BatchSize, 13, 2]
-        - exog: tensore di shape [BatchSize, 14]
-        - Ritorna: tensore di shape [BatchSize] con la stima di delta_y.
+        Forward pass:
+        - seq: tensor of shape [BatchSize, 13, 2]
+        - exog: tensor of shape [BatchSize, 14]
+        - Returns: tensor of shape [BatchSize] with the delta_y estimate.
         """
-        # lstm_out: output di tutti i passi temporali
-        # h: tensore degli stati nascosti finali [num_layers, BatchSize, hidden_dim]
+        # lstm_out: output of every time step
+        # h: tensor of the final hidden states [num_layers, BatchSize, hidden_dim]
         _, (h, _) = self.lstm(seq)
         
-        # h[-1] seleziona l'ultimo layer della LSTM per ciascun elemento del batch: shape [BatchSize, hidden_dim]
+        # h[-1] selects the last LSTM layer for each batch element: shape [BatchSize, hidden_dim]
         lstm_embedding = h[-1]
         
-        # Calcolo dell'embedding esogeno: shape [BatchSize, 32]
+        # Exogenous embedding: shape [BatchSize, 32]
         exog_embedding = self.exog_net(exog)
         
-        # Fusione dei due rami per concatenazione lungo l'asse delle feature: shape [BatchSize, 96]
+        # Fusion of the two branches by concatenation along the feature axis: shape [BatchSize, 96]
         fused = torch.cat([lstm_embedding, exog_embedding], dim=1)
         
-        # Calcolo della stima finale e rimozione della dimensione superflua: shape [BatchSize]
+        # Final estimate, with the superfluous dimension removed: shape [BatchSize]
         delta_pred = self.head(fused).squeeze(1)
         return delta_pred
 
 
 # =============================================================================
-# 4. VALUTAZIONE DELLE PRESTAZIONI CLINICHE (METRICHE)
+# 4. CLINICAL PERFORMANCE EVALUATION (METRICS)
 # =============================================================================
 
 def evaluate_model(model: nn.Module, seq: np.ndarray, exog: np.ndarray,
                    y_delta_true: np.ndarray, g_now: np.ndarray, target_classes: np.ndarray):
     """
-    Esegue l'inferenza sul set di validazione o test e calcola le metriche cliniche:
-    - RMSE (Root Mean Square Error) in mmol/L e in mg/dL: penalizza gli errori grandi.
-    - MAE (Mean Absolute Error) in mmol/L: errore medio assoluto.
-    - Accuratezza delle 7 Classi di Rischio: percentuale di volte in cui la fascia clinica
-      stimata coincide con quella effettiva del paziente.
+    Run inference on the validation or test set and compute the clinical metrics:
+    - RMSE (Root Mean Square Error) in mmol/L and mg/dL: penalises large errors.
+    - MAE (Mean Absolute Error) in mmol/L: mean absolute error.
+    - Accuracy over the 7 risk classes: share of cases where the estimated clinical band
+      matches the patient's actual band.
     """
     model.eval()
     with torch.no_grad():
-        # Conversione da array NumPy a tensori PyTorch per l'inferenza
+        # NumPy arrays converted to PyTorch tensors for inference
         seq_tensor = torch.from_numpy(seq)
         exog_tensor = torch.from_numpy(exog)
         delta_preds = model(seq_tensor, exog_tensor).numpy()
         
-    # Ricostruzione della glicemia stimata assoluta: G_pred = G(t) + delta_pred
+    # Absolute estimated glucose: G_pred = G(t) + delta_pred
     g_predicted = g_now + delta_preds
-    # Ricostruzione della glicemia reale effettiva: G_true = G(t) + delta_true
+    # Actual glucose: G_true = G(t) + delta_true
     g_actual = g_now + y_delta_true
     
-    # 1. Errore Quadratico Medio Radicale (RMSE)
+    # 1. Root Mean Square Error (RMSE)
     rmse = float(np.sqrt(np.mean((g_predicted - g_actual) ** 2)))
     
-    # 2. Errore Medio Assoluto (MAE)
+    # 2. Mean Absolute Error (MAE)
     mae = float(np.mean(np.abs(g_predicted - g_actual)))
     
-    # 3. Classificazione delle fasce di rischio (da 1 a 7)
+    # 3. Risk band classification (1 to 7)
     predicted_classes = to_class(g_predicted)
     accuracy = float(np.mean(predicted_classes == target_classes))
     
@@ -314,11 +314,11 @@ def evaluate_model(model: nn.Module, seq: np.ndarray, exog: np.ndarray,
 
 
 # =============================================================================
-# 5. PIPELINE DI TRAINING ED ESPORTAZIONE ONNX (TASK A)
+# 5. TRAINING PIPELINE AND ONNX EXPORT (TASK A)
 # =============================================================================
 
 class SplitArrays(NamedTuple):
-    """Matrici di uno split: sequenza glicemica, ingressi esogeni, target delta, G(t) e classe reale."""
+    """Matrices of a split: glucose sequence, exogenous inputs, delta target, G(t) and actual class."""
     seq: np.ndarray
     exog: np.ndarray
     y: np.ndarray
@@ -328,30 +328,30 @@ class SplitArrays(NamedTuple):
 
 def _load_chronological_splits(data_dir: str) -> Dict[str, pd.DataFrame]:
     """
-    FASE 1: Caricamento e Split Cronologico per Paziente.
-    Per ciascuno dei 12 pazienti, le registrazioni del file training sono ordinate cronologicamente.
-    Adottiamo uno split temporale ordinato: i primi 80% dei campioni per il training e il restante
-    20% per la validation interna, evitando lo shuffle casuale che contaminerebbe la sequenza.
-    Il test set ufficiale (*-testing) è invece completamente disgiunto nel tempo (giorni successivi).
+    PHASE 1: Loading and chronological split per patient.
+    For each of the 12 patients the records of the training file are in chronological order.
+    The split is ordered in time: the first 80% of the samples for training and the remaining
+    20% for internal validation, with no random shuffle that would contaminate the sequence.
+    The official test set (*-testing) is fully disjoint in time (later days).
     """
     train_frames, val_frames = [], []
     for df_patient in load_patient_csvs(data_dir, "training"):
         split_idx = int(len(df_patient) * 0.8)
         train_frames.append(df_patient.iloc[:split_idx])
-        # Distacco di SPLIT_GAP_ROWS righe al confine: ogni riga è una finestra di 19 letture
-        # (12 di storia, l'attuale e 6 di orizzonte), quindi saltandone 18 nessuna lettura
-        # dell'ultima finestra di train, target compreso, compare in una finestra di validazione.
+        # Gap of SPLIT_GAP_ROWS rows at the boundary: each row is a window of 19 readings
+        # (12 of history, the current one and 6 of horizon), so skipping 18 of them no reading
+        # of the last training window, target included, appears in a validation window.
         val_frames.append(df_patient.iloc[split_idx + SPLIT_GAP_ROWS:])
 
-    # Caricamento del test set ufficiale (fornito dal professore nei file *-testing)
+    # Official test set (provided by the course in the *-testing files)
     test_patient_frames = load_patient_csvs(data_dir, "testing")
     return {
         "train": pd.concat(train_frames, ignore_index=True),
         "val": pd.concat(val_frames, ignore_index=True),
         "test": pd.concat(test_patient_frames, ignore_index=True),
-        # Parte held-out (punto 4, common/dataset_split.py): la seconda metà di ogni CSV di testing
-        # non entra mai nel cluster, quindi nessun Challenger riaddestrato la vede. È il benchmark
-        # su cui confrontare il Champion con qualsiasi modello riaddestrato.
+        # Held-out part (point 4, common/dataset_split.py): the second half of each testing CSV
+        # never enters the cluster, so no retrained Challenger sees it. It is the benchmark
+        # for comparing the Champion with any retrained model.
         "heldout": pd.concat(
             [df.iloc[heldout_start(len(df)):] for df in test_patient_frames], ignore_index=True
         ),
@@ -367,11 +367,11 @@ def _train_with_early_stopping(
     train: SplitArrays, val: SplitArrays, epochs: int, batch_size: int, max_patience: int = 5
 ) -> nn.Module:
     """
-    FASE 3: Addestramento della Rete Neurale con PyTorch, con Early Stopping sulla RMSE di
-    validazione: se non migliora per max_patience epoche di fila l'addestramento si ferma e
-    il modello torna ai pesi dell'epoca migliore.
+    PHASE 3: Neural network training with PyTorch, with early stopping on the validation
+    RMSE: if it does not improve for max_patience epochs in a row, training stops and
+    the model goes back to the weights of the best epoch.
     """
-    # Creazione del DataLoader di PyTorch per scorrere i dati in mini-batch da 256 campioni
+    # PyTorch DataLoader iterating over the data in mini-batches of 256 samples
     train_dataset = TensorDataset(
         torch.from_numpy(train.seq),
         torch.from_numpy(train.exog),
@@ -381,41 +381,41 @@ def _train_with_early_stopping(
 
     model = GlucoseHybridLSTM()
 
-    # Ottimizzatore Adam (Adaptive Moment Estimation) con Learning Rate = 0.001
+    # Adam optimiser (Adaptive Moment Estimation) with learning rate = 0.001
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3, weight_decay=1e-5)
 
-    # Criterio di costo: Mean Squared Error (MSE Loss) sulla variazione delta_y
+    # Loss: Mean Squared Error (MSE Loss) on the delta_y change
     criterion = nn.MSELoss()
 
     best_rmse = np.inf
     best_state_dict = None
     patience = 0
 
-    print("\nInizio epoche di addestramento:")
+    print("\nTraining epochs:")
     for epoch in range(1, epochs + 1):
         model.train()
         running_loss = 0.0
 
         for batch_seq, batch_exog, batch_y in train_loader:
-            optimizer.zero_grad() # Resetta i gradienti accumulati nella batch precedente
+            optimizer.zero_grad() # Resets the gradients accumulated by the previous batch
             preds = model(batch_seq, batch_exog)
             loss = criterion(preds, batch_y)
-            loss.backward() # Retro-propagazione del gradiente (Backpropagation)
-            optimizer.step() # Aggiornamento dei pesi sinaptici
+            loss.backward() # Backpropagation of the gradient
+            optimizer.step() # Weight update
             running_loss += loss.item() * len(batch_y)
 
         epoch_loss = running_loss / len(train.seq)
 
-        # Valutazione sulle metriche di validazione
+        # Validation metrics
         val_rmse, val_mae, val_acc, _ = evaluate_model(model, val.seq, val.exog, val.y, val.g_now, val.cls)
 
         print(
-            f"Epoca {epoch:2d}/{epochs:2d} | Train Loss: {epoch_loss:.4f} | "
+            f"Epoch {epoch:2d}/{epochs:2d} | Train Loss: {epoch_loss:.4f} | "
             f"Val RMSE: {val_rmse:.3f} mmol/L ({val_rmse * MMOL_TO_MGDL:.1f} mg/dL) | "
-            f"Val MAE: {val_mae:.3f} | Acc Classi: {val_acc * 100:.1f}%"
+            f"Val MAE: {val_mae:.3f} | Class acc: {val_acc * 100:.1f}%"
         )
 
-        # Logica di Early Stopping e salvataggio del modello migliore
+        # Early stopping and best-model checkpoint
         if val_rmse < best_rmse:
             best_rmse = val_rmse
             best_state_dict = {k: v.clone() for k, v in model.state_dict().items()}
@@ -423,10 +423,10 @@ def _train_with_early_stopping(
         else:
             patience += 1
             if patience >= max_patience:
-                print(f"[!] Early Stopping attivato dopo l'epoca {epoch}: nessun miglioramento per {max_patience} epoche.")
+                print(f"[!] Early stopping after epoch {epoch}: no improvement for {max_patience} epochs.")
                 break
 
-    # Ripristina lo stato con le migliori prestazioni sul validation set
+    # Restores the state with the best validation performance
     if best_state_dict is not None:
         model.load_state_dict(best_state_dict)
     return model
@@ -434,8 +434,8 @@ def _train_with_early_stopping(
 
 def _evaluate_with_baseline(model: nn.Module, split: SplitArrays) -> Dict[str, float]:
     """
-    Metriche del modello e della baseline di persistenza: questa ipotizza ingenuamente che tra
-    30 minuti la glicemia rimanga identica a quella attuale G(t+6) = G(t), ovvero delta_y = 0.
+    Metrics of the model and of the persistence baseline: the baseline naively assumes that in
+    30 minutes glucose stays equal to the current value, G(t+6) = G(t), i.e. delta_y = 0.
     """
     rmse, mae, acc, _ = evaluate_model(model, split.seq, split.exog, split.y, split.g_now, split.cls)
     return {
@@ -448,7 +448,7 @@ def _evaluate_with_baseline(model: nn.Module, split: SplitArrays) -> Dict[str, f
 
 
 def _metrics_record(m: Dict[str, float]) -> Dict[str, float]:
-    """Metriche arrotondate come compaiono in model_metadata.json."""
+    """Rounded metrics as they appear in model_metadata.json."""
     return {
         "test_rmse_mmol_l": round(m["rmse"], 4),
         "test_rmse_mg_dl": round(m["rmse"] * MMOL_TO_MGDL, 2),
@@ -461,40 +461,40 @@ def _metrics_record(m: Dict[str, float]) -> Dict[str, float]:
 
 def _export_artifacts(model: nn.Module, output_dir: str) -> Tuple[str, Dict[str, str]]:
     """
-    FASE 5: Esportazione in Formato ONNX (Open Neural Network Exchange).
-    MOTIVAZIONE ARCHITETTURALE CLOUD:
-    ONNX permette al container di produzione di utilizzare il runtime in C++ ultra-leggero
-    'onnxruntime' senza richiedere l'intera libreria PyTorch.
-    Questo riduce la dimensione dell'immagine da ~2 GB a soli ~150 MB,
-    abbattendo i tempi di cold start e riducendo drasticamente le CVE di sicurezza.
-    Ritorna l'hash del grafo e gli hash di tutti gli artefatti esportati.
+    PHASE 5: Export to ONNX (Open Neural Network Exchange).
+    CLOUD ARCHITECTURE RATIONALE:
+    ONNX lets the production container use the lightweight C++ runtime
+    'onnxruntime' without the whole PyTorch library.
+    This shrinks the image from ~2 GB to ~150 MB,
+    cutting cold start times and the number of security CVEs.
+    Returns the graph hash and the hashes of all exported artifacts.
     """
     os.makedirs(output_dir, exist_ok=True)
     onnx_path = os.path.join(output_dir, "model.onnx")
     pt_path = os.path.join(output_dir, "lstm_glucose.pt")
     
-    # Salvataggio pesi nativi PyTorch per eventuale fine-tuning futuro
+    # Native PyTorch weights saved for future fine-tuning
     torch.save(model.state_dict(), pt_path)
-    print(f"[✓] Pesi PyTorch salvati: {pt_path}")
+    print(f"[✓] PyTorch weights saved: {pt_path}")
     
-    # Preparazione tensori 'dummy' (campioni fittizi) per tracciare il grafo computazionale di esecuzione
+    # 'dummy' tensors (fake samples) used to trace the computational graph
     model.eval()
     dummy_seq = torch.randn(1, 13, 2, dtype=torch.float32)
     dummy_exog = torch.randn(1, 14, dtype=torch.float32)
     
     # torch.onnx.export:
-    # - (dummy_seq, dummy_exog): tuple con i due ingressi richiesti dal metodo forward()
-    # - input_names/output_names/dynamic_axes: contratto grafo ONNX (opset 18).
-    # Un model.onnx.data di un'esportazione precedente resterebbe accanto al nuovo grafo e
-    # finirebbe nel manifest pur non essendo usato: lo si rimuove prima di esportare.
+    # - (dummy_seq, dummy_exog): tuple with the two inputs required by forward()
+    # - input_names/output_names/dynamic_axes: ONNX graph contract (opset 18).
+    # A model.onnx.data left by an earlier export would sit next to the new graph and
+    # end up in the manifest without being used: it is removed before exporting.
     stale_data = onnx_path + ".data"
     if os.path.exists(stale_data):
         os.remove(stale_data)
     export_onnx_model(model, dummy_seq, dummy_exog, onnx_path)
-    print(f"[✓] Modello ONNX esportato con successo: {onnx_path}")
+    print(f"[✓] ONNX model exported: {onnx_path}")
     
-    # Calcolo dell'hash SHA256 degli artefatti per audit di sicurezza (Supply Chain Security).
-    # Se PyTorch ha esportato i pesi su file esterno (.data), include anche il checksum dei pesi!
+    # SHA256 hashes of the artifacts for security audit (Supply Chain Security).
+    # If PyTorch exported the weights to an external file (.data), its checksum is included too.
     model_sha256 = sha256_file(onnx_path)
     data_path = onnx_path + ".data"
     data_sha256 = sha256_file(data_path) if os.path.exists(data_path) else None
@@ -509,69 +509,69 @@ def _export_artifacts(model: nn.Module, output_dir: str) -> Tuple[str, Dict[str,
 
 def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_size: int = 256):
     """
-    Esegue l'intera sequenza di addestramento, validazione ed esportazione dell'artefatto:
-    - Caricamento dati dei 12 pazienti.
-    - Split cronologico temporale per paziente (minimizza il data leakage autoregressivo).
-    - Normalizzazione standard con statistiche calcolate solo sul set di train.
-    - Addestramento con Early Stopping basato sulla validation loss.
-    - Esportazione in formato aperto ONNX.
-    - Creazione del manifesto di metadati JSON con impronta di audit SHA-256.
+    Run the whole training, validation and artifact export sequence:
+    - load the data of the 12 patients;
+    - chronological split per patient (minimises autoregressive data leakage);
+    - standard normalisation with statistics computed on the training set only;
+    - training with early stopping on the validation loss;
+    - export to the open ONNX format;
+    - JSON metadata manifest with the SHA-256 audit fingerprint.
     """
-    # Fissa il seed per garantire che l'addestramento sia scientificamente riproducibile al 100%
+    # Fixed seed so training is fully reproducible
     torch.manual_seed(42)
     np.random.seed(42)
     
     print("\n" + "=" * 75)
-    print(" AVVIO ADDESTRAMENTO MODELLO CLINICO (OhioT1DM - Task A)")
+    print(" CLINICAL MODEL TRAINING (OhioT1DM - Task A)")
     print("=" * 75)
     
     frames = _load_chronological_splits(data_dir)
-    print(f"Campioni estratti -> Training: {len(frames['train'])} | Validazione: {len(frames['val'])} | Test: {len(frames['test'])}")
+    print(f"Samples extracted -> Training: {len(frames['train'])} | Validation: {len(frames['val'])} | Test: {len(frames['test'])}")
 
-    # Estrazione delle matrici numeriche
+    # Numeric matrices
     raw = {name: SplitArrays(*extract_features_and_targets(df)) for name, df in frames.items()}
 
     # -------------------------------------------------------------------------
-    # FASE 2: Normalizzazione Statistica (StandardScaler)
+    # PHASE 2: Statistical normalisation (StandardScaler)
     # -------------------------------------------------------------------------
-    # Le reti neurali e le LSTM convergono molto più rapidamente e stabilmente
-    # se le feature in ingresso hanno media = 0 e deviazione standard = 1.
-    # FONDAMENTALE: Le statistiche (media e std) DEVONO essere calcolate
-    # esclusivamente sul training set e poi applicate a validazione, test e serving!
+    # Neural networks and LSTMs converge much faster and more stably
+    # when the input features have mean = 0 and standard deviation = 1.
+    # ESSENTIAL: the statistics (mean and std) MUST be computed on the
+    # training set only, then applied to validation, test and serving.
     scaler_metadata = build_zscore_scaler(raw["train"].seq, raw["train"].exog)
     norm = {name: _normalized(split, scaler_metadata) for name, split in raw.items()}
 
     model = _train_with_early_stopping(norm["train"], norm["val"], epochs, batch_size)
 
     # -------------------------------------------------------------------------
-    # FASE 4: Valutazione Finale su Test Set Ufficiale & Confronto Baseline
+    # PHASE 4: Final evaluation on the official test set and baseline comparison
     # -------------------------------------------------------------------------
     test = _evaluate_with_baseline(model, norm["test"])
     print("\n" + "=" * 75)
-    print(" RISULTATI FINALI SUL TEST SET UFFICIALE (OhioT1DM - Finestre Temporali Successive):")
-    print(f" Modello LSTM -> RMSE: {test['rmse']:.3f} mmol/L ({test['rmse'] * MMOL_TO_MGDL:.1f} mg/dL) | Acc Classi: {test['acc'] * 100:.1f}%")
-    print(f" Baseline Persistenza -> RMSE: {test['baseline_rmse']:.3f} mmol/L ({test['baseline_rmse'] * MMOL_TO_MGDL:.1f} mg/dL) | Acc Classi: {test['baseline_acc'] * 100:.1f}%")
+    print(" FINAL RESULTS ON THE OFFICIAL TEST SET (OhioT1DM - later time windows):")
+    print(f" LSTM model -> RMSE: {test['rmse']:.3f} mmol/L ({test['rmse'] * MMOL_TO_MGDL:.1f} mg/dL) | Class acc: {test['acc'] * 100:.1f}%")
+    print(f" Persistence baseline -> RMSE: {test['baseline_rmse']:.3f} mmol/L ({test['baseline_rmse'] * MMOL_TO_MGDL:.1f} mg/dL) | Class acc: {test['baseline_acc'] * 100:.1f}%")
     print("=" * 75)
 
     heldout = _evaluate_with_baseline(model, norm["heldout"])
     heldout_windows = len(norm["heldout"].y)
-    print(f" Held-out (seconda metà del testing, mai nel cluster, {heldout_windows} finestre) -> "
-          f"RMSE: {heldout['rmse']:.3f} mmol/L ({heldout['rmse'] * MMOL_TO_MGDL:.1f} mg/dL) | Acc Classi: {heldout['acc'] * 100:.1f}%")
+    print(f" Held-out (second half of testing, never in the cluster, {heldout_windows} windows) -> "
+          f"RMSE: {heldout['rmse']:.3f} mmol/L ({heldout['rmse'] * MMOL_TO_MGDL:.1f} mg/dL) | Class acc: {heldout['acc'] * 100:.1f}%")
     print("=" * 75)
 
     model_sha256, artifacts_integrity = _export_artifacts(model, output_dir)
 
     # -------------------------------------------------------------------------
-    # FASE 6: Salvataggio del File Metadati Unificato (model_metadata.json)
+    # PHASE 6: Unified metadata file (model_metadata.json)
     # -------------------------------------------------------------------------
     metadata_path = os.path.join(output_dir, "model_metadata.json")
     full_metadata = {
         "model_name": "OhioT1DM-GlucoseHybridLSTM",
         "model_version": "1.0.0",
         "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        # Il Champion è addestrato solo sui CSV di training OhioT1DM, che non hanno date di
-        # calendario: tutte le letture nel cluster (seed e simulatore, con orari attuali) sono
-        # quindi successive. Il retraining usa questo valore per separare storico e dati nuovi.
+        # The Champion is trained only on the OhioT1DM training CSVs, which have no calendar
+        # dates: every reading in the cluster (seed and simulator, with current times) is
+        # therefore later. Retraining uses this value to separate history from new data.
         "trained_until": "2020-01-01T00:00:00+00:00",
         "model_sha256": model_sha256,
         "artifacts_integrity": artifacts_integrity,
@@ -579,7 +579,7 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
         "clinical_task": "Forecasting Glucose at t+30 min (G(t+6)) and Risk Classification (OhioT1DM)",
         "prediction_target": "delta_glucose (mmol/L) -> G_pred = G(t) + delta_glucose",
         "test_metrics": _metrics_record(test),
-        # Benchmark held-out: confrontabile con ogni modello riaddestrato nel cluster.
+        # Held-out benchmark: comparable with any model retrained in the cluster.
         "heldout_test_metrics": {**_metrics_record(heldout), "windows": int(heldout_windows)},
         "scaler": scaler_metadata,
         "risk_classes": RISK_CLASSES,
@@ -594,44 +594,44 @@ def run_training_pipeline(data_dir: str, epochs: int, output_dir: str, batch_siz
     with open(metadata_path, "w", encoding="utf-8") as f:
         json.dump(full_metadata, f, indent=2, ensure_ascii=False)
         
-    print(f"[✓] Metadati unificati salvati in: {metadata_path}")
-    print(f"[✓] SHA-256 Integrità: {model_sha256}")
+    print(f"[✓] Unified metadata saved to: {metadata_path}")
+    print(f"[✓] SHA-256 integrity: {model_sha256}")
     print("=" * 75)
-    print(" ADDESTRAMENTO ED ESPORTAZIONE COMPLETATI CON SUCCESSO (Task A Concluso)")
+    print(" TRAINING AND EXPORT COMPLETED (Task A done)")
     print("=" * 75 + "\n")
     return full_metadata
 
 
 # =============================================================================
-# PUNTO DI INGRESSO DELLO SCRIPT
+# SCRIPT ENTRY POINT
 # =============================================================================
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Addestramento offline del modello LSTM clinico su dataset OhioT1DM con esportazione ONNX."
+        description="Offline training of the clinical LSTM model on the OhioT1DM dataset with ONNX export."
     )
     parser.add_argument(
         "--data",
         type=str,
         default="Diabetes/GlucoseClassification",
-        help="Percorso della cartella contenente i file dei pazienti (default: Diabetes/GlucoseClassification)"
+        help="Folder holding the patient files (default: Diabetes/GlucoseClassification)"
     )
     parser.add_argument(
         "--epochs",
         type=int,
         default=25,
-        help="Numero massimo di epoche di addestramento (default: 25)"
+        help="Maximum number of training epochs (default: 25)"
     )
     parser.add_argument(
         "--out",
         type=str,
         default="model",
-        help="Cartella di destinazione per salvare il modello compilato ONNX e i metadati (default: model)"
+        help="Destination folder for the compiled ONNX model and the metadata (default: model)"
     )
     parser.add_argument(
         "--batch-size",
         type=int,
         default=256,
-        help="Dimensione del mini-batch per il gradient descent (default: 256)"
+        help="Mini-batch size for gradient descent (default: 256)"
     )
     
     args = parser.parse_args()

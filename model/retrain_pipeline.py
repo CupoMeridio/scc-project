@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
 """
 FILE: model/retrain_pipeline.py
-RUOLO: Pipeline di retraining nella Training Zone con regola Champion vs Challenger (V4).
+PURPOSE: Retraining pipeline in the Training Zone with the Champion vs Challenger rule (V4).
 
-- Legge SOLO dalla vista pseudonimizzata PostgreSQL `v_training_cgm_series` (ruolo `saas_trainer`).
-- Separa i dati tramite `trained_until` del Champion: il test set valuta SOLO finestre
-  successive a `trained_until` (dati mai visti dal Champion; nella demo sono simulati),
-  mentre il Challenger può addestrarsi su storico + porzione iniziale dei nuovi dati.
-- Cosa è simulato (punto 4, common/dataset_split.py): nel cluster entrano solo le righe di
-  replay, cioè la prima metà di ogni CSV `*-ws-testing`, rilette dal seed e dal simulatore
-  di sensore e microinfusore. Il Champion non le ha mai viste (è addestrato sui CSV di
-  training), quindi per il retraining sono dati nuovi. La seconda metà di ogni CSV di
-  testing (held-out) non entra mai nel cluster: nessun Challenger si addestra sul benchmark
-  usato da `train_lstm.py` per `heldout_test_metrics`.
-- Il Challenger non parte da zero: è il Champion (ricostruito dal suo ONNX firmato) con
-  un fine-tuning sui dati nuovi, con la stessa normalizzazione. Addestrato da zero sui soli
-  dati del cluster, poche migliaia di finestre, sarebbe sempre peggiore del Champion.
-- Applica bootstrap appaiato sulle finestre di test (IC 95%) prima di pubblicare:
+- Reads ONLY from the pseudonymised PostgreSQL view `v_training_cgm_series` (role `saas_trainer`).
+- Splits the data on the Champion's `trained_until`: the test set evaluates ONLY windows
+  after `trained_until` (data the Champion never saw; simulated in the demo),
+  while the Challenger can train on history plus the first part of the new data.
+- What is simulated (point 4, common/dataset_split.py): only the replay rows enter the
+  cluster, i.e. the first half of each `*-ws-testing` CSV, replayed by the seed and by the
+  sensor and insulin pump simulator. The Champion never saw them (it is trained on the
+  training CSVs), so for retraining they are new data. The second half of each testing
+  CSV (held-out) never enters the cluster: no Challenger trains on the benchmark
+  that `train_lstm.py` uses for `heldout_test_metrics`.
+- The Challenger does not start from scratch: it is the Champion (rebuilt from its signed
+  ONNX) fine-tuned on the new data, with the same normalisation. Trained from scratch on the
+  cluster data alone, a few thousand windows, it would always be worse than the Champion.
+- Applies a paired bootstrap on the test windows (95% CI) before publishing:
     RMSE_gain_CI_lo >= MIN_RMSE_IMPROVEMENT AND Acc_diff_CI_lo >= -MAX_ACC_REGRESSION,
-  e il Challenger non deve riconoscere peggio le ipoglicemie (MAX_HYPO_SENSITIVITY_DROP).
-- Firma il manifest JSON con chiave privata Ed25519 (presente SOLO nella Training Zone).
-- Pubblica soltanto: la versione resta in attesa nel Model Repository finché l'amministratore
-  non la mette in servizio (`make model-promote`). Il job non ha permessi sull'orchestratore
-  né accesso di rete al kube-apiserver.
+  and the Challenger must not detect hypoglycemia worse (MAX_HYPO_SENSITIVITY_DROP).
+- Signs the JSON manifest with the Ed25519 private key (present ONLY in the Training Zone).
+- Only publishes: the version waits in the Model Repository until the administrator
+  puts it in service (`make model-promote`). The job has no permissions on the orchestrator
+  and no network access to the kube-apiserver.
 """
 
 import argparse
@@ -74,12 +74,12 @@ logger = logging.getLogger("training-zone")
 
 SEQ_HISTORY_STEPS = 13
 HORIZON_STEPS = 6
-# Una finestra copre 19 letture (12 di storia, l'attuale e 6 di orizzonte): fra l'ultima
-# finestra di un insieme e la prima del successivo si saltano 18 finestre, così nessuna
-# lettura (nemmeno un target) compare in due insiemi diversi.
+# A window covers 19 readings (12 of history, the current one and 6 of horizon): between the
+# last window of a set and the first of the next one 18 windows are skipped, so no
+# reading (not even a target) appears in two different sets.
 WINDOW_GAP_STEPS = SEQ_HISTORY_STEPS - 1 + HORIZON_STEPS
-# Fine-tuning del Champion: passo piccolo, per adattare il modello ai dati nuovi senza
-# dimenticare quanto appreso sull'intero dataset di training (che non è nel cluster).
+# Champion fine-tuning: a small step, to adapt the model to the new data without
+# forgetting what it learnt on the whole training dataset (which is not in the cluster).
 FINETUNE_LR = 1e-4
 STEP_SECONDS = 300
 STEP_TOLERANCE_SECONDS = 65
@@ -115,12 +115,12 @@ def _parse_iso_utc(raw: Optional[str]) -> Optional[datetime.datetime]:
     return dt.astimezone(datetime.timezone.utc)
 
 
-# Una finestra: (sequenza [13, 2], esogeni [14], delta target, G(t), classe del target).
+# One window: (sequence [13, 2], exogenous [14], target delta, G(t), target class).
 Window = Tuple[np.ndarray, np.ndarray, float, float, int]
 
 
 def _has_regular_steps(series: Sequence[TrainingRow], idx: int) -> bool:
-    """True se tutte le letture della finestra che termina il target in idx+6 distano 5 min (± tolleranza)."""
+    """True if all readings of the window whose target is at idx+6 are 5 min apart (± tolerance)."""
     for j in range(idx - (SEQ_HISTORY_STEPS - 1), idx + HORIZON_STEPS):
         dt_s = (series[j + 1].recorded_at - series[j].recorded_at).total_seconds()
         if abs(dt_s - STEP_SECONDS) > STEP_TOLERANCE_SECONDS:
@@ -129,7 +129,7 @@ def _has_regular_steps(series: Sequence[TrainingRow], idx: int) -> bool:
 
 
 def _window_at(series: Sequence[TrainingRow], idx: int) -> Window:
-    """Finestra con lettura attuale in idx: 13 letture di storia (con le differenze) e 7 passi esogeni."""
+    """Window with the current reading at idx: 13 history readings (with differences) and 7 exogenous steps."""
     g_vals = np.array(
         [series[k].glucose_mmol for k in range(idx - (SEQ_HISTORY_STEPS - 1), idx + 1)],
         dtype=np.float32,
@@ -154,7 +154,7 @@ def _split_chronologically(
     windows: List[Window], val_frac: float, test_frac: float,
     train: List[Window], val: List[Window], test: List[Window],
 ) -> None:
-    """Prima parte in train, poi val e test, ciascuno preceduto da WINDOW_GAP_STEPS finestre scartate."""
+    """First part in train, then val and test, each preceded by WINDOW_GAP_STEPS discarded windows."""
     n = len(windows)
     i_val = int(n * val_frac)
     i_test = int(n * test_frac)
@@ -188,10 +188,10 @@ def build_temporal_splits_from_series(
     trained_until: Optional[datetime.datetime] = None,
 ) -> Tuple[SplitTensors, SplitTensors, SplitTensors]:
     """
-    Costruisce finestre temporali valide (passo 5 min) per ciascun `pseudo_patient_id`.
-    Se `trained_until` è specificato, tutte le finestre con target `<= trained_until`
-    entrano solo in `train` (storico); `val` e `test` vengono estratti esclusivamente
-    dalle finestre con target `> trained_until` con gap di sicurezza di 30 minuti.
+    Build valid time windows (5 min step) for each `pseudo_patient_id`.
+    When `trained_until` is given, every window with target `<= trained_until`
+    goes only into `train` (history); `val` and `test` are taken only from the
+    windows with target `> trained_until`, with a 30-minute safety gap.
     """
     grouped: Dict[str, List[TrainingRow]] = {}
     for row in rows:
@@ -216,7 +216,7 @@ def build_temporal_splits_from_series(
             (hist_windows if is_history else new_windows).append(_window_at(series, idx))
 
         if trained_until is not None and hist_windows:
-            # Storico tutto in train; dei dati nuovi il 30% in train, poi validazione e test.
+            # All history in train; of the new data 30% in train, then validation and test.
             train.extend(hist_windows)
             if len(new_windows) >= 12:
                 _split_chronologically(new_windows, 0.30, 0.50, train, val, test)
@@ -234,25 +234,25 @@ def should_promote_challenger(
     min_rmse_improvement: float = 0.005,
     max_acc_regression: float = 0.01,
 ) -> bool:
-    """Regola di soglia puntuale Champion vs Challenger."""
+    """Point threshold rule, Champion vs Challenger."""
     return (
         challenger_rmse <= (champion_rmse - min_rmse_improvement)
         and challenger_acc >= (champion_acc - max_acc_regression)
     )
 
 
-# Ipoglicemie (classi 1-2, glicemia futura < 3,9 mmol/L): sono rare, quindi un Challenger
-# può migliorare RMSE e accuratezza medie riconoscendole peggio. Non è ammessa una perdita
-# di sensibilità superiore a 2 punti, e servono almeno 30 ipoglicemie nel test per valutarla.
+# Hypoglycemia (classes 1-2, future glucose < 3.9 mmol/L) is rare, so a Challenger
+# can improve average RMSE and accuracy while detecting it worse. A sensitivity loss
+# above 2 points is not allowed, and at least 30 hypoglycemia windows in the test are needed to assess it.
 MAX_HYPO_SENSITIVITY_DROP = 0.02
 MIN_HYPO_WINDOWS = 30
 
 
 def hypoglycemia_sensitivity(pred_glucose: np.ndarray, target_classes: np.ndarray) -> Tuple[int, float]:
     """
-    (numero di ipoglicemie vere, quota di queste previste come ipoglicemia): una finestra è
-    un'ipoglicemia se la classe a +30 min è 1 o 2, ed è riconosciuta se anche la classe
-    prevista è 1 o 2, cioè se il paziente avrebbe ricevuto l'allerta.
+    (number of true hypoglycemia windows, share of them predicted as hypoglycemia): a window is
+    a hypoglycemia if the class at +30 min is 1 or 2, and it is detected if the predicted
+    class is also 1 or 2, i.e. if the patient would have received the alert.
     """
     hypo = np.asarray(target_classes) <= 2
     n_hypo = int(hypo.sum())
@@ -274,16 +274,16 @@ def bootstrap_promotion_decision(
     min_hypo_windows: int = MIN_HYPO_WINDOWS,
 ) -> Tuple[bool, Dict[str, float]]:
     """
-    Verifica la regola di promozione tramite bootstrap appaiato (IC 95%, seed 42):
-    promuove SOLO se il test ha abbastanza finestre, le metriche puntuali migliorano,
-    il limite inferiore dell'IC 95% su `RMSE_champ - RMSE_chal` supera la soglia e il
-    Challenger non riconosce peggio le ipoglicemie (vedi `hypoglycemia_sensitivity`).
+    Check the promotion rule with a paired bootstrap (95% CI, seed 42):
+    promotes ONLY if the test has enough windows, the point metrics improve,
+    the lower bound of the 95% CI on `RMSE_champ - RMSE_chal` exceeds the threshold and the
+    Challenger does not detect hypoglycemia worse (see `hypoglycemia_sensitivity`).
     """
     n = len(g_true)
     hypo_n, champ_sens = hypoglycemia_sensitivity(champ_pred, target_classes)
     _, chal_sens = hypoglycemia_sensitivity(chal_pred, target_classes)
-    # Fail-closed: senza abbastanza ipoglicemie nel test non si può dire che il Challenger
-    # le riconosca almeno quanto il Champion, quindi non si pubblica.
+    # Fail-closed: without enough hypoglycemia windows in the test there is no evidence that the
+    # Challenger detects them at least as well as the Champion, so nothing is published.
     hypo_ok = bool(
         hypo_n >= min_hypo_windows and chal_sens >= champ_sens - max_hypo_sensitivity_drop
     )
@@ -352,7 +352,7 @@ def build_gate_record(
     min_rmse_improvement: float,
     max_acc_regression: float,
 ) -> Dict[str, Any]:
-    """Esito del gate scritto nel manifest firmato: è ciò che l'amministratore valuta."""
+    """Gate outcome written in the signed manifest: it is what the administrator assesses."""
     return {
         "passed": bool(passed),
         "champion_version": str(champion_version),
@@ -377,8 +377,8 @@ def evaluate_onnx_champion_with_preds(
     model_dir: Path, test: SplitTensors
 ) -> Tuple[float, float, float, Dict[str, Any], np.ndarray]:
     """
-    Valuta in ONNX Runtime il Champion e restituisce anche il vettore delle predizioni.
-    Ricontrolla gli hash dei file; la firma la verifica run_retrain_job subito dopo il download.
+    Evaluate the Champion in ONNX Runtime and also return the vector of predictions.
+    Re-checks the file hashes; run_retrain_job verifies the signature right after the download.
     """
     import onnxruntime as ort
 
@@ -401,13 +401,13 @@ def evaluate_onnx_champion_with_preds(
 
 def load_champion_torch(model_dir: Path, hidden_dim: int = 64, atol: float = 1e-4) -> nn.Module:
     """
-    Ricostruisce in PyTorch il Champion a partire dal suo `model.onnx`, cioè dall'unico
-    artefatto firmato che il repository distribuisce (punto di partenza del fine-tuning).
+    Rebuild the Champion in PyTorch from its `model.onnx`, the only signed
+    artifact the repository distributes (starting point of the fine-tuning).
 
-    I nodi LSTM di ONNX tengono i gate nell'ordine (i, o, f, c) e i bias W|R concatenati;
-    PyTorch usa (i, f, g, o) con bias separati. W, R e B di ogni nodo LSTM sono letti dal
-    grafo (anche quando l'esportatore li ricava con nodi intermedi) e riordinati. Fail-closed:
-    se il modello ricostruito non riproduce ONNX Runtime entro `atol`, solleva RuntimeError.
+    ONNX LSTM nodes keep the gates in the order (i, o, f, c) with the W|R biases concatenated;
+    PyTorch uses (i, f, g, o) with separate biases. W, R and B of each LSTM node are read from
+    the graph (also when the exporter derives them through intermediate nodes) and reordered. Fail-closed:
+    if the rebuilt model does not reproduce ONNX Runtime within `atol`, it raises RuntimeError.
     """
     import onnx
     import onnxruntime as ort
@@ -422,15 +422,15 @@ def load_champion_torch(model_dir: Path, hidden_dim: int = 64, atol: float = 1e-
     gemm_nodes = [n for n in graph_model.graph.node if n.op_type == "Gemm"]
     if len(lstm_nodes) != 2 or len(gemm_nodes) != 3:
         raise RuntimeError(
-            f"Grafo ONNX inatteso: {len(lstm_nodes)} LSTM e {len(gemm_nodes)} Gemm (attesi 2 e 3)."
+            f"Unexpected ONNX graph: {len(lstm_nodes)} LSTM and {len(gemm_nodes)} Gemm (expected 2 and 3)."
         )
     for node in gemm_nodes:
         attrs = {a.name: helper.get_attribute_value(a) for a in node.attribute}
         if attrs.get("transA", 0) != 0 or attrs.get("transB", 0) != 1:
-            raise RuntimeError(f"Gemm {node.name} con trasposizioni inattese: {attrs}.")
+            raise RuntimeError(f"Gemm {node.name} with unexpected transpositions: {attrs}.")
 
-    # Tensori W, R, B calcolati da nodi intermedi: si espongono come uscite e si leggono
-    # con un'esecuzione a vuoto (sono costanti, non dipendono dall'input).
+    # W, R, B tensors computed by intermediate nodes: they are exposed as outputs and read
+    # with a dry run (they are constants, independent of the input).
     computed = [
         name for node in lstm_nodes for name in node.input[1:4] if name and name not in values
     ]
@@ -479,8 +479,8 @@ def load_champion_torch(model_dir: Path, hidden_dim: int = 64, atol: float = 1e-
         got = model(torch.from_numpy(seq), torch.from_numpy(exog)).numpy()
     max_diff = float(np.abs(ref - got).max())
     if max_diff > atol:
-        raise RuntimeError(f"Champion ricostruito diverso da ONNX Runtime (max diff {max_diff:.2e}).")
-    logger.info("Champion ricostruito da ONNX in PyTorch (max diff %.1e).", max_diff)
+        raise RuntimeError(f"Rebuilt Champion differs from ONNX Runtime (max diff {max_diff:.2e}).")
+    logger.info("Champion rebuilt from ONNX in PyTorch (max diff %.1e).", max_diff)
     return model
 
 
@@ -498,11 +498,11 @@ def train_and_export_challenger(
     champion_scaler: Optional[Dict[str, Any]] = None,
 ) -> Tuple[float, float, float, Dict[str, Any], np.ndarray]:
     """
-    Addestra il Challenger su `train`, esporta in ONNX e firma il manifest Ed25519.
+    Train the Challenger on `train`, export it to ONNX and sign the Ed25519 manifest.
 
-    Con `champion_dir` e `champion_scaler` (il caso del job) il Challenger è un fine-tuning
-    del Champion con la sua normalizzazione; senza, è addestrato da zero con uno scaler
-    calcolato su `train`.
+    With `champion_dir` and `champion_scaler` (the job's case) the Challenger is a fine-tuning
+    of the Champion with its normalisation; without them it is trained from scratch with a scaler
+    computed on `train`.
     """
     torch.manual_seed(42)
     np.random.seed(42)
@@ -527,8 +527,8 @@ def train_and_export_challenger(
     optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=1e-5)
     criterion = nn.MSELoss()
 
-    # Il punto di partenza è già un candidato: il fine-tuning tiene solo le epoche che
-    # migliorano la validazione rispetto al Champion stesso.
+    # The starting point is already a candidate: fine-tuning keeps only the epochs that
+    # improve validation over the Champion itself.
     best_rmse, _, _, _ = evaluate_model(model, s_va, e_va, val.y_delta, val.g_now, val.risk_classes)
     best_state = {k: v.clone() for k, v in model.state_dict().items()}
     for _epoch in range(1, epochs + 1):
@@ -632,7 +632,7 @@ def _model_ssl_context() -> Optional[ssl.SSLContext]:
 
 
 def _repo_put(repo_url: str, path: str, token: str, payload: Dict[str, Any], timeout: float):
-    """PUT autenticato al Model Repository (TLS verificato con la CA interna, se montata)."""
+    """Authenticated PUT to the Model Repository (TLS verified with the internal CA, when mounted)."""
     import httpx
 
     return httpx.put(repo_url.rstrip("/") + path, json=payload, headers={"X-Repo-Token": token},
@@ -640,14 +640,14 @@ def _repo_put(repo_url: str, path: str, token: str, payload: Dict[str, Any], tim
 
 
 def download_champion_artifacts(repo_url: str, target_dir: Path) -> Dict[str, Any]:
-    """Scarica la versione attiva (per versione esplicita) e ritorna il manifest del repository."""
+    """Download the active version (by explicit version) and return the repository manifest."""
     repo = repo_url.rstrip("/")
     ctx = _model_ssl_context()
     with urllib.request.urlopen(f"{repo}/models/current/manifest", context=ctx, timeout=10.0) as resp:  # nosec B310
         manifest = json.loads(resp.read().decode("utf-8"))
     version = str(manifest.get("model_version", ""))
     if not re.match(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$", version):
-        raise ValueError(f"Versione nel manifest non valida: {version!r}")
+        raise ValueError(f"Invalid version in the manifest: {version!r}")
     target_dir.mkdir(parents=True, exist_ok=True)
     for fname in manifest.get("files", []):
         if fname not in {"model.onnx", "model.onnx.data", "model_metadata.json"}:
@@ -670,18 +670,18 @@ def publish_challenger_artifacts(repo_url: str, token: str, challenger_dir: Path
 
     resp = _repo_put(repo_url, "/models/publish", token, payload, timeout=20.0)
     if resp.is_error:
-        # Il repository spiega il rifiuto (checksum, firma, versione esistente): va nel log del job.
-        logger.error("Pubblicazione rifiutata dal Model Repository (HTTP %s): %s", resp.status_code, resp.text[:500])
+        # The repository explains the refusal (checksum, signature, existing version): it goes into the job log.
+        logger.error("Publication refused by the Model Repository (HTTP %s): %s", resp.status_code, resp.text[:500])
     resp.raise_for_status()
     return resp.json()
 
 
 def publish_quality_report(repo_url: str, token: str, report: Dict[str, Any]) -> None:
-    """Il report del giro resta nel Model Repository: l'SLA monitor ne legge lo stato."""
+    """The run report stays in the Model Repository: the SLA monitor reads its status."""
     try:
         _repo_put(repo_url, "/reports", token, report, timeout=10.0).raise_for_status()
     except Exception as exc:
-        logger.error("Report di qualità non salvato nel Model Repository: %s", exc)
+        logger.error("Quality report not saved in the Model Repository: %s", exc)
 
 
 def run_retrain_job(
@@ -696,9 +696,9 @@ def run_retrain_job(
     epochs: int = 12,
 ) -> str:
     """
-    Giro settimanale: verifica del Champion in servizio, controllo della sua qualità sulle
-    previsioni della settimana, poi training e pubblicazione del Challenger. Il report di
-    qualità, con l'esito del giro, va al Model Repository anche se il giro fallisce.
+    Weekly run: verification of the Champion in service, check of its quality on the
+    week's forecasts, then training and publication of the Challenger. The quality
+    report, with the outcome of the run, goes to the Model Repository even when the run fails.
     """
     rows = fetch_training_rows(database_url)
     work_dir = Path(tempfile.mkdtemp(prefix="retrain_"))
@@ -707,20 +707,20 @@ def run_retrain_job(
     try:
         champion_dir = work_dir / "champion"
         repo_manifest = download_champion_artifacts(model_repo_url, champion_dir)
-        # Il Challenger nasce dai pesi del Champion e viene firmato dal trainer: un Champion
-        # alterato nel repository ne uscirebbe con una firma valida. Prima di usarlo se ne
-        # verifica quindi la firma, con la chiave pubblica ricavata da quella di firma.
+        # The Challenger starts from the Champion's weights and is signed by the trainer: a Champion
+        # tampered with in the repository would come out with a valid signature. Its signature
+        # is therefore verified first, with the public key derived from the signing key.
         verify_model_dir(champion_dir, public_pem_from_private(signing_private_pem))
         champ_meta_raw = json.loads((champion_dir / "model_metadata.json").read_text(encoding="utf-8"))
 
-        # Prima del training: qualità in servizio del Champion sulle previsioni della settimana.
+        # Before training: in-service quality of the Champion on the week's forecasts.
         now = datetime.datetime.now(datetime.timezone.utc)
         quality = check_champion_quality(
             fetch_recent_forecasts(database_url, now - datetime.timedelta(days=QUALITY_WINDOW_DAYS)),
             champ_meta_raw, now,
         )
         log = logger.warning if quality["status"] == "alert" else logger.info
-        log("Qualità in servizio del Champion %s: %s (previsioni=%d, RMSE=%s, accuratezza=%s) %s",
+        log("In-service quality of Champion %s: %s (forecasts=%d, RMSE=%s, accuracy=%s) %s",
             quality["champion_version"], quality["status"].upper(), quality["n_forecasts"],
             quality["rmse_mmol_l"], quality["band_accuracy"], "; ".join(quality["reasons"]))
 
@@ -755,16 +755,16 @@ def _train_and_publish_challenger(
     max_acc_regression: float,
     epochs: int,
 ) -> str:
-    """Training del Challenger dal Champion, gate e pubblicazione; ritorna l'esito del giro."""
+    """Train the Challenger from the Champion, run the gate and publish; returns the run outcome."""
     if not rows:
-        logger.info("Nessuna riga disponibile in v_training_cgm_series: retraining saltato.")
+        logger.info("No rows available in v_training_cgm_series: retraining skipped.")
         return "skipped"
 
     train, val, test = build_temporal_splits_from_series(rows, trained_until=trained_until)
     total_windows = len(train.y_delta) + len(val.y_delta) + len(test.y_delta)
     logger.info(
-        "Training Zone (trained_until=%s, demo dati simulati se >2020): lette %d righe -> "
-        "finestre train=%d, val=%d, test=%d (tot=%d)",
+        "Training Zone (trained_until=%s, simulated demo data if >2020): read %d rows -> "
+        "windows train=%d, val=%d, test=%d (total=%d)",
         trained_until.isoformat() if trained_until else "none",
         len(rows),
         len(train.y_delta),
@@ -774,7 +774,7 @@ def _train_and_publish_challenger(
     )
     if total_windows < min_sequences or len(train.y_delta) == 0 or len(val.y_delta) == 0 or len(test.y_delta) < min_test_windows:
         logger.info(
-            "Finestre insufficienti (tot=%d<%d o test=%d<%d): retraining saltato.",
+            "Not enough windows (total=%d<%d or test=%d<%d): retraining skipped.",
             total_windows, min_sequences, len(test.y_delta), min_test_windows,
         )
         return "skipped"
@@ -783,7 +783,7 @@ def _train_and_publish_challenger(
         champion_dir, test
     )
     logger.info(
-        "Champion attuale (%s): RMSE=%.4f mmol/L | MAE=%.4f | RiskAcc=%.2f%%",
+        "Current Champion (%s): RMSE=%.4f mmol/L | MAE=%.4f | RiskAcc=%.2f%%",
         champ_meta.get("model_version", "unknown"),
         champ_rmse,
         champ_mae,
@@ -793,16 +793,16 @@ def _train_and_publish_challenger(
     max_ts = max(r.recorded_at for r in rows)
     chal_rmse, chal_mae, chal_acc, chal_meta, chal_pred = train_and_export_challenger(
         train, val, test, challenger_dir,
-        # Dopo un rollback la versione attiva non è la più alta: si numera dalla più alta
-        # conservata, perché le versioni pubblicate sono immutabili e non si riusano.
+        # After a rollback the active version is not the highest: numbering starts from the highest
+        # one kept, because published versions are immutable and never reused.
         str(repo_manifest.get("latest_version") or champ_meta.get("model_version", "1.0.0")),
         trained_until=max_ts, signing_private_pem=signing_private_pem, epochs=epochs,
-        # Fine-tuning del Champion con la sua normalizzazione.
+        # Champion fine-tuning with its normalisation.
         champion_dir=champion_dir,
         champion_scaler=champ_meta["scaler"],
     )
     logger.info(
-        "Challenger candidato (%s): RMSE=%.4f mmol/L | MAE=%.4f | RiskAcc=%.2f%%",
+        "Candidate Challenger (%s): RMSE=%.4f mmol/L | MAE=%.4f | RiskAcc=%.2f%%",
         chal_meta["model_version"],
         chal_rmse,
         chal_mae,
@@ -826,16 +826,16 @@ def _train_and_publish_challenger(
         ci["acc_diff"], ci["acc_diff_ci_lo"], ci["acc_diff_ci_hi"],
     )
     logger.info(
-        "Ipoglicemie riconosciute (n=%d): Champion %.1f%% | Challenger %.1f%% (perdita massima %.0f punti)",
+        "Hypoglycemia detected (n=%d): Champion %.1f%% | Challenger %.1f%% (maximum loss %.0f points)",
         int(ci["hypo_windows"]),
         ci["hypo_sensitivity_champion"] * 100.0,
         ci["hypo_sensitivity_challenger"] * 100.0,
         MAX_HYPO_SENSITIVITY_DROP * 100.0,
     )
 
-    # Il Challenger viene pubblicato in ogni caso, con l'esito del gate nel manifest firmato:
-    # la decisione finale è dell'amministratore (make model-promote). Una versione che non
-    # ha superato il gate si promuove solo con conferma esplicita e motivazione.
+    # The Challenger is always published, with the gate outcome in the signed manifest:
+    # the final decision belongs to the administrator (make model-promote). A version that did not
+    # pass the gate is promoted only with explicit confirmation and a reason.
     meta_path = challenger_dir / "model_metadata.json"
     chal_meta = json.loads(meta_path.read_text(encoding="utf-8"))
     chal_meta["promotion_gate"] = build_gate_record(
@@ -848,11 +848,11 @@ def _train_and_publish_challenger(
 
     res = publish_challenger_artifacts(model_repo_url, repo_upload_token, challenger_dir)
     if publishable:
-        logger.info("[✓] Challenger PUBBLICATO, gate SUPERATO: in attesa di promozione (%s).", res)
+        logger.info("[✓] Challenger PUBLISHED, gate PASSED: awaiting promotion (%s).", res)
         return "published_gate_passed"
     logger.info(
-        "[!] Challenger PUBBLICATO, gate NON superato (IC 95%%, soglie puntuali o ipoglicemie): "
-        "resta in attesa e si promuove solo con conferma esplicita dell'amministratore (%s).", res,
+        "[!] Challenger PUBLISHED, gate NOT passed (95%% CI, point thresholds or hypoglycemia): "
+        "it stays pending and is promoted only with explicit confirmation by the administrator (%s).", res,
     )
     return "published_gate_failed"
 
@@ -879,7 +879,7 @@ def main() -> int:
     token = os.getenv("MODEL_REPO_UPLOAD_TOKEN", "")
     signing_priv = os.getenv("MODEL_SIGNING_PRIVATE_KEY_PEM", "").replace("\\n", "\n")
     if not db_url or not token or "BEGIN PRIVATE KEY" not in signing_priv:
-        logger.error("[FAIL-CLOSED] DATABASE_URL, MODEL_REPO_UPLOAD_TOKEN o MODEL_SIGNING_PRIVATE_KEY_PEM mancanti.")
+        logger.error("[FAIL-CLOSED] DATABASE_URL, MODEL_REPO_UPLOAD_TOKEN or MODEL_SIGNING_PRIVATE_KEY_PEM missing.")
         return 1
 
     outcome = run_retrain_job(
@@ -893,7 +893,7 @@ def main() -> int:
         max_acc_regression=args.max_acc_regression,
         epochs=args.epochs,
     )
-    logger.info("Esito job di retraining: %s", outcome)
+    logger.info("Retraining job outcome: %s", outcome)
     return 0
 
 
