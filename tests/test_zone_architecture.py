@@ -543,7 +543,7 @@ def test_model_repo_keeps_versions_and_restores_previous(monkeypatch: pytest.Mon
         # Una versione alterata sul PVC non torna in servizio.
         (storage_dir / "versions" / "1.0.1" / "model.onnx").write_bytes(b"tampered")
         assert model_repo.main(["rollback", "--to", "1.0.1"]) == 1
-        assert "non attivabile" in capsys.readouterr().err
+        assert "cannot be activated" in capsys.readouterr().err
         assert model_repo.main(["promote", "--to", "1.0.1"]) == 1
         assert model_repo.active_version() == "1.0.0"
 
@@ -553,7 +553,7 @@ def test_model_repo_keeps_versions_and_restores_previous(monkeypatch: pytest.Mon
         listed = {v["model_version"]: v for v in tc.get("/models/versions").json()["versions"]}
         assert listed["1.0.2"]["pending"] and listed["1.0.2"]["gate"] == "failed"
         assert model_repo.main(["promote"]) == 1
-        assert "non ha superato il gate" in capsys.readouterr().err
+        assert "did not pass the Champion/Challenger gate" in capsys.readouterr().err
         assert model_repo.main(["promote", "--force"]) == 1  # motivazione obbligatoria
         assert model_repo.main(["promote", "--force", "--reason", "ipoglicemie riconosciute 26% -> 44%"]) == 0
         assert model_repo.active_version() == "1.0.2"
@@ -569,7 +569,7 @@ def test_model_repo_keeps_versions_and_restores_previous(monkeypatch: pytest.Mon
         tampered_meta["promotion_gate"]["passed"] = True
         meta_102.write_text(json.dumps(tampered_meta), encoding="utf-8")
         assert model_repo.main(["promote", "--to", "1.0.2"]) == 1
-        assert "non attivabile" in capsys.readouterr().err
+        assert "cannot be activated" in capsys.readouterr().err
 
         # Conservazione: al massimo 3 versioni; attiva, precedente, baseline e la più recente
         # (in attesa di promozione) non si rimuovono.

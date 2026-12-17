@@ -1,13 +1,13 @@
-"""Vista aggregata: soglia di 5 pazienti, account di test esclusi, job di aggregazione dedicato.
+"""Aggregate view: 5-patient threshold, test accounts excluded, dedicated aggregation job.
 
-- users.is_test_account marca gli account dello stress test e del paziente dell'SLA monitor:
-  le statistiche del centro non li contano.
-- Ogni gruppo delle viste aggregate deve contenere almeno MIN_GROUP_PATIENTS pazienti
-  distinti; sotto la soglia il gruppo non compare (o il valore è nullo), così il responsabile
-  del centro non può risalire al singolo paziente.
-- Il refresh passa dal worker (funzione SECURITY DEFINER) al job di aggregazione, con il
-  ruolo saas_aggregator che ha solo il privilegio MAINTAIN sulle viste (PostgreSQL 17+):
-  le aggiorna senza esserne proprietario e senza leggere le tabelle.
+- users.is_test_account flags the stress test accounts and the SLA monitor patient:
+  the center statistics do not count them.
+- Each group of the aggregate views must contain at least MIN_GROUP_PATIENTS distinct
+  patients; below the threshold the group does not appear (or the value is null), so the center
+  manager cannot trace back a single patient.
+- The refresh moves from the worker (SECURITY DEFINER function) to the aggregation job, with the
+  saas_aggregator role that has only the MAINTAIN privilege on the views (PostgreSQL 17+):
+  it refreshes them without owning them and without reading the tables.
 """
 from typing import Sequence, Union
 
@@ -95,7 +95,7 @@ def upgrade() -> None:
     for name in VIEWS:
         op.execute(sa.text(f"DROP MATERIALIZED VIEW IF EXISTS {name};"))
         op.execute(sa.text(f"CREATE MATERIALIZED VIEW {name} AS {sql[name]};"))
-    # Indici unici: REFRESH ... CONCURRENTLY non blocca le letture del manager.
+    # Unique indexes: REFRESH ... CONCURRENTLY does not block the manager's reads.
     op.execute(sa.text("CREATE UNIQUE INDEX ux_v_manager_overview ON v_manager_overview (singleton);"))
     op.execute(sa.text("CREATE UNIQUE INDEX ux_v_manager_risk_distribution ON v_manager_risk_distribution (risk_class);"))
     op.execute(sa.text("CREATE UNIQUE INDEX ux_v_manager_weekly_interventions ON v_manager_weekly_interventions (week_idx);"))
@@ -109,7 +109,7 @@ def upgrade() -> None:
 
     views = ", ".join(VIEWS)
     _grant_if_exists("saas_manager", [f"GRANT SELECT ON {views} TO saas_manager;"])
-    # Solo manutenzione (REFRESH): nessuna lettura delle viste né delle tabelle operative.
+    # Maintenance only (REFRESH): no reads of the views or of the operational tables.
     _grant_if_exists("saas_aggregator", [
         "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM saas_aggregator;",
         f"GRANT MAINTAIN ON {views} TO saas_aggregator;",
@@ -117,4 +117,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    raise NotImplementedError("Migrazione 004 non reversibile: ripristinare dal backup.")
+    raise NotImplementedError("Migration 004 is not reversible: restore from backup.")

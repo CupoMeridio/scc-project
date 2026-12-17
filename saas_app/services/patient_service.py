@@ -1,6 +1,6 @@
 """
 FILE: saas_app/services/patient_service.py
-RUOLO: Logica di dominio del Servizio Paziente (UC02, UC03, RF03-RF08, RNF07).
+PURPOSE: Domain logic of the Patient Service (UC02, UC03, RF03-RF08, RNF07).
 """
 
 from datetime import datetime, timedelta, timezone
@@ -31,41 +31,41 @@ from saas_app.schemas import (
     PatientSummaryResponse,
 )
 
-# Carboidrati delle ultime ore oltre l'intervallo del modello: nessuna previsione, e il pasto
-# non viene registrato (il paziente lo vede e può ridichiararlo o rivolgersi al medico).
+# Carbohydrates of the last hours beyond the model's range: no forecast, and the meal
+# is not recorded (the patient sees it and can declare it again or contact the doctor).
 _CARB_LOAD_OUT_OF_RANGE_DETAIL = {
     "code": "CARB_LOAD_OUT_OF_RANGE",
     "message": (
-        "I carboidrati dichiarati nelle ultime ore superano l'intervallo in cui il modello "
-        "di previsione è affidabile: nessuna previsione per questo pasto. Misura la glicemia "
-        "con il metodo abituale e contatta il medico se necessario."
+        "The carbohydrates declared in the last hours exceed the range in which the forecasting "
+        "model is reliable: no forecast for this meal. Measure your glucose "
+        "with your usual method and contact your doctor if needed."
     ),
 }
 
 _NO_RECENT_DATA_OUTCOME = (
     "NO_RECENT_DATA",
-    "Dati del sensore non recenti: misura la glicemia con il metodo abituale "
-    "e contatta il medico se necessario.",
+    "Sensor data not recent: measure your glucose with your usual method "
+    "and contact your doctor if needed.",
 )
 
 
 def _require_patient_profile(db: Session, user: Principal) -> repo.PatientProfile:
     patient = repo.get_own_patient_profile(db, user.id)
     if patient is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Profilo paziente non trovato.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient profile not found.")
     if not patient.has_consent:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Consenso revocato: i dati non vengono più trattati e saranno cancellati.",
+            detail="Consent withdrawn: the data is no longer processed and will be deleted.",
         )
     return patient
 
 
 def _build_cgm_window(db: Session, patient_id: int) -> Optional[Tuple[list[float], list[float]]]:
     """
-    Valida e prepara la finestra di 13 campioni CGM consecutivi (passo 5 min).
-    Ritorna (values, insulin_profile) se valida, None se i dati sono mancanti,
-    troppo vecchi, non consecutivi o con buchi.
+    Validate and prepare the window of 13 consecutive CGM samples (5 min step).
+    Returns (values, insulin_profile) if valid, None if the data is missing,
+    too old, not consecutive or with gaps.
     """
     recent = repo.get_recent_cgm_readings(db, patient_id, limit=13)
     if len(recent) < 13:
@@ -76,7 +76,7 @@ def _build_cgm_window(db: Session, patient_id: int) -> Optional[Tuple[list[float
     step = timedelta(minutes=saas_settings.CGM_STEP_MINUTES)
     tol = timedelta(minutes=saas_settings.CGM_STEP_TOLERANCE_MINUTES)
 
-    # L'ultima lettura (più recente) non deve essere nel futuro né troppo vecchia
+    # The last (most recent) reading must be neither in the future nor too old
     last = recent[-1]
     last_dt = last.recorded_at
     if last_dt.tzinfo is None:
@@ -86,7 +86,7 @@ def _build_cgm_window(db: Session, patient_id: int) -> Optional[Tuple[list[float
     if last_dt < now - max_age:
         return None
 
-    # Verifica consecutività: ogni campione deve distare ~step dal successivo
+    # Consecutiveness check: each sample must be ~step away from the next one
     for i in range(len(recent) - 1):
         curr_dt = recent[i].recorded_at
         next_dt = recent[i + 1].recorded_at
@@ -99,8 +99,8 @@ def _build_cgm_window(db: Session, patient_id: int) -> Optional[Tuple[list[float
             return None
 
     values = [r.glucose_mmol for r in recent]
-    # Profilo di insulina [I(t), I(t+1..t+6)] comunicato dal dispositivo con l'ultima
-    # lettura (simulato dalla stessa riga del CSV da cui arriva G(t)).
+    # Insulin profile [I(t), I(t+1..t+6)] sent by the device with the latest
+    # reading (simulated from the same CSV row as G(t)).
     insulin_profile = [last.insulin_u] + list(last.insulin_next_u)
     return values, insulin_profile
 
@@ -108,11 +108,11 @@ def _build_cgm_window(db: Session, patient_id: int) -> Optional[Tuple[list[float
 def _cgm_points(
     readings: Sequence[CgmReading], range_name: Literal["week", "month", "year"]
 ) -> List[CgmPoint]:
-    """Costruisce i punti CGM; month/year sono aggregati lato server.
+    """Build the CGM points; month/year are aggregated on the server side.
 
-    Senza aggregazione, `range=year` restituirebbe fino a ~105.000 punti per
-    paziente. Le medie orarie (month) e giornaliere (year) mantengono la forma
-    della serie con un payload gestibile.
+    Without aggregation, `range=year` would return up to ~105,000 points per
+    patient. Hourly (month) and daily (year) averages keep the shape
+    of the series with a manageable payload.
     """
     if range_name == "week":
         return [CgmPoint.model_validate(r) for r in readings]
@@ -135,7 +135,7 @@ def _cgm_points(
     points: List[CgmPoint] = []
     for key in sorted(buckets):
         b = buckets[key]
-        # Punto aggregato (media del bucket), non una lettura: costruzione esplicita.
+        # Aggregated point (bucket average), not a reading: explicit construction.
         points.append(
             CgmPoint(
                 recorded_at=key,
@@ -159,7 +159,7 @@ def get_summary(db: Session, current_user: Principal, request: Request) -> Patie
 
     return PatientSummaryResponse(
         patient_code=patient.patient_code,
-        doctor_name=doctor_name or "Diabetologo assegnato",
+        doctor_name=doctor_name or "Assigned diabetologist",
         diet_carb_limit_g=patient.diet_carb_limit_g,
         target_min_mmol=patient.target_min_mmol,
         target_max_mmol=patient.target_max_mmol,
@@ -199,8 +199,8 @@ def get_history(
 
 def _previous_meals(db: Session, patient_id: int) -> list[Tuple[float, float]]:
     """
-    Pasti dichiarati nelle ultime ore come (carbs_g, minuti trascorsi): la loro coda di
-    assorbimento si somma al profilo CHO del nuovo pasto, come nel dataset di training.
+    Meals declared in the last hours as (carbs_g, minutes elapsed): their absorption
+    tail adds to the CHO profile of the new meal, as in the training dataset.
     """
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(minutes=HOVORKA_MEMORY_MIN)
@@ -232,11 +232,11 @@ def _prepare_meal_inputs(
 
 
 class _NoRecentDataError(Exception):
-    """Segnala che i dati CGM sono mancanti, troppo vecchi o non consecutivi."""
+    """Signal that the CGM data is missing, too old or not consecutive."""
 
 
 class _CarbLoadOutOfRangeError(Exception):
-    """Segnala che il profilo CHO supera l'intervallo accettato dal modello."""
+    """Signal that the CHO profile exceeds the range accepted by the model."""
 
 
 def _save_meal_and_audit(
@@ -266,7 +266,7 @@ def _save_meal_and_audit(
     )
     db.add(meal_record)
     add_audit_event(db, current_user, "PATIENT_DECLARE_MEAL", request_id, patient.id)
-    # Transazione atomica unica: pasto + audit committano insieme
+    # Single atomic transaction: meal + audit commit together
     db.commit()
     db.refresh(meal_record)
     return meal_record
@@ -277,7 +277,7 @@ def _mg_dl(mmol: Optional[float]) -> Optional[float]:
 
 
 def _meal_response(meal: MealPrediction, patient: repo.PatientProfile) -> MealDeclareResponse:
-    """Risposta costruita dal pasto salvato: con o senza previsione i campi sono gli stessi."""
+    """Response built from the stored meal: with or without a forecast the fields are the same."""
     return MealDeclareResponse(
         meal_id=meal.id,
         declared_at=meal.declared_at,
@@ -313,10 +313,10 @@ def declare_meal(
         ) from None
     except _NoRecentDataError:
         outcome_code, outcome_msg = _NO_RECENT_DATA_OUTCOME
-        # Nessun dato del sensore: si salva il pasto con valori nulli (non 0.0) e
-        # classe di rischio nulla, così nessuna statistica li conta come reali (N5).
-        # Nessun flag al medico: RF07 lo prevede solo per iper e ipoglicemia previste,
-        # e qui non esiste una previsione.
+        # No sensor data: the meal is stored with null values (not 0.0) and a
+        # null risk class, so no statistic counts them as real (N5).
+        # No flag to the doctor: RF07 requires it only for forecast hyper- and hypoglycemia,
+        # and here there is no forecast.
         meal_record = _save_meal_and_audit(
             db,
             current_user,
@@ -338,7 +338,7 @@ def declare_meal(
     except MlServiceUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Servizio di predizione ML temporaneamente non disponibile.",
+            detail="ML prediction service temporarily unavailable.",
         ) from exc
 
     forecast_mmol = ml_resp.forecasted_glucose_mmol_l

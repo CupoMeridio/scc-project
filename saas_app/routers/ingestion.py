@@ -1,6 +1,6 @@
 """
 FILE: saas_app/routers/ingestion.py
-RUOLO: Router HTTP per ingestione CGM con autenticazione per dispositivo.
+PURPOSE: HTTP router for CGM ingestion with per-device authentication.
 """
 
 import time
@@ -16,13 +16,13 @@ from saas_app.services import ingestion_service
 
 router = APIRouter(prefix="/api/cgm", tags=["CGM Ingestion"])
 
-_DEVICE_RATE_LIMIT = 60  # max 60 letture/minuto per dispositivo
+_DEVICE_RATE_LIMIT = 60  # max 60 readings/minute per device
 _DEVICE_RATE_WINDOW = 60
 _device_hits: dict[int, list[float]] = {}
 
 
 def _prune_device_hits(now: float) -> None:
-    """Rimuove le voci scadute: senza pulizia il dizionario in memoria cresce senza limite (N1)."""
+    """Remove expired entries: without cleanup the in-memory dictionary grows without bound (N1)."""
     for key in list(_device_hits.keys()):
         recent = [t for t in _device_hits[key] if now - t < _DEVICE_RATE_WINDOW]
         if recent:
@@ -38,7 +38,7 @@ def _check_device_rate_limit(device_id: int) -> None:
     if len(hits) >= _DEVICE_RATE_LIMIT:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Rate limit per dispositivo superato.",
+            detail="Per-device rate limit exceeded.",
         )
     hits.append(now)
     _device_hits[device_id] = hits
@@ -51,24 +51,24 @@ def ingest_cgm_sample(
     x_device_key: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ) -> CgmIngestResponse:
-    # I dispositivi arrivano dal gateway (TLS, limite per indirizzo); qui la chiave del
-    # dispositivo e il limite per dispositivo.
+    # Devices come through the gateway (TLS, per-address limit); here the device key
+    # and the per-device limit are checked.
 
     if not x_device_key:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Chiave dispositivo mancante.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Device key missing.")
 
     key_hash = hash_device_key(x_device_key)
     from saas_app import repositories as repo
 
     device = repo.get_active_device_by_key_hash(db, key_hash)
     if device is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Dispositivo non registrato o revocato.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Device not registered or revoked.")
 
-    # Il paziente si ricava dal dispositivo, non dal payload
+    # The patient is derived from the device, not from the payload
     if payload.patient_code and payload.patient_code != device.patient.patient_code:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="patient_code non corrisponde al dispositivo.",
+            detail="patient_code does not match the device.",
         )
 
     _check_device_rate_limit(device.id)

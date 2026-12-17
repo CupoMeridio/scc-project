@@ -270,7 +270,7 @@ def test_p9_ground_truth_backfill_and_optional_mae(saas_env):
     assert manager.get("/api/manager/dashboard").json()["avg_prediction_mae_mmol"] is None
     trends = doctor.get(f"/api/doctor/patients/{patient_id}").json()["trends"]
     assert trends["mean_prediction_error_mmol"] is None
-    assert "Dati insufficienti" in trends["model_bias_label"]
+    assert "Not enough data" in trends["model_bias_label"]
 
     # Il worker salva la lettura CGM a +30 min: la verità a terra viene assegnata.
     with SessionLocal() as db:

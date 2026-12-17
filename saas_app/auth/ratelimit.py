@@ -1,4 +1,4 @@
-"""Rate limit condivisi tra repliche via Redis, con ripiego in memoria, e ritardo crescente sui login falliti."""
+"""Rate limits shared across replicas through Redis, with an in-memory fallback, and growing delay on failed logins."""
 
 import logging
 import threading
@@ -17,9 +17,9 @@ logger = logging.getLogger("saas-api.auth")
 
 class RateLimiter:
     """
-    Limite a finestra fissa per chiave, con contatore atomico Redis condiviso tra repliche
-    (INCR + EXPIRE NX in transazione) e ripiego in memoria se Redis non è raggiungibile.
-    In ripiego ogni replica conta da sé: il limite effettivo diventa N volte quello nominale.
+    Fixed-window limit per key, with an atomic Redis counter shared across replicas
+    (INCR + EXPIRE NX in a transaction) and an in-memory fallback when Redis is unreachable.
+    In fallback each replica counts on its own: the effective limit becomes N times the nominal one.
     """
 
     _REDIS_RETRY_INTERVAL = 30.0
@@ -114,15 +114,15 @@ class RateLimiter:
                 for key in r.scan_iter(f"{self.prefix}:*"):
                     r.delete(key)
             except Exception as exc:
-                logger.warning("Reset del rate limiter Redis non riuscito: %s", exc)
+                logger.warning("Redis rate limiter reset failed: %s", exc)
 
 
-# Brute force sul login: 12 tentativi/min per IP e per username (contatore su Redis IAM).
+# Login brute force: 12 attempts/min per IP and per username (counter on the IAM Redis).
 login_rate_limiter = RateLimiter(
     prefix="login_rate",
     max_attempts=12,
     window_seconds=60,
-    detail="Troppi tentativi di accesso ravvicinati. Riprova tra un minuto.",
+    detail="Too many login attempts in a short time. Try again in a minute.",
     redis_url=lambda: saas_settings.REDIS_URL,
 )
 
@@ -131,36 +131,36 @@ def _ratelimit_redis_url() -> str:
     return saas_settings.REDIS_RATELIMIT_URL or saas_settings.REDIS_URL
 
 
-# Uso dell'API da parte del singolo utente autenticato: la chiave è l'id utente,
-# quindi utenti diversi dietro lo stesso IP (NAT di un ambulatorio) non si bloccano a vicenda.
+# API use by a single authenticated user: the key is the user id,
+# so different users behind the same IP (a clinic's NAT) do not block each other.
 user_rate_limiter = RateLimiter(
     prefix="ratelimit:user",
     max_attempts=lambda: saas_settings.USER_RATE_LIMIT_PER_MIN,
     window_seconds=60,
-    detail="Troppe richieste ravvicinate da questo account. Riprova tra un minuto.",
+    detail="Too many requests in a short time from this account. Try again in a minute.",
     redis_url=_ratelimit_redis_url,
 )
 
-# Dichiarazione del pasto: ogni richiesta chiama il servizio di previsione.
+# Meal declaration: every request calls the prediction service.
 meal_rate_limiter = RateLimiter(
     prefix="ratelimit:meal",
     max_attempts=lambda: saas_settings.MEAL_RATE_LIMIT_PER_MIN,
     window_seconds=60,
-    detail="Troppe dichiarazioni di pasto ravvicinate. Riprova tra un minuto.",
+    detail="Too many meal declarations in a short time. Try again in a minute.",
     redis_url=_ratelimit_redis_url,
 )
 
 
 class FailedLoginTracker(RateLimiter):
     """
-    Tentativi falliti per account, nell'identity store condiviso tra le repliche IAM.
+    Failed attempts per account, in the identity store shared by the IAM replicas.
 
-    Un blocco dopo N errori permetterebbe a chiunque conosca lo username di un medico di
-    tenerne l'account bloccato senza conoscere la password. Dopo FREE_FAILURES errori
-    consecutivi l'IAM impone invece un ritardo crescente prima di valutare il tentativo
-    successivo (1 s, 2 s, 4 s, ... fino a 15 minuti). Il contatore si azzera con un login
-    riuscito e scade dopo un'ora senza errori. Il ritardo non si applica a un browser che
-    presenta il cookie firmato di un precedente login riuscito dello stesso account.
+    A lockout after N errors would let anyone who knows a doctor's username keep
+    the account locked without knowing the password. Instead, after FREE_FAILURES consecutive
+    errors the IAM imposes a growing delay before evaluating the next attempt
+    (1 s, 2 s, 4 s, ... up to 15 minutes). The counter resets with a successful login
+    and expires after an hour without errors. The delay does not apply to a browser that
+    presents the signed cookie of an earlier successful login of the same account.
     """
 
     FREE_FAILURES = 5
@@ -195,7 +195,7 @@ class FailedLoginTracker(RateLimiter):
             return self._memory.get(username, (0, 0.0))
 
     def check(self, username: str, known_browser: bool) -> None:
-        """429 con Retry-After se l'account è nel periodo di attesa e il browser non è noto."""
+        """429 with Retry-After if the account is in its waiting period and the browser is not known."""
         if known_browser:
             return
         _, next_at = self._read(username)
@@ -203,12 +203,12 @@ class FailedLoginTracker(RateLimiter):
         if wait > 0:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Troppi tentativi falliti per questo account. Riprova tra {int(wait) + 1} secondi.",
+                detail=f"Too many failed attempts for this account. Try again in {int(wait) + 1} seconds.",
                 headers={"Retry-After": str(int(wait) + 1)},
             )
 
     def record_failure(self, username: str) -> int:
-        """Conta un errore e fissa il prossimo istante utile; ritorna il ritardo imposto (s)."""
+        """Count an error and set the next allowed instant; returns the imposed delay (s)."""
         key = f"{self.prefix}:{username}"
         r = self._get_redis()
         if r is not None:

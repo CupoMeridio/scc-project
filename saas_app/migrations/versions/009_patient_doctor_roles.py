@@ -1,12 +1,12 @@
-"""Servizio paziente e servizio medico separati: un ruolo del database ciascuno.
+"""Separate patient service and doctor service: one database role each.
 
-- saas_patient legge il profilo del paziente senza nome ed email, i campioni e i pasti; può
-  solo inserire pasti e voci di audit. Un servizio paziente compromesso non risale
-  all'identità dei pazienti né modifica diete, flag o interventi.
-- saas_doctor gestisce pazienti, diete, revisione dei flag e interventi; non può inserire
-  pasti (le previsioni nascono solo dal servizio paziente).
-- saas_clinical, il ruolo del servizio unico precedente, perde ogni permesso e viene poi
-  rimosso da CloudNativePG.
+- saas_patient reads the patient profile without name and email, the samples and the meals; it can
+  only insert meals and audit entries. A compromised patient service cannot trace back
+  the patients' identity or modify diets, flags or interventions.
+- saas_doctor manages patients, diets, flag review and interventions; it cannot insert
+  meals (forecasts originate only from the patient service).
+- saas_clinical, the role of the former single service, loses every permission and is then
+  removed by CloudNativePG.
 """
 from typing import Sequence, Union
 

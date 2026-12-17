@@ -1,4 +1,4 @@
-"""Sessioni: token di accesso brevi e refresh token monouso, conservati solo come hash."""
+"""Sessions: short access tokens and single-use refresh tokens, stored only as hashes."""
 
 import hashlib
 import logging
@@ -50,13 +50,13 @@ def _issue_token_pair(db: Session, user: User, session_id: str, session_expires_
 
 
 def start_session(db: Session, user: User) -> IssuedSession:
-    """Nuova sessione al login: termina al più tardi REFRESH_SESSION_HOURS dopo."""
+    """New session at login: it ends at the latest REFRESH_SESSION_HOURS later."""
     session_end = datetime.now(timezone.utc) + timedelta(hours=saas_settings.REFRESH_SESSION_HOURS)
     return _issue_token_pair(db, user, secrets.token_hex(16), session_end)
 
 
 def _close_sessions(db: Session, rows: List[RefreshToken]) -> List[Tuple[str, datetime]]:
-    """Cancella i refresh token e revoca i token di accesso ancora validi emessi con essi."""
+    """Delete the refresh tokens and revoke the still-valid access tokens issued with them."""
     now = datetime.now(timezone.utc)
     revoked: List[Tuple[str, datetime]] = []
     for row in rows:
@@ -80,11 +80,11 @@ def close_all_sessions(db: Session, user_id: int) -> List[Tuple[str, datetime]]:
 
 def rotate_refresh_token(db: Session, raw_refresh: Optional[str]) -> Tuple[User, IssuedSession]:
     """
-    Rinnovo: il refresh token presentato diventa usato e ne nasce uno nuovo della stessa
-    sessione, con la stessa scadenza assoluta. Un token già usato ripresentato oltre la
-    finestra di tolleranza è stato copiato: l'intera sessione viene chiusa.
+    Renewal: the presented refresh token becomes used and a new one of the same session
+    is issued, with the same absolute expiry. An already used token presented again after the
+    grace window has been copied: the whole session is closed.
     """
-    invalid = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sessione non valida o scaduta.")
+    invalid = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session invalid or expired.")
     if not raw_refresh:
         raise invalid
     row = db.execute(
@@ -95,15 +95,15 @@ def rotate_refresh_token(db: Session, raw_refresh: Optional[str]) -> Tuple[User,
     now = datetime.now(timezone.utc)
     if row.used_at is not None:
         if (now - ensure_utc(row.used_at)).total_seconds() <= REFRESH_REUSE_GRACE_SECONDS:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Sessione appena rinnovata.")
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Session just renewed.")
         user_id = row.user_id
         revoked = close_session(db, row.session_id)
         db.add(AuditLog(actor_user_id=user_id, actor_role="unknown", action="REFRESH_TOKEN_REUSED",
                         request_id="refresh"))
         db.commit()
         publish_revocations(revoked)
-        logger.warning("[SECURITY] Refresh token riutilizzato: sessione chiusa (utente %s).", user_id)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sessione chiusa per sicurezza.")
+        logger.warning("[SECURITY] Refresh token reused: session closed (user %s).", user_id)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session closed for security reasons.")
     if ensure_utc(row.expires_at) <= now:
         db.delete(row)
         db.commit()

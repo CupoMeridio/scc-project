@@ -1,10 +1,10 @@
 """
 FILE: saas_app/trends.py
-RUOLO: Confronto previsto/misurato (RF11) e rilevamento dei trend del paziente (RF12).
+PURPOSE: Forecast/measurement comparison (RF11) and patient trend detection (RF12).
 
-Funzioni pure sui pasti del periodo: nessun accesso al DB, quindi testabili da sole.
-Le soglie sono costanti con nome, così il medico (e la relazione) sanno cosa significa
-"deviazione significativa", "frequente" o "ricorrente".
+Pure functions over the meals of the period: no DB access, so they can be tested on their own.
+The thresholds are named constants, so the doctor (and the report) know what
+"significant deviation", "frequent" or "recurring" mean.
 """
 
 from dataclasses import dataclass, field
@@ -13,18 +13,18 @@ from typing import List, Sequence
 
 from common import classify_glucose
 
-# RF11: una deviazione è significativa se supera 1.5 mmol/L (27 mg/dL, circa 1.5 volte
-# l'RMSE del modello sul test set) oppure se previsto e misurato cadono in zone cliniche
-# diverse (ipoglicemia, nel target, iperglicemia), con la stessa regola degli esiti RF06/RF07.
+# RF11: a deviation is significant if it exceeds 1.5 mmol/L (27 mg/dL, about 1.5 times
+# the model RMSE on the test set) or if forecast and measurement fall in different clinical zones
+# (hypoglycemia, in target, hyperglycemia), with the same rule as the RF06/RF07 outcomes.
 DEVIATION_SIGNIFICANT_MMOL = 1.5
-# RF12: un pasto è "sotto la dieta" se usa meno della metà del limite prescritto.
+# RF12: a meal is "below the diet" if it uses less than half of the prescribed limit.
 BELOW_DIET_FRACTION = 0.5
-# RF12: un comportamento è "frequente" se riguarda almeno il 30% dei pasti del periodo.
+# RF12: a behaviour is "frequent" if it concerns at least 30% of the meals of the period.
 FREQUENT_PCT = 30.0
-# RF12: un errore del modello è "ricorrente" se si ripete almeno 3 volte nella stessa
-# direzione e copre almeno il 30% delle previsioni verificabili.
+# RF12: a model error is "recurring" if it repeats at least 3 times in the same
+# direction and covers at least 30% of the verifiable forecasts.
 RECURRING_MIN_COUNT = 3
-# RF12: un episodio di rischio è "isolato" se non ce ne sono altri entro 24 ore.
+# RF12: a risk episode is "isolated" if there is no other one within 24 hours.
 EPISODE_WINDOW_HOURS = 24
 
 FORECAST_HORIZON = timedelta(minutes=30)
@@ -66,7 +66,7 @@ def _utc(dt: datetime) -> datetime:
 
 
 def _risk_zone(glucose_mmol: float, target_min_mmol: float, target_max_mmol: float) -> str:
-    """Zona clinica con la stessa regola di `map_prediction_to_outcome` (RF06/RF07)."""
+    """Clinical zone with the same rule as `map_prediction_to_outcome` (RF06/RF07)."""
     cls = classify_glucose(glucose_mmol)
     if cls in (1, 2) or glucose_mmol < target_min_mmol:
         return "hypo"
@@ -78,7 +78,7 @@ def _risk_zone(glucose_mmol: float, target_min_mmol: float, target_max_mmol: flo
 def compute_deviations(
     meals: Sequence, target_min_mmol: float = 3.9, target_max_mmol: float = 10.0
 ) -> List[Deviation]:
-    """RF11: previsto meno misurato a +30 min, per ogni pasto con entrambi i valori."""
+    """RF11: forecast minus measurement at +30 min, for each meal with both values."""
     out: List[Deviation] = []
     for m in meals:
         if (
@@ -109,7 +109,7 @@ def compute_deviations(
 
 
 def _split_episodes(flag_times: List[datetime]) -> tuple[int, int]:
-    """Conta gli episodi di rischio isolati e quelli con un altro episodio entro 24 ore."""
+    """Count the isolated risk episodes and those with another episode within 24 hours."""
     window = timedelta(hours=EPISODE_WINDOW_HOURS)
     times = sorted(flag_times)
     isolated = 0
@@ -127,7 +127,7 @@ def analyze_trends(
     target_min_mmol: float = 3.9,
     target_max_mmol: float = 10.0,
 ) -> TrendAnalysis:
-    """RF11 e RF12 sui pasti del periodo selezionato."""
+    """RF11 and RF12 on the meals of the selected period."""
     res = TrendAnalysis()
     res.deviations = compute_deviations(meals, target_min_mmol, target_max_mmol)
     res.significant_deviations_count = sum(1 for d in res.deviations if d.significant)
@@ -149,41 +149,41 @@ def analyze_trends(
     if res.above_diet_meals_pct >= FREQUENT_PCT:
         detected.append(Trend(
             "FREQUENT_ABOVE_DIET",
-            f"Carboidrati sopra la dieta nel {res.above_diet_meals_pct:.0f}% dei pasti",
+            f"Carbohydrates above the diet in {res.above_diet_meals_pct:.0f}% of meals",
             "warning",
         ))
     if res.below_diet_meals_pct >= FREQUENT_PCT:
         detected.append(Trend(
             "FREQUENT_BELOW_DIET",
-            f"Carboidrati sotto metà della dieta nel {res.below_diet_meals_pct:.0f}% dei pasti",
+            f"Carbohydrates below half the diet in {res.below_diet_meals_pct:.0f}% of meals",
             "warning",
         ))
     evaluated = len(res.deviations)
     for count, code, label in (
-        (res.overestimation_count, "RECURRING_OVERESTIMATION", "sovrastima"),
-        (res.underestimation_count, "RECURRING_UNDERESTIMATION", "sottostima"),
+        (res.overestimation_count, "RECURRING_OVERESTIMATION", "overestimation"),
+        (res.underestimation_count, "RECURRING_UNDERESTIMATION", "underestimation"),
     ):
         if count >= RECURRING_MIN_COUNT and count / evaluated * 100.0 >= FREQUENT_PCT:
             detected.append(Trend(
                 code,
-                f"Errore ricorrente del modello: {label} di almeno {DEVIATION_SIGNIFICANT_MMOL} mmol/L "
-                f"in {count} previsioni su {evaluated}",
+                f"Recurring model error: {label} by at least {DEVIATION_SIGNIFICANT_MMOL} mmol/L "
+                f"in {count} of {evaluated} forecasts",
                 "warning",
             ))
     if res.clustered_episodes_count:
         detected.append(Trend(
             "CLUSTERED_EPISODES",
-            f"{res.clustered_episodes_count} episodi di rischio ravvicinati (entro {EPISODE_WINDOW_HOURS} ore)",
+            f"{res.clustered_episodes_count} close risk episodes (within {EPISODE_WINDOW_HOURS} hours)",
             "warning",
         ))
     if res.isolated_episodes_count:
         detected.append(Trend(
             "ISOLATED_EPISODES",
-            f"{res.isolated_episodes_count} episodi di rischio isolati",
+            f"{res.isolated_episodes_count} isolated risk episodes",
             "info",
         ))
     if not detected:
-        detected.append(Trend("NONE", "Nessun trend rilevante nel periodo", "info"))
+        detected.append(Trend("NONE", "No relevant trend in the period", "info"))
     res.detected = detected
     return res
 

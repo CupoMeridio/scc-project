@@ -1,4 +1,4 @@
-"""Revoca dei token nell'identity store Redis: scrittura dall'IAM, lettura (ACL revocation_ro) nei servizi."""
+"""Token revocation in the Redis identity store: written by the IAM, read (ACL revocation_ro) by the services."""
 
 import contextlib
 import logging
@@ -16,9 +16,9 @@ from saas_app.models import RevokedToken, ensure_utc
 
 logger = logging.getLogger("saas-api.auth")
 
-# Un client per URL: in IAM la scrittura usa REDIS_URL, nei servizi applicativi la lettura usa
-# REDIS_REVOCATION_URL (ACL di sola lettura). Un unico client condiviso userebbe per
-# entrambe le operazioni le credenziali della prima chiamata.
+# One client per URL: in the IAM writes use REDIS_URL, in the application services reads use
+# REDIS_REVOCATION_URL (read-only ACL). A single shared client would use for both
+# operations the credentials of the first call.
 _revocation_clients: Dict[str, redis.Redis] = {}
 _revocation_lock = threading.Lock()
 
@@ -36,7 +36,7 @@ def _redis_kwargs() -> dict:
 
 
 def _get_revocation_redis(readonly: bool = True) -> Optional[redis.Redis]:
-    """Client Redis dedicato alla revoca (ACL sola lettura `revocation_ro` nei servizi applicativi)."""
+    """Redis client dedicated to revocation (read-only ACL `revocation_ro` in the application services)."""
     url = (
         saas_settings.REDIS_REVOCATION_URL
         if readonly and saas_settings.REDIS_REVOCATION_URL
@@ -67,7 +67,7 @@ def publish_revoked_jti(jti: str, expires_at: datetime) -> None:
     try:
         r.setex(f"revoked:jti:{jti}", ttl, "1")
     except Exception as exc:
-        logger.warning("Impossibile pubblicare revoca JTI su Redis: %s", exc)
+        logger.warning("Cannot publish the JTI revocation on Redis: %s", exc)
 
 
 def publish_revoked_pwdv(user_id: int, old_pwdv: str) -> None:
@@ -78,25 +78,25 @@ def publish_revoked_pwdv(user_id: int, old_pwdv: str) -> None:
     try:
         r.setex(f"revoked:pwdv:{user_id}:{old_pwdv}", ttl, "1")
     except Exception as exc:
-        logger.warning("Impossibile pubblicare invalidazione pwdv su Redis: %s", exc)
+        logger.warning("Cannot publish the pwdv invalidation on Redis: %s", exc)
 
 
 def publish_revocations(revoked: List[Tuple[str, datetime]]) -> None:
-    """Da chiamare dopo il commit: porta le revoche nell'identity store (effetto immediato)."""
+    """To be called after the commit: pushes the revocations into the identity store (immediate effect)."""
     for jti, expires_at in revoked:
         publish_revoked_jti(jti, expires_at)
 
 
-# Marcatore scritto dall'IAM quando le revoche sono state ricaricate nell'identity store.
-# Sta sotto il prefisso `revoked:` perché i servizi (utente revocation_ro) devono poterlo leggere.
+# Marker written by the IAM once the revocations have been reloaded into the identity store.
+# It sits under the `revoked:` prefix because the services (user revocation_ro) must be able to read it.
 REVOCATIONS_LOADED_KEY = "revoked:loaded"
 
 
 def reload_revocations_into_identity_store(db: Session) -> int:
     """
-    L'identity store non ha volume e dopo un riavvio è vuoto: le revoche ancora valide salvate
-    in PostgreSQL vi tornano, poi si scrive il marcatore. Se Redis si riavvia durante il
-    caricamento (cambia run_id) il marcatore non si scrive e il caricamento si ripete.
+    The identity store has no volume and is empty after a restart: the still-valid revocations
+    stored in PostgreSQL are loaded back, then the marker is written. If Redis restarts during the
+    load (run_id changes) the marker is not written and the load is repeated.
     """
     r = _get_revocation_redis(readonly=False)
     if r is None:
@@ -110,13 +110,13 @@ def reload_revocations_into_identity_store(db: Session) -> int:
         pipe.setex(f"revoked:jti:{jti}", ttl, "1")
     pipe.execute()
     if r.info("server").get("run_id") != run_id:
-        raise RuntimeError("identity store riavviato durante il caricamento delle revoche")
+        raise RuntimeError("identity store restarted while loading the revocations")
     r.set(REVOCATIONS_LOADED_KEY, now.isoformat())
     return len(rows)
 
 
 def revocations_loaded() -> bool:
-    """True se l'identity store contiene il marcatore (o se non è configurato, nei test locali)."""
+    """True if the identity store holds the marker (or if it is not configured, in local tests)."""
     r = _get_revocation_redis(readonly=False)
     return r is None or bool(r.exists(REVOCATIONS_LOADED_KEY))
 
@@ -134,19 +134,19 @@ def _check_redis_revocation(payload: dict) -> None:
     try:
         loaded, *values = r.mget(keys)
         if loaded is None:
-            # Identity store appena riavviato: finché l'IAM non ha ricaricato le revoche un
-            # token revocato sembrerebbe valido, quindi si rifiuta come se fosse irraggiungibile.
-            raise RuntimeError("revoche non ancora ricaricate dall'IAM")
+            # Identity store just restarted: until the IAM has reloaded the revocations a
+            # revoked token would look valid, so it is refused as if Redis were unreachable.
+            raise RuntimeError("revocations not yet reloaded by the IAM")
         if any(values):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Sessione revocata o non più valida.",
+                detail="Session revoked or no longer valid.",
             )
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("[FAIL-CLOSED] Redis revoca non raggiungibile: %s", exc)
+        logger.error("[FAIL-CLOSED] Revocation Redis unreachable: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Verifica sessione temporaneamente non disponibile.",
+            detail="Session verification temporarily unavailable.",
         ) from exc

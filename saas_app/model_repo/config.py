@@ -1,7 +1,7 @@
-"""Configurazione del Model Repository, letta dall'ambiente all'avvio.
+"""Model Repository configuration, read from the environment at startup.
 
-storage e http la leggono come `config.NOME` a ogni uso: i test la sostituiscono con
-monkeypatch su questo modulo.
+storage and http read it as `config.NAME` at every use: tests replace it with
+monkeypatch on this module.
 """
 
 import os

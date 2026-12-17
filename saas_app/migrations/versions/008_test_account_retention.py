@@ -1,9 +1,9 @@
-"""Conservazione breve per gli account di test.
+"""Short retention for the test accounts.
 
-Il paziente dell'SLA monitor dichiara un pasto ogni 30 secondi: con la conservazione dei
-dati reali (un anno) accumulerebbe circa un milione di righe senza valore clinico. Il job
-di retention cancella i campioni e i pasti degli account di test dopo pochi giorni; per
-riconoscerli legge la sola colonna users.is_test_account.
+The SLA monitor patient declares a meal every 30 seconds: with the retention of real
+data (one year) it would pile up about a million rows with no clinical value. The retention
+job deletes the samples and meals of the test accounts after a few days; to
+recognise them it reads only the users.is_test_account column.
 """
 from typing import Sequence, Union
 

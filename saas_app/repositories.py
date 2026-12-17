@@ -1,6 +1,6 @@
 """
 FILE: saas_app/repositories.py
-RUOLO: Layer di accesso ai dati (Repository pattern) per isolare le query SQLAlchemy dai router.
+PURPOSE: Data access layer (Repository pattern) isolating the SQLAlchemy queries from the routers.
 """
 
 from dataclasses import dataclass, fields
@@ -29,9 +29,9 @@ from saas_app.models import (
 @dataclass(frozen=True)
 class PatientRef:
     """
-    Solo gli identificativi del paziente. Ingest e worker hanno SELECT unicamente su
-    (id, patient_code) di `patients`: non possono leggere nome, email, dieta o target,
-    e non usano mai la riga ORM completa, che li caricherebbe.
+    Patient identifiers only. Ingest and worker have SELECT only on
+    (id, patient_code) of `patients`: they cannot read name, email, diet or target,
+    and never use the full ORM row, which would load them.
     """
 
     id: int
@@ -40,7 +40,7 @@ class PatientRef:
 
 @dataclass(frozen=True)
 class DeviceRef:
-    """Dispositivo attivo con il paziente a cui è associato (solo identificativi)."""
+    """Active device with the patient it is associated with (identifiers only)."""
 
     id: int
     patient: PatientRef
@@ -55,7 +55,7 @@ def get_patient_code_by_user_id(db: Session, user_id: int) -> Optional[str]:
 
 
 def get_doctor_name(db: Session, user_id: int) -> Optional[str]:
-    """Solo il nome del medico: il servizio paziente non legge gli altri dati dei medici."""
+    """Only the doctor's name: the patient service does not read the other doctor data."""
     return db.execute(select(DoctorProfile.full_name).where(DoctorProfile.user_id == user_id)).scalar_one_or_none()
 
 
@@ -66,10 +66,10 @@ def get_patient_by_user_id(db: Session, user_id: int) -> Optional[Patient]:
 @dataclass(frozen=True)
 class PatientProfile:
     """
-    Profilo del paziente per il servizio paziente: senza nome ed email, colonne che il suo ruolo
-    del database non può leggere (un servizio paziente compromesso non risale alle identità).
-    È una copia in sola lettura, non un oggetto ORM: dopo un commit SQLAlchemy ricaricherebbe
-    l'oggetto con tutte le colonne, comprese quelle negate al ruolo.
+    Patient profile for the patient service: without name and email, columns its database
+    role cannot read (a compromised patient service cannot trace back identities).
+    It is a read-only copy, not an ORM object: after a commit SQLAlchemy would reload
+    the object with every column, including those denied to the role.
     """
 
     id: int
@@ -138,9 +138,9 @@ def get_meals_since(db: Session, patient_id: int, cutoff: datetime) -> Sequence[
 
 def get_carb_meals_since(db: Session, patient_id: int, cutoff: datetime) -> Sequence[Tuple[float, datetime]]:
     """
-    (carbs_g, declared_at) dei pasti con carboidrati dichiarati da `cutoff`: servono solo al
-    profilo di assorbimento, quindi niente oggetti ORM e niente pasti da 0 g, che non
-    contribuiscono.
+    (carbs_g, declared_at) of the meals with carbohydrates declared since `cutoff`: they only serve
+    the absorption profile, so no ORM objects and no 0 g meals, which do not
+    contribute.
     """
     return db.execute(
         select(MealPrediction.carbs_g, MealPrediction.declared_at).where(
@@ -171,7 +171,7 @@ def list_patients_for_doctor(db: Session, doctor_id: int) -> Sequence[Patient]:
 
 
 def get_latest_cgm_readings_for_patients(db: Session, patient_ids: Sequence[int]) -> Dict[int, CgmReading]:
-    """Ultima lettura CGM di più pazienti in una sola query (max recorded_at per paziente)."""
+    """Latest CGM reading of several patients in a single query (max recorded_at per patient)."""
     ids = list(patient_ids)
     if not ids:
         return {}
@@ -191,7 +191,7 @@ def get_latest_cgm_readings_for_patients(db: Session, patient_ids: Sequence[int]
 
 
 def get_latest_meals_for_patients(db: Session, patient_ids: Sequence[int]) -> Dict[int, MealPrediction]:
-    """Ultimo pasto di più pazienti in una sola query (max declared_at per paziente)."""
+    """Latest meal of several patients in a single query (max declared_at per patient)."""
     ids = list(patient_ids)
     if not ids:
         return {}
@@ -211,7 +211,7 @@ def get_latest_meals_for_patients(db: Session, patient_ids: Sequence[int]) -> Di
 
 
 def count_flags_by_patient(db: Session, patient_ids: Sequence[int]) -> Dict[int, int]:
-    """Flag non ancora visti dal medico, per paziente, in una sola query (RF09)."""
+    """Flags not yet seen by the doctor, per patient, in a single query (RF09)."""
     ids = list(patient_ids)
     if not ids:
         return {}
@@ -228,7 +228,7 @@ def count_flags_by_patient(db: Session, patient_ids: Sequence[int]) -> Dict[int,
 
 
 def list_pending_flags(db: Session, patient_id: int) -> Sequence[MealPrediction]:
-    """Pasti con flag non ancora visto dal medico, dal più recente."""
+    """Meals with a flag not yet seen by the doctor, most recent first."""
     return db.execute(
         select(MealPrediction)
         .where(
@@ -244,8 +244,8 @@ def mark_flags_reviewed(
     db: Session, patient_id: int, when: datetime, meal_ids: Optional[Sequence[int]] = None
 ) -> int:
     """
-    Segna come visti i flag in attesa del paziente (tutti, o solo `meal_ids`).
-    Il filtro su patient_id impedisce di toccare pasti di altri pazienti.
+    Mark the patient's pending flags as seen (all of them, or only `meal_ids`).
+    The filter on patient_id prevents touching meals of other patients.
     """
     stmt = (
         update(MealPrediction)
@@ -270,7 +270,7 @@ def list_interventions_for_patient(db: Session, patient_id: int) -> Sequence[Int
 
 
 def get_patient_ref_by_code(db: Session, patient_code: str) -> Optional[PatientRef]:
-    """Lookup del worker: legge solo le colonne concesse a saas_worker."""
+    """Worker lookup: reads only the columns granted to saas_worker."""
     row = db.execute(
         select(Patient.id, Patient.patient_code).where(Patient.patient_code == patient_code)
     ).first()
@@ -278,7 +278,7 @@ def get_patient_ref_by_code(db: Session, patient_code: str) -> Optional[PatientR
 
 
 def patient_consent_active(db: Session, patient_id: int) -> bool:
-    """Worker: il campione si salva solo se il consenso è registrato e non revocato."""
+    """Worker: the sample is stored only if consent is recorded and not withdrawn."""
     row = db.execute(
         select(Patient.consent_given_at, Patient.consent_withdrawn_at).where(Patient.id == patient_id)
     ).first()
@@ -286,7 +286,7 @@ def patient_consent_active(db: Session, patient_id: int) -> bool:
 
 
 def get_active_device_by_key_hash(db: Session, key_hash: str) -> Optional[DeviceRef]:
-    """Lookup dell'ingest: legge solo le colonne concesse a saas_ingest su devices e patients."""
+    """Ingest lookup: reads only the columns granted to saas_ingest on devices and patients."""
     row = db.execute(
         select(Device.id, Patient.id.label("patient_id"), Patient.patient_code)
         .join(Patient, Patient.id == Device.patient_id)
@@ -304,7 +304,7 @@ def get_device_by_patient_id(db: Session, patient_id: int) -> Optional[Device]:
 
 
 def set_device_key_hash(db: Session, device: Device, key_hash: str) -> None:
-    """Ruota la chiave di un dispositivo esistente (device_cli create)."""
+    """Rotate the key of an existing device (device_cli create)."""
     device.key_hash = key_hash
     device.revoked_at = None
 
@@ -323,10 +323,10 @@ def insert_cgm_reading(
     cho_rate: float,
 ) -> bool:
     """
-    INSERT immutabile: ON CONFLICT DO NOTHING.
-    Le ritrasmissioni restano idipotenti (same key = no-op), ma i dati
-    già scritti non possono essere sovrascritti.
-    Ritorna True se inserita, False se già esistente (conflitto).
+    Immutable INSERT: ON CONFLICT DO NOTHING.
+    Retransmissions stay idempotent (same key = no-op), but data
+    already written cannot be overwritten.
+    Returns True if inserted, False if it already exists (conflict).
     """
     dialect = db.get_bind().dialect.name
     inserter = pg_insert if dialect == "postgresql" else sqlite_insert
@@ -355,21 +355,21 @@ def backfill_meal_ground_truth(
     glucose_mmol: float,
 ) -> int:
     """
-    Verità a terra (P9): dopo il salvataggio di una lettura CGM assegna la glicemia
-    misurata ai pasti dichiarati il cui istante target (declared_at + 30 min) coincide
-    con la lettura entro mezzo passo CGM (griglia a 5 min => scarto massimo 2.5 min,
-    comunque entro i +-5 min richiesti) e che non hanno ancora actual_glucose_30m_mmol.
+    Ground truth (P9): after a CGM reading is stored, assign the measured glucose
+    to the declared meals whose target instant (declared_at + 30 min) matches
+    the reading within half a CGM step (5-min grid => maximum gap 2.5 min,
+    within the required +-5 min anyway) and that have no actual_glucose_30m_mmol yet.
 
-    I pasti senza dati del sensore (NO_RECENT_DATA) non hanno una previsione reale e
-    restano esclusi. Ritorna il numero di pasti aggiornati.
+    Meals without sensor data (NO_RECENT_DATA) have no real forecast and
+    stay excluded. Returns the number of updated meals.
     """
     if reading_time.tzinfo is None:
         reading_time = reading_time.replace(tzinfo=timezone.utc)
     tolerance = timedelta(minutes=saas_settings.CGM_STEP_MINUTES / 2.0)
     window_lo = reading_time - timedelta(minutes=30) - tolerance
     window_hi = reading_time - timedelta(minutes=30) + tolerance
-    # Solo le colonne concesse a saas_worker su meals_predictions: niente carboidrati,
-    # previsioni o messaggi clinici, che al worker non servono.
+    # Only the columns granted to saas_worker on meals_predictions: no carbohydrates,
+    # forecasts or clinical messages, which the worker does not need.
     candidates = db.execute(
         select(MealPrediction.id, MealPrediction.declared_at).where(
             MealPrediction.patient_id == patient_id,
@@ -399,9 +399,9 @@ MANAGER_VIEWS = ("v_manager_overview", "v_manager_risk_distribution", "v_manager
 
 def refresh_manager_views(db: Session) -> None:
     """
-    Rigenera le viste aggregate del manager. Su PostgreSQL le esegue il proprietario (seed)
-    o il job di aggregazione, che ha solo il privilegio MAINTAIN; CONCURRENTLY non blocca le
-    letture del manager. Su SQLite (test) le viste sono normali e sempre aggiornate.
+    Refresh the manager's aggregate views. On PostgreSQL they are refreshed by the owner (seed)
+    or by the aggregation job, which has only the MAINTAIN privilege; CONCURRENTLY does not block
+    the manager's reads. On SQLite (tests) the views are plain and always up to date.
     """
     if db.get_bind().dialect.name != "postgresql":
         return

@@ -1,8 +1,8 @@
-"""Refresh token monouso per le sessioni (15 minuti di accesso, sessione al massimo 8 ore).
+"""Single-use refresh tokens for the sessions (15 minutes of access, session at most 8 hours).
 
-Ogni riga è un refresh token, conservato solo come hash SHA-256. Tutti i token della stessa
-sessione condividono `session_id` e la scadenza assoluta della sessione. Un token già usato
-che viene ripresentato è stato copiato: l'IAM chiude l'intera sessione.
+Each row is a refresh token, stored only as a SHA-256 hash. All tokens of the same
+session share `session_id` and the absolute expiry of the session. An already used token
+that is presented again has been copied: the IAM closes the whole session.
 """
 from typing import Sequence, Union
 
@@ -37,12 +37,12 @@ def upgrade() -> None:
         return
     op.execute(sa.text("REVOKE ALL ON refresh_tokens FROM PUBLIC;"))
     for role_name, statements in (
-        # Solo lo IAM gestisce le sessioni.
+        # Only the IAM manages sessions.
         ("saas_iam", [
             "GRANT SELECT, INSERT, UPDATE, DELETE ON refresh_tokens TO saas_iam;",
             "GRANT USAGE, SELECT ON SEQUENCE refresh_tokens_id_seq TO saas_iam;",
         ]),
-        # Il worker toglie le sessioni scadute, come già fa con i token revocati.
+        # The worker removes expired sessions, as it does with revoked tokens.
         ("saas_worker", ["GRANT SELECT (id, expires_at), DELETE ON refresh_tokens TO saas_worker;"]),
     ):
         if bind.execute(sa.text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": role_name}).first():

@@ -1,6 +1,6 @@
 """
 FILE: saas_app/routers/doctor.py
-RUOLO: Router HTTP sottile per il Servizio Diabetologo.
+PURPOSE: Thin HTTP router for the Diabetologist Service.
 """
 
 from typing import List, Literal
@@ -74,7 +74,7 @@ def record_consent_withdrawal(
     current_user: Principal = Depends(require_roles("doctor")),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Registra la revoca del consenso: i dati del paziente vengono cancellati entro un giorno."""
+    """Record the consent withdrawal: the patient's data is deleted within one day."""
     return doctor_service.withdraw_consent(db, current_user, patient_id, request)
 
 
@@ -97,5 +97,5 @@ def review_patient_flags(
     current_user: Principal = Depends(require_roles("doctor")),
     db: Session = Depends(get_db),
 ) -> ReviewFlagsResponse:
-    """Segna come visti i flag del paziente (tutti quelli in attesa, oppure `meal_ids`)."""
+    """Mark the patient's flags as seen (all pending ones, or `meal_ids`)."""
     return doctor_service.review_flags(db, current_user, patient_id, payload, request)

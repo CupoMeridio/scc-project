@@ -1,4 +1,4 @@
-"""Interfaccia FastAPI del Model Repository."""
+"""FastAPI interface of the Model Repository."""
 
 import base64
 import json
@@ -41,9 +41,9 @@ logger = logging.getLogger("saas-model-repo")
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     if config.SAAS_ENV != "test" and len(config.MODEL_REPO_UPLOAD_TOKEN) < 32:
-        raise RuntimeError("[FAIL-CLOSED] config.MODEL_REPO_UPLOAD_TOKEN mancante o inferiore a 32 caratteri.")
+        raise RuntimeError("[FAIL-CLOSED] config.MODEL_REPO_UPLOAD_TOKEN missing or shorter than 32 characters.")
     if config.SAAS_ENV != "test" and "BEGIN PUBLIC KEY" not in _signing_key():
-        raise RuntimeError("[FAIL-CLOSED] config.MODEL_SIGNING_PUBLIC_KEY_PEM mancante: firme dei modelli non verificabili.")
+        raise RuntimeError("[FAIL-CLOSED] config.MODEL_SIGNING_PUBLIC_KEY_PEM missing: model signatures cannot be verified.")
     bootstrap_repository()
     yield
 
@@ -70,7 +70,7 @@ def ready() -> dict:
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Repository non pronto: {exc}",
+            detail=f"Repository not ready: {exc}",
         ) from exc
     return {
         "status": "ready",
@@ -84,7 +84,7 @@ def _manifest_for(model_dir: Path) -> dict:
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Artefatti del repository non validi: {exc}",
+            detail=f"Invalid repository artifacts: {exc}",
         ) from exc
     files: List[str] = [f for f in ("model_metadata.json", "model.onnx", "model.onnx.data") if (model_dir / f).is_file()]
     versions = stored_versions()
@@ -92,8 +92,8 @@ def _manifest_for(model_dir: Path) -> dict:
         "model_version": meta.get("model_version", "unknown"),
         "artifacts_integrity": meta.get("artifacts_integrity", {}),
         "files": files,
-        # Versione più alta mai conservata: il retraining numera il Challenger a partire da
-        # questa, così dopo un rollback non riusa il numero di una versione già pubblicata.
+        # Highest version ever kept: retraining numbers the Challenger from this one,
+        # so after a rollback it does not reuse the number of an already published version.
         "latest_version": max(versions, key=version_key) if versions else None,
     }
 
@@ -102,18 +102,18 @@ def _resolve_version_dir(version: str) -> Path:
     try:
         model_dir = _version_dir(version)
     except RepositoryError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Versione non trovata.") from exc
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found.") from exc
     if not model_dir.is_dir():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Versione non trovata.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found.")
     return model_dir
 
 
 def _artifact_response(model_dir: Path, filename: str) -> FileResponse:
     if filename not in config.ALLOWED_FILES:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artefatto non trovato.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found.")
     target = model_dir / filename
     if not target.is_file():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artefatto non presente.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not present.")
     media_type = "application/json" if filename.endswith(".json") else "application/octet-stream"
     return FileResponse(path=str(target), media_type=media_type, filename=filename)
 
@@ -148,13 +148,13 @@ def get_version_manifest(version: str) -> dict:
 
 @app.get("/models/versions/{version}/{filename}")
 def download_version_artifact(version: str, filename: str):
-    # I pod scaricano per versione esplicita: un rollback o una pubblicazione a metà
-    # download non può mescolare file di versioni diverse.
+    # Pods download by explicit version: a rollback or a publication in the middle of a
+    # download cannot mix files of different versions.
     return _artifact_response(_resolve_version_dir(version), filename)
 
 
 class QualityReport(BaseModel):
-    """Report del controllo settimanale del Champion (solo metriche, nessun dato sanitario)."""
+    """Report of the weekly Champion check (metrics only, no health data)."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -176,7 +176,7 @@ def save_report(report: QualityReport) -> str:
         for old in sorted(reports.glob("*.json"))[:-config.MAX_REPORTS]:
             old.unlink(missing_ok=True)
     if report.status == "alert":
-        logger.warning("[QUALITÀ CHAMPION] Alert per la versione %s: %s",
+        logger.warning("[CHAMPION QUALITY] Alert for version %s: %s",
                        report.champion_version, "; ".join(report.reasons))
     return name
 
@@ -187,25 +187,25 @@ def latest_reports(limit: int = 1) -> List[dict]:
 
 
 def _require_upload_token(x_repo_token: Optional[str]) -> None:
-    """Solo il trainer scrive nel repository (versioni e report), con il token di upload."""
+    """Only the trainer writes to the repository (versions and reports), with the upload token."""
     expected_token = config.MODEL_REPO_UPLOAD_TOKEN or os.getenv("MODEL_REPO_UPLOAD_TOKEN", "")
     if not expected_token or not x_repo_token or not secrets.compare_digest(x_repo_token, expected_token):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token upload non valido.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid upload token.")
 
 
 @app.put("/reports")
 def put_report(report: QualityReport, x_repo_token: Optional[str] = Header(default=None)) -> dict:
-    """Il trainer salva il report del giro (stesso token della pubblicazione)."""
+    """The trainer stores the run report (same token as for publishing)."""
     _require_upload_token(x_repo_token)
     return {"status": "stored", "report": save_report(report)}
 
 
 @app.get("/reports/latest")
 def get_latest_report() -> dict:
-    """Stato dell'ultimo controllo di qualità, letto dall'SLA monitor."""
+    """Status of the latest quality check, read by the SLA monitor."""
     found = latest_reports(1)
     if not found:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nessun report disponibile.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No report available.")
     return found[0]
 
 
@@ -238,7 +238,7 @@ def publish_model(
         (staging / "model.onnx").write_bytes(onnx_bytes)
         if data_bytes is not None:
             (staging / "model.onnx.data").write_bytes(data_bytes)
-        # Hash e firma si verificano una volta sola, sui file scritti (publish_from_dir).
+        # Hashes and signature are verified once, on the written files (publish_from_dir).
         version, outcome = publish_from_dir(staging)
     except ModelIntegrityError as exc:
         shutil.rmtree(staging, ignore_errors=True)

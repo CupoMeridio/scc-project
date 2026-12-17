@@ -4,14 +4,14 @@ from logging.config import fileConfig
 
 from alembic import context
 
-import saas_app.models  # noqa: F401  -- registra tutti i modelli su Base.metadata
+import saas_app.models  # noqa: F401  -- registers every model on Base.metadata
 from saas_app.config import saas_settings
 from saas_app.db import Base, build_engine
 
 config = context.config
 
 if config.config_file_name is not None:
-    # disable_existing_loggers=False: non silenziare i logger dell'applicazione (es. seed_cli / seed)
+    # disable_existing_loggers=False: keeps the application loggers (e.g. seed_cli / seed) active
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata

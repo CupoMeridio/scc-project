@@ -1,6 +1,6 @@
 """
 FILE: saas_app/main.py
-RUOLO: Applicazione FastAPI SaaS con validazione fail-fast dei segreti e header OWASP/CSP/HSTS.
+PURPOSE: SaaS FastAPI application with fail-fast secret validation and OWASP/CSP/HSTS headers.
 """
 
 import logging
@@ -31,7 +31,7 @@ logger = logging.getLogger("saas-api")
 _ROUTERS_BY_MODE = {
     "all": (auth.router, patient.router, doctor.router, manager.router, ingestion.router),
     "iam": (auth.router,),
-    # Servizio paziente e servizio medico: stessa immagine, Deployment e ruoli del database separati.
+    # Patient service and doctor service: same image, separate Deployments and database roles.
     "patient": (patient.router,),
     "doctor": (doctor.router,),
     "manager": (manager.router,),
@@ -39,21 +39,21 @@ _ROUTERS_BY_MODE = {
 }
 
 
-# Ogni quanto l'IAM controlla che l'identity store abbia ancora il marcatore delle revoche.
+# How often the IAM checks that the identity store still holds the revocation marker.
 REVOCATION_WATCH_SECONDS = 5
 
 
 def _reload_revocations_if_needed() -> None:
-    """Identity store vuoto (avvio o riavvio di Redis): l'IAM riprende le revoche da PostgreSQL."""
+    """Empty identity store (Redis start or restart): the IAM reloads the revocations from PostgreSQL."""
     try:
         if revocations_loaded():
             return
         with SessionLocal() as db:
             count = reload_revocations_into_identity_store(db)
-        logger.info("[✓] Revoche ancora valide ricaricate nell'identity store: %d.", count)
+        logger.info("[✓] Still-valid revocations reloaded into the identity store: %d.", count)
     except Exception as exc:
-        # Senza marcatore i servizi rifiutano le sessioni: si riprova al giro successivo.
-        logger.error("Ricaricamento delle revoche nell'identity store fallito: %s", exc)
+        # Without the marker the services refuse sessions: it retries on the next round.
+        logger.error("Reloading the revocations into the identity store failed: %s", exc)
 
 
 def _watch_revocations(stop: threading.Event) -> None:
@@ -62,17 +62,17 @@ def _watch_revocations(stop: threading.Event) -> None:
 
 
 def create_app(service_mode: str | None = None) -> FastAPI:
-    """Costruisce l'app FastAPI abilitando solo i router della zona applicativa scelta."""
+    """Build the FastAPI app enabling only the routers of the chosen application zone."""
     active_mode = (service_mode or saas_settings.SERVICE_MODE or "all").strip().lower()
     if active_mode not in _ROUTERS_BY_MODE:
-        raise ValueError(f"SERVICE_MODE non valido: {active_mode}")
+        raise ValueError(f"Invalid SERVICE_MODE: {active_mode}")
 
     @asynccontextmanager
     async def _mode_lifespan(application: FastAPI):
         require_jwt = active_mode != "ingest"
         saas_settings.validate_security_secrets(require_jwt=require_jwt)
         logger.info(
-            "[✓] Backend SaaS avviato (SAAS_ENV=%s, SERVICE_MODE=%s).",
+            "[✓] SaaS backend started (SAAS_ENV=%s, SERVICE_MODE=%s).",
             saas_settings.SAAS_ENV,
             active_mode,
         )
@@ -87,12 +87,12 @@ def create_app(service_mode: str | None = None) -> FastAPI:
         close_iam_client()
         close_sync_redis()
         reset_revocation_redis()
-        logger.info("Chiusura Backend SaaS completata.")
+        logger.info("SaaS backend shutdown complete.")
 
     application = FastAPI(
         title=saas_settings.PROJECT_NAME,
         version=saas_settings.VERSION,
-        description="Backend SaaS RBAC (IAM, Paziente, Diabetologo, Center Manager, CGM Ingestion).",
+        description="RBAC SaaS backend (IAM, Patient, Diabetologist, Center Manager, CGM Ingestion).",
         docs_url=None if saas_settings.SAAS_ENV == "production" else "/api/docs",
         redoc_url=None if saas_settings.SAAS_ENV == "production" else "/api/redoc",
         openapi_url=None if saas_settings.SAAS_ENV == "production" else "/api/openapi.json",

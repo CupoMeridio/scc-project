@@ -1,8 +1,8 @@
-"""IAM della SaaS: cookie HttpOnly, JWT EdDSA con revoca su Redis, rate limit, TOTP, RBAC, audit.
+"""SaaS IAM: HttpOnly cookies, EdDSA JWT with revocation on Redis, rate limiting, TOTP, RBAC, audit.
 
-Il package espone qui i nomi usati dal resto del codice; ogni sottomodulo ha una sola responsabilità:
-passwords, ratelimit, revocation, totp, tokens, sessions, principal (verifica e RBAC), audit.
-Per sostituire una funzione nei test va patchato il sottomodulo che la usa, non il package.
+The package exposes here the names used by the rest of the code; each submodule has a single responsibility:
+passwords, ratelimit, revocation, totp, tokens, sessions, principal (verification and RBAC), audit.
+To replace a function in tests, patch the submodule that uses it, not the package.
 """
 
 from saas_app.auth.audit import (

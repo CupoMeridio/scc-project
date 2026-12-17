@@ -1,6 +1,6 @@
 """
 FILE: saas_app/queue_client.py
-RUOLO: Client Redis per la coda asincrona CGM (DMZ Queue -> Ingestion Worker).
+PURPOSE: Redis client for the asynchronous CGM queue (DMZ Queue -> Ingestion Worker).
 """
 
 import json
@@ -15,8 +15,8 @@ logger = logging.getLogger("saas-api.queue")
 
 _sync_redis: Optional[redis.Redis] = None
 
-# La coda usa un envelope con contatore tentativi: il messaggio resta in una
-# lista "in-flight" finché il worker non fa ack, così un crash non lo perde.
+# The queue uses an envelope with an attempt counter: the message stays in an
+# "in-flight" list until the worker acks it, so a crash does not lose it.
 INFLIGHT_QUEUE_NAME = f"{saas_settings.REDIS_QUEUE_NAME}:inflight"
 DLQ_QUEUE_NAME = f"{saas_settings.REDIS_QUEUE_NAME}:dlq"
 MAX_PROCESS_ATTEMPTS = 3
@@ -29,10 +29,10 @@ def encode_event(event: Event, attempt: int = 0) -> str:
 
 
 def decode_envelope(raw: str) -> Tuple[Event, int]:
-    """Decodifica l'envelope {"attempt": n, "event": ...} usato dalla coda."""
+    """Decode the {"attempt": n, "event": ...} envelope used by the queue."""
     obj = json.loads(raw)
     if not isinstance(obj, dict) or "event" not in obj:
-        raise ValueError("Envelope di coda non valido.")
+        raise ValueError("Invalid queue envelope.")
     try:
         attempt = int(obj.get("attempt", 0))
     except (TypeError, ValueError):
@@ -55,7 +55,7 @@ def _redis_conn_kwargs(connect_timeout: float, socket_timeout: float) -> dict:
 
 
 def get_sync_redis() -> Optional[redis.Redis]:
-    """Client condiviso per l'API: usato da endpoint `def`, quindi in thread pool."""
+    """Shared client for the API: used by `def` endpoints, hence in the thread pool."""
     global _sync_redis
     if not saas_settings.REDIS_URL:
         return None
@@ -77,13 +77,13 @@ def close_sync_redis() -> None:
 def enqueue_cgm_sample(event: Dict[str, Any]) -> None:
     client = get_sync_redis()
     if client is None:
-        raise RuntimeError("REDIS_URL non configurato.")
+        raise RuntimeError("REDIS_URL not configured.")
     client.rpush(saas_settings.REDIS_QUEUE_NAME, encode_event(event))
 
 
 def build_sync_redis() -> redis.Redis:
     if not saas_settings.REDIS_URL:
-        raise RuntimeError("REDIS_URL obbligatorio per l'Ingestion Worker.")
+        raise RuntimeError("REDIS_URL is mandatory for the Ingestion Worker.")
     return redis.from_url(
         saas_settings.REDIS_URL,
         **_redis_conn_kwargs(3.0, 8.0),
@@ -91,22 +91,22 @@ def build_sync_redis() -> redis.Redis:
 
 
 def claim_for_processing(client: redis.Redis, timeout: int = 5) -> Optional[str]:
-    """Sposta atomicamente un evento dalla coda principale a quella in-flight."""
+    """Atomically move an event from the main queue to the in-flight one."""
     return client.brpoplpush(
         saas_settings.REDIS_QUEUE_NAME, INFLIGHT_QUEUE_NAME, timeout
     )
 
 
 def ack_processed(client: redis.Redis, raw_payload: str) -> None:
-    """Conferma il messaggio: lo rimuove dalla lista in-flight."""
+    """Acknowledge the message: removes it from the in-flight list."""
     client.lrem(INFLIGHT_QUEUE_NAME, 1, raw_payload)
 
 
 def requeue_failed(client: redis.Redis, raw_payload: str) -> bool:
     """
-    Rimuove il messaggio dalla lista in-flight e lo riporta in coda con un
-    tentativo in più. Dopo MAX_PROCESS_ATTEMPTS lo sposta nella DLQ.
-    Ritorna True se il messaggio torna in coda, False se finisce nella DLQ.
+    Remove the message from the in-flight list and put it back in the queue with one
+    more attempt. After MAX_PROCESS_ATTEMPTS it moves it to the DLQ.
+    Returns True if the message goes back to the queue, False if it ends up in the DLQ.
     """
     event, attempt = decode_envelope(raw_payload)
     next_attempt = attempt + 1
@@ -122,8 +122,8 @@ def requeue_failed(client: redis.Redis, raw_payload: str) -> bool:
 
 def recover_inflight(client: redis.Redis) -> int:
     """
-    Recupera all'avvio i messaggi rimasti in-flight dopo un crash dei worker.
-    Il ripristino è idempotente lato DB grazie all'upsert atomico.
+    Recover at startup the messages left in-flight after a worker crash.
+    The recovery is idempotent on the DB side thanks to the atomic upsert.
     """
     pending = client.lrange(INFLIGHT_QUEUE_NAME, 0, -1)
     for raw in pending:
@@ -132,5 +132,5 @@ def recover_inflight(client: redis.Redis) -> int:
         pipe.rpush(saas_settings.REDIS_QUEUE_NAME, raw)
         pipe.execute()
     if pending:
-        logger.warning("[✓] Recuperati %d eventi in-flight da un precedente crash.", len(pending))
+        logger.warning("[✓] Recovered %d in-flight events from an earlier crash.", len(pending))
     return len(pending)

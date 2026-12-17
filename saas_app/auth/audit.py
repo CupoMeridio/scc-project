@@ -1,4 +1,4 @@
-"""Audit log degli accessi ai dati clinici, scritto nella transazione della richiesta."""
+"""Audit log of accesses to clinical data, written in the request transaction."""
 
 from typing import Optional
 
@@ -10,7 +10,7 @@ from saas_app.models import AuditLog
 
 
 def request_id_of(request: Request) -> str:
-    """Id della richiesta assegnato dal middleware, riportato nell'audit log."""
+    """Request id assigned by the middleware, reported in the audit log."""
     return getattr(request.state, "request_id", "unknown")
 
 
@@ -21,7 +21,7 @@ def add_audit_event(
     request_id: str,
     target_patient_id: Optional[int] = None,
 ) -> None:
-    """Aggiunge AuditLog nella transazione attiva senza commit separati."""
+    """Add an AuditLog to the active transaction without separate commits."""
     db.add(
         AuditLog(
             actor_user_id=user.id,

@@ -1,6 +1,6 @@
 """
 FILE: saas_app/services/manager_service.py
-RUOLO: Logica di dominio del Center Manager — statistiche aggregate via viste SQL (zero PII) e SLA Monitor.
+PURPOSE: Center Manager domain logic — aggregate statistics through SQL views (zero PII) and SLA Monitor.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -25,14 +25,14 @@ _METRICS_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ml-met
 
 
 def _as_datetime(value) -> Optional[datetime]:
-    """generated_at arriva come datetime da PostgreSQL e come testo da SQLite."""
+    """generated_at comes as a datetime from PostgreSQL and as text from SQLite."""
     if value is None or isinstance(value, datetime):
         return value
     return datetime.fromisoformat(str(value)).replace(tzinfo=timezone.utc)
 
 
 def _stats_from_views(db: Session) -> dict:
-    """Legge esclusivamente dalle viste aggregate (percorso unico in test e produzione, V5)."""
+    """Read only from the aggregate views (single path in tests and production, V5)."""
     ov = db.execute(
         text(
             "SELECT total_patients, total_doctors, total_meals_predictions, "
@@ -43,7 +43,7 @@ def _stats_from_views(db: Session) -> dict:
     ).mappings().one()
 
     total_patients = int(ov["total_patients"] or 0)
-    # Con meno di 5 pazienti le viste non danno i valori: si mostra 0 e lo si segnala.
+    # With fewer than 5 patients the views give no values: 0 is shown and flagged.
     suppressed = ov["total_meals_predictions"] is None
     meals_30 = int(ov["meals_last_30_days"] or 0)
     avg_mae = ov["avg_prediction_mae_mmol"]
@@ -69,7 +69,7 @@ def _stats_from_views(db: Session) -> dict:
         row = by_week.get(w_idx, {})
         weekly.append(
             WeeklyInterventionsPoint(
-                week_label=f"Sett -{w_idx}" if w_idx > 0 else "Corrente",
+                week_label=f"Week -{w_idx}" if w_idx > 0 else "Current",
                 total_interventions=int(row.get("total_interventions", 0) or 0),
                 model_error_count=int(row.get("model_error_count", 0) or 0),
                 patient_behavior_count=int(row.get("patient_behavior_count", 0) or 0),
@@ -105,7 +105,7 @@ def _percentile(values: List[float], q: float) -> Optional[float]:
 
 
 def _sla_monitor_summary(db: Session) -> SlaMonitorSummary:
-    """Riepilogo delle misure dell'SLA monitor (solo esiti e tempi, nessun dato sanitario)."""
+    """Summary of the SLA monitor measures (outcomes and times only, no health data)."""
     since = datetime.now(timezone.utc) - timedelta(hours=SLA_WINDOW_HOURS)
     rows = db.execute(
         select(SlaMeasure.kind, SlaMeasure.ok, SlaMeasure.latency_ms, SlaMeasure.detail, SlaMeasure.measured_at)

@@ -1,9 +1,9 @@
 """
 FILE: saas_app/aggregate.py
-RUOLO: Job di aggregazione (CronJob ogni 15 minuti): rigenera le viste aggregate del manager.
+PURPOSE: Aggregation job (CronJob every 15 minutes): refreshes the manager's aggregate views.
 
-Gira con il ruolo saas_aggregator, che ha solo il privilegio MAINTAIN sulle viste: le
-aggiorna senza leggerle e senza accedere alle tabelle operative.
+It runs with the saas_aggregator role, which has only the MAINTAIN privilege on the views: it
+refreshes them without reading them and without accessing the operational tables.
 """
 
 import logging
@@ -24,9 +24,9 @@ def main() -> int:
             repo.refresh_manager_views(db)
             db.commit()
     except Exception as exc:
-        logger.error("Rigenerazione delle viste aggregate fallita: %s", exc)
+        logger.error("Refreshing the aggregate views failed: %s", exc)
         return 1
-    logger.info("[✓] Viste aggregate del manager rigenerate (%s).", ", ".join(repo.MANAGER_VIEWS))
+    logger.info("[✓] Manager aggregate views refreshed (%s).", ", ".join(repo.MANAGER_VIEWS))
     return 0
 
 

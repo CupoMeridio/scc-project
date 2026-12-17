@@ -1,6 +1,6 @@
 """
 FILE: saas_app/db.py
-RUOLO: Gestione della connessione SQLAlchemy (PostgreSQL in Kubernetes / SQLite per test).
+PURPOSE: SQLAlchemy connection handling (PostgreSQL in Kubernetes / SQLite for tests).
 """
 
 from typing import Generator
@@ -17,7 +17,7 @@ class Base(DeclarativeBase):
 
 
 def build_engine(database_url: str):
-    """Crea l'engine SQLAlchemy configurando correttamente SQLite vs PostgreSQL."""
+    """Create the SQLAlchemy engine with the right settings for SQLite or PostgreSQL."""
     if database_url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
         if database_url in ("sqlite://", "sqlite:///:memory:"):
@@ -42,7 +42,7 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
 def get_db() -> Generator[Session, None, None]:
-    """Dependency FastAPI per fornire una sessione transazionale per richiesta."""
+    """FastAPI dependency providing one transactional session per request."""
     db = SessionLocal()
     try:
         yield db

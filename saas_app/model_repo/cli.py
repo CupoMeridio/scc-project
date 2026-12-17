@@ -1,4 +1,4 @@
-"""CLI amministrativa del Model Repository."""
+"""Administrative CLI of the Model Repository."""
 
 import argparse
 import json
@@ -19,33 +19,33 @@ from .storage import (
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Model Repository: versioni, promozione e rollback.")
+    parser = argparse.ArgumentParser(description="Model Repository: versions, promotion and rollback.")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("versions", help="Elenca le versioni conservate e quella attiva.")
-    sub.add_parser("history", help="Mostra il registro di pubblicazioni, promozioni e rollback.")
-    rp = sub.add_parser("reports", help="Mostra gli ultimi report di qualità del Champion.")
-    rp.add_argument("--last", type=int, default=5, help="Quanti report mostrare (default 5).")
-    pr = sub.add_parser("promote", help="Mette in servizio una versione pubblicata.")
+    sub.add_parser("versions", help="List the stored versions and the active one.")
+    sub.add_parser("history", help="Show the log of publications, promotions and rollbacks.")
+    rp = sub.add_parser("reports", help="Show the latest Champion quality reports.")
+    rp.add_argument("--last", type=int, default=5, help="How many reports to show (default 5).")
+    pr = sub.add_parser("promote", help="Put a published version in service.")
     pr.add_argument("--to", dest="to_version", default=None,
-                    help="Versione da mettere in servizio (default: la più recente).")
+                    help="Version to put in service (default: the most recent).")
     pr.add_argument("--force", action="store_true",
-                    help="Promuove anche una versione che non ha superato il gate (richiede --reason).")
-    pr.add_argument("--reason", default=None, help="Motivazione della promozione forzata (resta nel registro).")
-    sv = sub.add_parser("show", help="Mostra metriche ed esito del gate di una versione.")
-    sv.add_argument("version", nargs="?", default=None, help="Versione (default: la più recente).")
-    rb = sub.add_parser("rollback", help="Riattiva una versione precedente.")
+                    help="Also promote a version that did not pass the gate (requires --reason).")
+    pr.add_argument("--reason", default=None, help="Reason for the forced promotion (kept in the log).")
+    sv = sub.add_parser("show", help="Show metrics and gate outcome of a version.")
+    sv.add_argument("version", nargs="?", default=None, help="Version (default: the most recent).")
+    rb = sub.add_parser("rollback", help="Reactivate an earlier version.")
     rb.add_argument("--to", dest="to_version", default=None,
-                    help="Versione da riattivare (default: quella attiva prima dell'attuale).")
+                    help="Version to reactivate (default: the one active before the current one).")
     return parser
 
 
 def _print_versions() -> int:
-    print("* in servizio   ? in attesa di promozione")
+    print("* in service   ? awaiting promotion")
     for v in list_versions():
         mark = "*" if v["active"] else ("?" if v["pending"] else " ")
-        signed = "firmata" if v["signed"] else "NON firmata"
-        gate = {"passed": "gate superato", "failed": "gate NON superato", "none": "-"}[str(v["gate"])]
-        print(f"{mark} {v['model_version']:<20} {signed:<12} {gate:<18} creata {v['created_at']}  sha256 {v['model_sha256']}")
+        signed = "signed" if v["signed"] else "NOT signed"
+        gate = {"passed": "gate passed", "failed": "gate NOT passed", "none": "-"}[str(v["gate"])]
+        print(f"{mark} {v['model_version']:<20} {signed:<12} {gate:<18} created {v['created_at']}  sha256 {v['model_sha256']}")
     return 0
 
 
@@ -67,7 +67,7 @@ def _show_version(version: Optional[str]) -> int:
     try:
         meta = json.loads((_version_dir(str(version)) / "model_metadata.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, RepositoryError):
-        print(f"[ERRORE] Versione {version} non presente.", file=sys.stderr)
+        print(f"[ERROR] Version {version} not present.", file=sys.stderr)
         return 1
     print(json.dumps({
         "model_version": meta.get("model_version"),
@@ -86,17 +86,17 @@ def _change_version(command: str, to_version: Optional[str], force: bool, reason
         else:
             previous, current = rollback(to_version)
     except RepositoryError as exc:
-        print(f"[ERRORE] {exc}", file=sys.stderr)
+        print(f"[ERROR] {exc}", file=sys.stderr)
         return 1
-    label = "Promozione eseguita" if command == "promote" else "Rollback eseguito"
-    print(f"[✓] {label}: {previous} -> {current}. Riavviare i pod di predizione per caricarla.")
+    label = "Promotion done" if command == "promote" else "Rollback done"
+    print(f"[✓] {label}: {previous} -> {current}. Restart the prediction pods to load it.")
     return 0
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     """
-    CLI dell'amministratore: `python -m saas_app.model_repo versions|history|show [X]|rollback [--to X]`
-    e `promote [--to X] [--force --reason "..."]`.
+    Administrator CLI: `python -m saas_app.model_repo versions|history|show [X]|rollback [--to X]`
+    and `promote [--to X] [--force --reason "..."]`.
     """
     args = _build_parser().parse_args(argv)
     if args.command == "versions":

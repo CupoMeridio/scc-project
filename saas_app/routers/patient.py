@@ -1,6 +1,6 @@
 """
 FILE: saas_app/routers/patient.py
-RUOLO: Router HTTP sottile per il Servizio Paziente.
+PURPOSE: Thin HTTP router for the Patient Service.
 """
 
 from typing import Literal

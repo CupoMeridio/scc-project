@@ -1,4 +1,4 @@
-"""Consente `python -m saas_app.model_repo <comando>`, usato dai target del Makefile."""
+"""Enables `python -m saas_app.model_repo <command>`, used by the Makefile targets."""
 
 from .cli import main
 

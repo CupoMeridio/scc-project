@@ -1,6 +1,6 @@
 """
 FILE: saas_app/routers/manager.py
-RUOLO: Router HTTP sottile per il Center Manager.
+PURPOSE: Thin HTTP router for the Center Manager.
 """
 
 from fastapi import APIRouter, Depends, Request

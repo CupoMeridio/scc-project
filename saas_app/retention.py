@@ -1,10 +1,10 @@
 """
 FILE: saas_app/retention.py
-RUOLO: Job di retention giornaliero (GDPR): cancella i dati oltre il periodo di conservazione,
-       tutti i dati dei pazienti che hanno revocato il consenso e i token scaduti.
+PURPOSE: Daily retention job (GDPR): deletes the data past the retention period,
+       all data of the patients who withdrew consent, and the expired tokens.
 
-Gira con il ruolo saas_retention, che può solo cancellare (e leggere le colonne che servono
-a scegliere le righe). Ogni cancellazione di dati personali resta nell'audit log.
+It runs with the saas_retention role, which can only delete (and read the columns needed
+to pick the rows). Every deletion of personal data stays in the audit log.
 """
 
 import logging
@@ -32,11 +32,11 @@ from saas_app.models import (
 
 logger = logging.getLogger("retention-job")
 
-# Account di test (SLA monitor, stress test): i loro dati non hanno valore clinico e il
-# monitor ne produce migliaia al giorno, quindi si conservano solo per pochi giorni.
+# Test accounts (SLA monitor, stress test): their data has no clinical value and the
+# monitor produces thousands of rows a day, so they are kept only for a few days.
 TEST_ACCOUNT_RETENTION_DAYS = 2
 
-# Le cancellazioni del job compaiono nell'audit log con questo attore di sistema.
+# The job's deletions appear in the audit log with this system actor.
 _SYSTEM_ACTOR_ID = 0
 _SYSTEM_ROLE = "system"
 
@@ -51,7 +51,7 @@ def _count(result) -> int:
 
 
 def erase_withdrawn_patients(db: Session, run_id: str) -> int:
-    """Tutti i dati dei pazienti che hanno revocato il consenso, account compreso."""
+    """All data of the patients who withdrew consent, account included."""
     rows = db.execute(
         select(Patient.id, Patient.user_id).where(Patient.consent_withdrawn_at.isnot(None))
     ).all()
@@ -66,12 +66,12 @@ def erase_withdrawn_patients(db: Session, run_id: str) -> int:
 
 
 def delete_expired_data(db: Session, run_id: str, now: datetime) -> Dict[str, int]:
-    """Campioni, pasti e previsioni oltre il periodo di conservazione."""
+    """Samples, meals and predictions past the retention period."""
     cutoff = now - timedelta(days=saas_settings.RETENTION_DAYS)
     counts = {
         "cgm_readings": _count(db.execute(delete(CgmReading).where(CgmReading.recorded_at < cutoff))),
         "meals_predictions": _count(db.execute(delete(MealPrediction).where(MealPrediction.declared_at < cutoff))),
-        # Misure dell'SLA monitor: nessun dato personale, stessa conservazione.
+        # SLA monitor measures: no personal data, same retention.
         "sla_measures": _count(db.execute(delete(SlaMeasure).where(SlaMeasure.measured_at < cutoff))),
     }
     if counts["cgm_readings"]:
@@ -82,7 +82,7 @@ def delete_expired_data(db: Session, run_id: str, now: datetime) -> Dict[str, in
 
 
 def delete_test_account_data(db: Session, now: datetime) -> Dict[str, int]:
-    """Campioni e pasti degli account di test oltre TEST_ACCOUNT_RETENTION_DAYS."""
+    """Samples and meals of the test accounts past TEST_ACCOUNT_RETENTION_DAYS."""
     cutoff = now - timedelta(days=TEST_ACCOUNT_RETENTION_DAYS)
     test_patients = (
         select(Patient.id).join(User, User.id == Patient.user_id).where(User.is_test_account.is_(True))
@@ -99,7 +99,7 @@ def delete_test_account_data(db: Session, now: datetime) -> Dict[str, int]:
 
 
 def delete_expired_tokens(db: Session, now: datetime) -> Dict[str, int]:
-    """Revoche e sessioni scadute: non servono più a nulla (nessun dato personale)."""
+    """Expired revocations and sessions: no longer useful (no personal data)."""
     return {
         "revoked_tokens": _count(db.execute(delete(RevokedToken).where(RevokedToken.expires_at < now))),
         "refresh_tokens": _count(db.execute(delete(RefreshToken).where(RefreshToken.expires_at < now))),
@@ -123,9 +123,9 @@ def main() -> int:
         with SessionLocal() as db:
             summary = run(db, datetime.now(timezone.utc))
     except Exception as exc:
-        logger.error("Job di retention fallito: %s", exc)
+        logger.error("Retention job failed: %s", exc)
         return 1
-    logger.info("[✓] Retention completata (conservazione %d giorni): %s", saas_settings.RETENTION_DAYS, summary)
+    logger.info("[✓] Retention completed (retention %d days): %s", saas_settings.RETENTION_DAYS, summary)
     return 0
 
 

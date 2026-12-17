@@ -1,6 +1,6 @@
 """
 FILE: saas_app/clinical.py
-RUOLO: Costanti cliniche condivise, validazione risposta ML, profilo esogeno e mapping RF06/RF07.
+PURPOSE: Shared clinical constants, ML response validation, exogenous profile and RF06/RF07 mapping.
 """
 
 import math
@@ -13,7 +13,7 @@ from common import classify_glucose, mmol_to_mgdl
 
 
 class MlPredictResponse(BaseModel):
-    """Contratto validato della risposta proveniente dal servizio ONNX."""
+    """Validated contract of the response coming from the ONNX service."""
 
     patient_id: str
     current_glucose_mmol_l: float = Field(..., ge=1.0, le=35.0)
@@ -23,7 +23,7 @@ class MlPredictResponse(BaseModel):
 
 
 def range_cutoff(range_name: Literal["week", "month", "year"]) -> datetime:
-    """Calcola la data iniziale UTC per le finestre storiche settimanale, mensile e annuale."""
+    """Compute the initial UTC date for the weekly, monthly and yearly history windows."""
     days = {"week": 7, "month": 30, "year": 365}[range_name]
     return datetime.now(timezone.utc) - timedelta(days=days)
 
@@ -36,9 +36,9 @@ def map_prediction_to_outcome(
     target_max_mmol: float = 10.0,
 ) -> Tuple[int, str, str, bool]:
     """
-    Mappa la predizione nei 4 macro-esiti clinici (RF06, RF07) rispettando
-    sia le soglie internazionali (7 classi) sia i target personalizzati dal diabetologo.
-    Ritorna: (risk_class, outcome_code, outcome_message, doctor_flag)
+    Map the prediction to the 4 clinical macro-outcomes (RF06, RF07) honouring
+    both the international thresholds (7 classes) and the targets personalised by the diabetologist.
+    Returns: (risk_class, outcome_code, outcome_message, doctor_flag)
     """
     cls = classify_glucose(forecast_mmol)
 
@@ -47,9 +47,9 @@ def map_prediction_to_outcome(
             cls,
             "RISK_OF_HYPOGLYCEMIA",
             (
-                f"Quantità insufficiente o rischio ipoglicemia: previsione a +30 min pari a "
+                f"Insufficient amount or risk of hypoglycemia: the +30 min forecast is "
                 f"{forecast_mmol:.2f} mmol/L ({mmol_to_mgdl(forecast_mmol):.0f} mg/dL, "
-                f"soglia minima {target_min_mmol:.1f} mmol/L). Segnalato per revisione medica."
+                f"minimum threshold {target_min_mmol:.1f} mmol/L). Flagged for medical review."
             ),
             True,
         )
@@ -58,9 +58,9 @@ def map_prediction_to_outcome(
             cls,
             "RISK_OF_HYPERGLYCEMIA",
             (
-                f"Quantità eccessiva o rischio iperglicemia: previsione a +30 min pari a "
+                f"Excessive amount or risk of hyperglycemia: the +30 min forecast is "
                 f"{forecast_mmol:.2f} mmol/L ({mmol_to_mgdl(forecast_mmol):.0f} mg/dL, "
-                f"soglia massima {target_max_mmol:.1f} mmol/L). Segnalato per revisione medica."
+                f"maximum threshold {target_max_mmol:.1f} mmol/L). Flagged for medical review."
             ),
             True,
         )
@@ -69,8 +69,8 @@ def map_prediction_to_outcome(
             cls,
             "PROCEED_WITH_WARNING",
             (
-                f"Carboidrati superiori alla dieta ({carbs_g:.0f} g > {diet_limit_g:.0f} g), "
-                "ma la previsione a +30 min resta nei target. Puoi procedere con cautela."
+                f"Carbohydrates above the diet ({carbs_g:.0f} g > {diet_limit_g:.0f} g), "
+                "but the +30 min forecast stays within the targets. You can proceed with caution."
             ),
             False,
         )
@@ -79,8 +79,8 @@ def map_prediction_to_outcome(
             cls,
             "PROCEED_WITH_WARNING",
             (
-                f"Previsione a +30 min ai margini dell'intervallo ottimale ({forecast_mmol:.2f} mmol/L). "
-                "Puoi procedere con cautela."
+                f"+30 min forecast at the edge of the optimal range ({forecast_mmol:.2f} mmol/L). "
+                "You can proceed with caution."
             ),
             False,
         )
@@ -88,36 +88,36 @@ def map_prediction_to_outcome(
         cls,
         "PROCEED_REGULAR",
         (
-            f"Tutto regolare: la previsione a +30 min ({forecast_mmol:.2f} mmol/L / "
-            f"{mmol_to_mgdl(forecast_mmol):.0f} mg/dL) rientra nei limiti della dieta."
+            f"All good: the +30 min forecast ({forecast_mmol:.2f} mmol/L / "
+            f"{mmol_to_mgdl(forecast_mmol):.0f} mg/dL) is within the diet limits."
         ),
         False,
     )
 
 
-# Modello di assorbimento intestinale di Hovorka (2004), con i parametri usati per
-# generare le colonne CHO(t..t+6) del dataset OhioT1DM su cui è addestrato il modello.
-# Ricavati per deconvoluzione dai CSV di training dei 12 pazienti: la forma
-# t*exp(-t/tmax) ha tmax = 40 min per tutti, e ogni pasto ricostruito con
-# AG = 0.8 e passo 5 min riproduce la serie del CSV con errore < 1e-6
-# (es. paziente 540: pasto da 57 g). Vedi tests/test_saas_api.py.
-HOVORKA_TMAX_MIN = 40.0      # tempo al picco di assorbimento (min)
-HOVORKA_AG = 0.8             # biodisponibilità dei carboidrati
-HOVORKA_STEP_MIN = 5.0       # passo di campionamento del dataset (min)
-# Oltre 6 ore il contributo di un pasto è trascurabile (< 0.1% del picco).
+# Hovorka (2004) gut absorption model, with the parameters used to generate the
+# CHO(t..t+6) columns of the OhioT1DM dataset the model is trained on.
+# Derived by deconvolution from the training CSVs of the 12 patients: the shape
+# t*exp(-t/tmax) has tmax = 40 min for all of them, and each meal rebuilt with
+# AG = 0.8 and a 5 min step reproduces the CSV series with error < 1e-6
+# (e.g. patient 540: 57 g meal). See tests/test_saas_api.py.
+HOVORKA_TMAX_MIN = 40.0      # time to absorption peak (min)
+HOVORKA_AG = 0.8             # carbohydrate bioavailability
+HOVORKA_STEP_MIN = 5.0       # dataset sampling step (min)
+# Beyond 6 hours the contribution of a meal is negligible (< 0.1% of the peak).
 HOVORKA_MEMORY_MIN = 360.0
-FORECAST_STEPS = 6           # orizzonte +30 min = 6 passi da 5 min
-# Valore CHO massimo accettato dal servizio di previsione (app/schemas.py, CHO_RATE_MAX): nel
-# dataset di training il massimo è circa 6.5, oltre 15 il modello lavorerebbe su valori mai visti.
+FORECAST_STEPS = 6           # +30 min horizon = 6 steps of 5 min
+# Maximum CHO value accepted by the prediction service (app/schemas.py, CHO_RATE_MAX): in the
+# training dataset the maximum is about 6.5; beyond 15 the model would work on values it never saw.
 CHO_RATE_MAX = 15.0
 
 
 def hovorka_cho_rate(carbs_g: float, minutes_since_meal: float) -> float:
     """
-    Valore CHO, nella stessa scala delle colonne CHO(t+k) del dataset, di un pasto
-    da `carbs_g` grammi dopo `minutes_since_meal` minuti:
+    CHO value, on the same scale as the CHO(t+k) columns of the dataset, of a meal
+    of `carbs_g` grams after `minutes_since_meal` minutes:
         CHO(t) = carbs_g * AG * step * t * exp(-t / tmax) / tmax^2
-    Vale 0 per t <= 0 (pasto non ancora assunto).
+    It is 0 for t <= 0 (meal not yet eaten).
     """
     t = float(minutes_since_meal)
     if t <= 0.0 or carbs_g <= 0.0:
@@ -130,11 +130,11 @@ def hovorka_cho_rate(carbs_g: float, minutes_since_meal: float) -> float:
 
 def carb_load_exceeds_model_range(exogenous_inputs: Sequence[float]) -> bool:
     """
-    True se un valore CHO(t..t+6) del vettore esogeno supera CHO_RATE_MAX: succede quando i
-    pasti dichiarati nelle ultime ore si sommano oltre l'intervallo del modello. Un pasto
-    singolo non ci arriva (300 g, il massimo dichiarabile, vale al più circa 11): servono più
-    di circa 400 g in un'ora o due, per esempio due pasti da 300 g a 40 minuti di distanza.
-    Il servizio di previsione rifiuterebbe il vettore.
+    True if a CHO(t..t+6) value of the exogenous vector exceeds CHO_RATE_MAX: this happens when
+    the meals declared in the last hours add up beyond the model's range. A single meal
+    does not get there (300 g, the maximum that can be declared, is worth at most about 11): it takes more
+    than about 400 g in an hour or two, for example two 300 g meals 40 minutes apart.
+    The prediction service would reject the vector.
     """
     return any(v > CHO_RATE_MAX for v in exogenous_inputs[1::2])
 
@@ -145,26 +145,26 @@ def build_exogenous_vector(
     previous_meals: Sequence[Tuple[float, float]] = (),
 ) -> List[float]:
     """
-    Costruisce il vettore esogeno [I(t), CHO(t), I(t+1..6), CHO(t+1..6)].
+    Build the exogenous vector [I(t), CHO(t), I(t+1..6), CHO(t+1..6)].
 
-    - Carboidrati: unico dato dichiarato dal paziente (RF03). I grammi sono convertiti
-      nel profilo di assorbimento di Hovorka con gli stessi parametri del dataset di
-      training (vedi `hovorka_cho_rate`): il pasto è assunto all'istante t, quindi
-      CHO(t+k) è il valore del profilo dopo 5*k minuti.
-    - Pasti precedenti: `previous_meals` è una lista di (carbs_g, minuti trascorsi).
-      Come nel dataset, i profili si sommano, quindi la coda di assorbimento dei
-      pasti dichiarati nelle ultime ore entra in CHO(t..t+6).
-    - Insulina: `insulin_profile_u` = [I(t), I(t+1..t+6)], come lo comunica il dispositivo
-      del paziente con l'ultima lettura (§1.4; `cgm_readings.insulin_u` e `insulin_next_u`).
-      Nel progetto il dispositivo è simulato e i 7 valori sono quelli della stessa riga del
-      CSV OhioT1DM da cui arriva G(t), quindi coincidono con quelli visti in training.
-      Il paziente non inserisce insulina e il sistema non ne inventa.
-      Ipotesi dichiarata: il bolo del pasto è erogato e registrato dal dispositivo al
-      momento della dichiarazione, quindi il suo effetto è già nel profilo comunicato.
+    - Carbohydrates: the only data declared by the patient (RF03). The grams are converted
+      into the Hovorka absorption profile with the same parameters as the training
+      dataset (see `hovorka_cho_rate`): the meal is eaten at instant t, so
+      CHO(t+k) is the profile value after 5*k minutes.
+    - Previous meals: `previous_meals` is a list of (carbs_g, minutes elapsed).
+      As in the dataset, the profiles add up, so the absorption tail of the
+      meals declared in the last hours enters CHO(t..t+6).
+    - Insulin: `insulin_profile_u` = [I(t), I(t+1..t+6)], as the patient's device
+      sends it with the latest reading (§1.4; `cgm_readings.insulin_u` and `insulin_next_u`).
+      In the project the device is simulated and the 7 values come from the same row of the
+      OhioT1DM CSV as G(t), so they match those seen in training.
+      The patient does not enter insulin and the system does not make it up.
+      Declared assumption: the meal bolus is delivered and recorded by the device at the
+      time of the declaration, so its effect is already in the transmitted profile.
     """
     if len(insulin_profile_u) != FORECAST_STEPS + 1:
         raise ValueError(
-            f"insulin_profile_u deve avere {FORECAST_STEPS + 1} valori: I(t), I(t+1..t+{FORECAST_STEPS})."
+            f"insulin_profile_u must have {FORECAST_STEPS + 1} values: I(t), I(t+1..t+{FORECAST_STEPS})."
         )
     ins_steps = [round(max(0.0, min(100.0, float(v))), 3) for v in insulin_profile_u]
     meals = [(max(0.0, carbs_g), 0.0)] + [

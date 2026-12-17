@@ -1,6 +1,6 @@
 """
 FILE: saas_app/models.py
-RUOLO: Modelli ORM relazionali, time-series, revoca token e Audit Monitor.
+PURPOSE: Relational ORM models, time series, token revocation and Audit Monitor.
 """
 
 from datetime import datetime, timezone
@@ -35,7 +35,7 @@ def ensure_utc(dt: datetime) -> datetime:
 
 
 class User(Base):
-    """Account autenticati (IAM): solo identità di accesso, nessuna PII clinica."""
+    """Authenticated accounts (IAM): access identity only, no clinical PII."""
 
     __tablename__ = "users"
 
@@ -48,11 +48,11 @@ class User(Base):
     status: Mapped[str] = mapped_column(String(16), default="active", nullable=False)
     provision_key: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    # Secondo fattore TOTP: segreto cifrato con la chiave che ha solo l'IAM.
+    # TOTP second factor: secret encrypted with the key that only the IAM holds.
     totp_secret_enc: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     totp_last_step: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
-    # Account dello stress test e del paziente dell'SLA monitor: esclusi dalle statistiche.
+    # Stress test and SLA monitor patient accounts: excluded from the statistics.
     is_test_account: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     patient_profile: Mapped[Optional["Patient"]] = relationship(
@@ -65,11 +65,11 @@ class User(Base):
 
     @property
     def can_sign_in(self) -> bool:
-        """Account abilitato e non sospeso: le sole condizioni per avere una sessione."""
+        """Account enabled and not suspended: the only conditions for having a session."""
         return bool(self.is_active) and self.status == "active"
 
 class DoctorProfile(Base):
-    """Profilo anagrafico minimo dei diabetologi nella Application Zone clinica."""
+    """Minimal personal profile of the diabetologists in the clinical Application Zone."""
 
     __tablename__ = "doctor_profiles"
 
@@ -79,7 +79,7 @@ class DoctorProfile(Base):
 
 
 class Patient(Base):
-    """Profilo clinico e anagrafico del paziente, dieta prescritta e medico assegnato."""
+    """Clinical and personal profile of the patient, prescribed diet and assigned doctor."""
 
     __tablename__ = "patients"
 
@@ -93,8 +93,8 @@ class Patient(Base):
     target_min_mmol: Mapped[float] = mapped_column(Float, default=3.9, nullable=False)
     target_max_mmol: Mapped[float] = mapped_column(Float, default=10.0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    # Consenso al trattamento dei dati sanitari: registrato dal medico, revocabile. Dopo la
-    # revoca il worker scarta i campioni e il job di retention cancella i dati del paziente.
+    # Consent to the processing of health data: recorded by the doctor, revocable. After the
+    # withdrawal the worker discards the samples and the retention job deletes the patient's data.
     consent_given_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     consent_withdrawn_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -107,7 +107,7 @@ class Patient(Base):
 
 
 class Device(Base):
-    """Dispositivo CGM associato a un paziente con chiave hashed."""
+    """CGM device associated with a patient, with a hashed key."""
 
     __tablename__ = "devices"
 
@@ -121,7 +121,7 @@ class Device(Base):
 
 
 class CgmReading(Base):
-    """Serie temporale idempotente delle misurazioni CGM ogni 5 minuti (RF04, RNF04)."""
+    """Idempotent time series of the CGM measurements every 5 minutes (RF04, RNF04)."""
 
     __tablename__ = "cgm_readings"
     __table_args__ = (
@@ -134,14 +134,14 @@ class CgmReading(Base):
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     glucose_mmol: Mapped[float] = mapped_column(Float, nullable=False)
     insulin_u: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
-    # I(t+1..t+6) comunicato dal dispositivo insieme a I(t): serve al serving per il vettore
-    # esogeno del modello, perché al momento della richiesta le letture future non esistono.
+    # I(t+1..t+6) sent by the device together with I(t): serving needs it for the model's
+    # exogenous vector, because the future readings do not exist yet at request time.
     insulin_next_u: Mapped[List[float]] = mapped_column(JSON, nullable=False)
     cho_rate: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
 
 
 class MealPrediction(Base):
-    """Dichiarazione pasto del paziente, predizione a +30 min e flag clinico (RF03-RF07)."""
+    """Patient meal declaration, +30 min prediction and clinical flag (RF03-RF07)."""
 
     __tablename__ = "meals_predictions"
     __table_args__ = (
@@ -155,19 +155,19 @@ class MealPrediction(Base):
     current_glucose_mmol: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     forecasted_glucose_mmol: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     actual_glucose_30m_mmol: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    # risk_class è nullo quando l'esito è NO_RECENT_DATA: non esiste una classe di rischio
-    # calcolabile senza dati del sensore (N5), quindi non si inventa un valore 0.
+    # risk_class is null when the outcome is NO_RECENT_DATA: no risk class can be
+    # computed without sensor data (N5), so no 0 value is made up.
     risk_class: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     outcome_code: Mapped[str] = mapped_column(String(40), nullable=False)
     outcome_message: Mapped[str] = mapped_column(Text, nullable=False)
     doctor_flag: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    # Quando il medico ha visto il flag nella revisione periodica (RF09). Nullo = da rivedere.
+    # When the doctor saw the flag in the periodic review (RF09). Null = to be reviewed.
     flag_reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     model_version: Mapped[str] = mapped_column(String(32), default="1.0.0", nullable=False)
 
 
 class Intervention(Base):
-    """Interventi clinici registrati dal diabetologo (RF14, RF15)."""
+    """Clinical interventions recorded by the diabetologist (RF14, RF15)."""
 
     __tablename__ = "interventions"
 
@@ -182,7 +182,7 @@ class Intervention(Base):
 
 
 class RevokedToken(Base):
-    """Blacklist JTI per revoca server-side al logout."""
+    """JTI blacklist for server-side revocation at logout."""
 
     __tablename__ = "revoked_tokens"
 
@@ -192,7 +192,7 @@ class RevokedToken(Base):
 
 
 class RefreshToken(Base):
-    """Refresh token monouso (solo hash); i token di una sessione condividono session_id."""
+    """Single-use refresh token (hash only); the tokens of a session share session_id."""
 
     __tablename__ = "refresh_tokens"
 
@@ -208,10 +208,10 @@ class RefreshToken(Base):
 
 
 class SlaMeasure(Base):
-    """Un controllo dell'SLA monitor (previsione, campione del dispositivo, qualità del modello)."""
+    """One SLA monitor check (forecast, device sample, model quality)."""
 
     __tablename__ = "sla_measures"
-    # Niente INSERT ... RETURNING: il ruolo dell'SLA monitor può scrivere ma non leggere.
+    # No INSERT ... RETURNING: the SLA monitor role can write but not read.
     __table_args__ = {"implicit_returning": False}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -224,7 +224,7 @@ class SlaMeasure(Base):
 
 
 class AuditLog(Base):
-    """Audit Monitor append-only scritto atomicamente nella stessa transazione clinica."""
+    """Append-only Audit Monitor written atomically in the same clinical transaction."""
 
     __tablename__ = "audit_logs"
 

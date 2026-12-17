@@ -1,6 +1,6 @@
 """
 FILE: saas_app/routers/auth.py
-RUOLO: Router HTTP per autenticazione EdDSA (cookie HttpOnly), revoca Redis/DB e provisioning 2-step.
+PURPOSE: HTTP router for EdDSA authentication (HttpOnly cookies), Redis/DB revocation and 2-step provisioning.
 """
 
 import secrets
@@ -103,7 +103,7 @@ def _set_cookie(response: Response, name: str, value: str, max_age: int) -> None
 
 
 def _set_session_cookies(response: Response, issued: IssuedSession) -> None:
-    """Cookie HttpOnly, Secure, SameSite=Strict: token di accesso e refresh token."""
+    """HttpOnly, Secure, SameSite=Strict cookies: access token and refresh token."""
     _set_cookie(response, saas_settings.COOKIE_NAME, issued.access_token, saas_settings.JWT_EXPIRE_MINUTES * 60)
     remaining = int((issued.session_expires_at - datetime.now(timezone.utc)).total_seconds())
     _set_cookie(response, saas_settings.REFRESH_COOKIE_NAME, issued.refresh_token, remaining)
@@ -120,8 +120,8 @@ def _clear_session_cookies(response: Response) -> None:
 
 def _restart_sessions(db: Session, user: User, request: Request, response: Response, action: str) -> None:
     """
-    Dopo un cambio delle credenziali le sessioni nate prima si chiudono tutte (anche su altri
-    dispositivi) e ne parte una nuova qui; le revoche si pubblicano dopo il commit.
+    After a credential change all the sessions started earlier are closed (also on other
+    devices) and a new one starts here; the revocations are published after the commit.
     """
     revoked = close_all_sessions(db, user.id)
     issued = start_session(db, user)
@@ -142,7 +142,7 @@ def login(
     username = payload.username.strip()
 
     login_rate_limiter.check_and_record(f"ip:{ip}")
-    # Ritardo crescente per account (non un blocco): un browser già usato dall'account ne è esente.
+    # Growing delay per account (not a lockout): a browser already used by the account is exempt.
     known_browser = is_known_browser(request.cookies.get(saas_settings.KNOWN_BROWSER_COOKIE_NAME), username)
     failed_login_tracker.check(username, known_browser)
 
@@ -153,35 +153,35 @@ def login(
         failed_login_tracker.record_failure(username)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Credenziali non valide.",
+            detail="Invalid credentials.",
         )
 
     if not verify_password(payload.password, user.password_hash):
         failed_login_tracker.record_failure(username)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Credenziali non valide.",
+            detail="Invalid credentials.",
         )
     if password_needs_rehash(user.password_hash):
-        # Hash bcrypt (o Argon2id con parametri superati) riscritto in Argon2id.
+        # bcrypt hash (or Argon2id with outdated parameters) rewritten as Argon2id.
         user.password_hash = hash_password(payload.password)
 
     if user.status != "active":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Credenziali non valide.",
+            detail="Invalid credentials.",
         )
 
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account disattivato. Contatta l'amministratore.",
+            detail="Account disabled. Contact the administrator.",
         )
 
     if user.totp_enabled:
-        # Password corretta: la sessione parte solo dopo il codice TOTP. Il contatore dei
-        # tentativi falliti non si azzera ancora, altrimenti chi conosce la password
-        # potrebbe provare codici senza ritardo.
+        # Correct password: the session starts only after the TOTP code. The failed-attempt
+        # counter is not reset yet, otherwise whoever knows the password
+        # could try codes without delay.
         db.commit()
         _set_cookie(response, saas_settings.MFA_COOKIE_NAME, create_mfa_pending_token(user), MFA_PENDING_MINUTES * 60)
         return TokenResponse(mfa_required=True)
@@ -211,19 +211,19 @@ def login_totp(
     response: Response,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
-    """Secondo passo del login: il codice TOTP, con il cookie lasciato dal primo passo."""
+    """Second login step: the TOTP code, with the cookie left by the first step."""
     login_rate_limiter.check_and_record(f"ip:{_client_ip(request)}")
     user_id, pwdv = read_mfa_pending_token(request.cookies.get(saas_settings.MFA_COOKIE_NAME))
     user = db.get(User, user_id)
     if user is None or not user.can_sign_in or password_version(user.password_hash) != pwdv:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Accesso scaduto: inserisci di nuovo la password.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Login expired: enter the password again.")
     known_browser = is_known_browser(request.cookies.get(saas_settings.KNOWN_BROWSER_COOKIE_NAME), user.username)
     failed_login_tracker.check(user.username, known_browser)
     if not verify_totp_code(user, payload.code):
         failed_login_tracker.record_failure(user.username)
         add_audit_event(db, user, "TOTP_FAILED", request_id_of(request))
         db.commit()
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Codice non valido.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid code.")
     _delete_cookie(response, saas_settings.MFA_COOKIE_NAME)
     return _complete_login(db, user, request, response)
 
@@ -234,7 +234,7 @@ def totp_setup(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TotpSetupResponse:
-    """Nuovo segreto TOTP, mostrato una sola volta come QR; diventa attivo con /totp/activate."""
+    """New TOTP secret, shown only once as a QR code; it becomes active with /totp/activate."""
     uri, qr = begin_totp_enrollment(current_user)
     add_audit_event(db, current_user, "TOTP_SETUP_STARTED", request_id_of(request))
     db.commit()
@@ -249,13 +249,13 @@ def totp_activate(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Primo codice corretto: il secondo fattore è attivo e la sessione riparte senza blocchi."""
+    """First correct code: the second factor is active and the session restarts without restrictions."""
     if current_user.totp_enabled:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Secondo fattore già attivo.")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Second factor already active.")
     if not verify_totp_code(current_user, payload.code):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Codice non valido: riprova.")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid code: try again.")
     current_user.totp_enabled = True
-    # Le altre sessioni sono nate senza secondo fattore.
+    # The other sessions started without the second factor.
     _restart_sessions(db, current_user, request, response, "TOTP_ENABLED")
     return {"status": "totp_enabled"}
 
@@ -267,13 +267,13 @@ def totp_disable(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Solo dove il secondo fattore è facoltativo (pazienti), con password e codice."""
+    """Only where the second factor is optional (patients), with password and code."""
     if current_user.role in saas_settings.TOTP_REQUIRED_ROLES:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Il secondo fattore è obbligatorio per questo ruolo.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="The second factor is mandatory for this role.")
     if not current_user.totp_enabled:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Secondo fattore non attivo.")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Second factor not active.")
     if not verify_password(payload.password, current_user.password_hash) or not verify_totp_code(current_user, payload.code):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Password o codice non validi.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid password or code.")
     current_user.totp_enabled = False
     current_user.totp_secret_enc = None
     current_user.totp_last_step = None
@@ -293,17 +293,17 @@ def change_password(
     if not verify_password(payload.old_password, current_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Password attuale non corretta.",
+            detail="Current password not correct.",
         )
     if payload.new_password == payload.old_password:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="La nuova password deve essere diversa da quella attuale.",
+            detail="The new password must differ from the current one.",
         )
     if payload.new_password.lower() in _WEAK_PASSWORDS:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Password troppo comune: scegline una più robusta.",
+            detail="Password too common: choose a stronger one.",
         )
 
     old_pwdv = password_version(current_user.password_hash)
@@ -343,8 +343,8 @@ def logout(
 @router.post("/refresh")
 def refresh_session(request: Request, response: Response, db: Session = Depends(get_db)) -> dict:
     """
-    Nuovo token di accesso dal refresh token (cookie). Il refresh token è monouso e viene
-    sostituito a ogni uso; uno già usato ripresentato chiude l'intera sessione.
+    New access token from the refresh token (cookie). The refresh token is single-use and is
+    replaced at every use; an already used one presented again closes the whole session.
     """
     user, issued = rotate_refresh_token(db, request.cookies.get(saas_settings.REFRESH_COOKIE_NAME))
     add_audit_event(db, user, "SESSION_REFRESHED", request_id_of(request))
@@ -360,34 +360,34 @@ def verify_for_gateway(
     db: Session = Depends(get_db),
 ) -> dict:
     """
-    Verifica di identità e ruolo richiesta dal load balancer (punto 11, cloud_mechanisms).
+    Identity and role verification requested by the load balancer (point 11, cloud_mechanisms).
 
-    Ingress NGINX chiama questo endpoint (annotation `auth-url`) prima di inoltrare una
-    richiesta a /api/patient, /api/doctor o /api/manager, passando il cookie di sessione e
-    il ruolo richiesto da quel percorso:
-      200 -> sessione valida, account attivo e ruolo corretto: NGINX inoltra la richiesta;
-      401 -> nessuna sessione valida, token revocato o account disattivato;
-      403 -> sessione valida ma ruolo diverso: un paziente non raggiunge il servizio manager.
-    Non usa get_current_user, quindi non conta nel rate limit per utente: altrimenti ogni
-    richiesta peserebbe il doppio. I servizi rifanno comunque i propri controlli.
+    Ingress NGINX calls this endpoint (annotation `auth-url`) before forwarding a
+    request to /api/patient, /api/doctor or /api/manager, passing the session cookie and
+    the role required by that path:
+      200 -> valid session, active account and correct role: NGINX forwards the request;
+      401 -> no valid session, revoked token or disabled account;
+      403 -> valid session but different role: a patient does not reach the manager service.
+    It does not use get_current_user, so it does not count in the per-user rate limit: otherwise every
+    request would weigh twice. The services perform their own checks anyway.
     """
     raw_token = _extract_raw_token(request)
     if not raw_token:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Autenticazione richiesta.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
     try:
         user = verify_local_user_from_token(raw_token, request.url.path, db)
     except HTTPException as exc:
         if exc.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN):
-            # Account disattivato compreso: per il gateway è una sessione non valida, così il
-            # frontend riporta l'utente al login.
+            # Disabled account included: for the gateway it is an invalid session, so the
+            # frontend takes the user back to the login.
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Sessione non valida o account non attivo.",
+                detail="Invalid session or account not active.",
             ) from exc
         raise
     if user.role != role:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Ruolo non autorizzato per questo servizio.")
-    # 200 (non 204): la cache dell'Ingress (auth-cache-duration) memorizza questo codice.
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Role not authorised for this service.")
+    # 200 (not 204): the Ingress cache (auth-cache-duration) stores this code.
     return {"status": "ok"}
 
 
@@ -397,8 +397,8 @@ def me(current_user: User = Depends(get_current_user), db: Session = Depends(get
 
 
 # -----------------------------------------------------------------------------
-# Endpoint interni di provisioning pazienti (SOLO servizio medico -> iam con X-Provision-Token)
-# Zero lookup PII, zero endpoint DELETE su pazienti (creazione in due passi V1).
+# Internal patient provisioning endpoints (ONLY doctor service -> iam with X-Provision-Token)
+# Zero PII lookups, zero DELETE endpoints on patients (two-step creation V1).
 # -----------------------------------------------------------------------------
 class _InternalProvisionPatientRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.\-]+$")
@@ -416,13 +416,13 @@ def _require_provision_caller(
     if x_forwarded_proto:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Endpoint interno non accessibile dall'esterno.",
+            detail="Internal endpoint not reachable from outside.",
         )
     expected = saas_settings.IAM_PROVISION_TOKEN
     if not expected or not x_provision_token or not secrets.compare_digest(x_provision_token, expected):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token di provisioning IAM non valido.",
+            detail="Invalid IAM provisioning token.",
         )
 
 
@@ -437,7 +437,7 @@ def internal_provision_patient_account(
     ).scalar_one_or_none()
     if existing_by_key is not None:
         if existing_by_key.status != "pending" or existing_by_key.username != payload.username:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Chiave di provisioning già utilizzata.")
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Provisioning key already used.")
         temporary_password = generate_temporary_password()
         existing_by_key.password_hash = hash_password(temporary_password)
         db.commit()
@@ -460,7 +460,7 @@ def internal_provision_patient_account(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Username già registrato.",
+            detail="Username already registered.",
         ) from exc
     return {"user_id": new_user.id, "temporary_password": temporary_password}
 
@@ -476,9 +476,9 @@ def internal_activate_patient_account(
         select(User).where(User.id == user_id, User.role == "patient")
     ).scalar_one_or_none()
     if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account pending non trovato.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pending account not found.")
     if user.provision_key != payload.idempotency_key:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Chiave di attivazione non corrispondente.")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Activation key does not match.")
     if user.status != "active":
         user.status = "active"
         db.commit()

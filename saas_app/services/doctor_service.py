@@ -1,6 +1,6 @@
 """
 FILE: saas_app/services/doctor_service.py
-RUOLO: Logica di dominio del Servizio Diabetologo (UC04-UC07, RF09-RF15, RF21, RNF08).
+PURPOSE: Domain logic of the Diabetologist Service (UC04-UC07, RF09-RF15, RF21, RNF08).
 """
 
 from datetime import datetime, timezone
@@ -49,8 +49,8 @@ from saas_app.trends import analyze_trends
 def _require_assigned_patient(db: Session, doctor_user: Principal, patient_id: int, request_id: str = "unknown") -> Patient:
     patient = repo.get_patient_by_id(db, patient_id)
     if patient is None or patient.doctor_id != doctor_user.id:
-        # Non rivelare l'esistenza del paziente: 404 sia per inesistente che per non assegnato.
-        # Registra l'accesso negato in transazione separata (l'HTTPException fa rollback).
+        # Do not reveal that the patient exists: 404 both for non-existent and for not assigned.
+        # The denied access is recorded in a separate transaction (the HTTPException rolls back).
         with SessionLocal() as audit_db:
             add_audit_event(
                 audit_db, doctor_user, "DOCTOR_ACCESS_DENIED", request_id,
@@ -59,7 +59,7 @@ def _require_assigned_patient(db: Session, doctor_user: Principal, patient_id: i
             audit_db.commit()
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Paziente non trovato.",
+            detail="Patient not found.",
         )
     return patient
 
@@ -69,17 +69,17 @@ def _compute_triage_status(
     latest_meal: Optional[MealPrediction],
 ) -> Tuple[Literal["green", "orange", "red"], str]:
     """
-    Stato del paziente nella tabella del medico (RF09), calcolato solo sui flag non ancora
-    visti: un flag già rivisto non tiene il paziente in rosso.
+    Patient status in the doctor's table (RF09), computed only on the flags not yet
+    seen: an already reviewed flag does not keep the patient in red.
     """
     if pending_flags > 0:
-        noun = "segnalazione" if pending_flags == 1 else "segnalazioni"
-        return "red", f"{pending_flags} {noun} di rischio (ipo/iperglicemia) da rivedere"
+        noun = "flag" if pending_flags == 1 else "flags"
+        return "red", f"{pending_flags} risk {noun} (hypo/hyperglycemia) to review"
     if latest_meal is not None and latest_meal.outcome_code == "PROCEED_WITH_WARNING":
-        return "orange", "Carboidrati sopra dieta o valori borderline"
+        return "orange", "Carbohydrates above the diet or borderline values"
     if latest_meal is not None and latest_meal.outcome_code == "NO_RECENT_DATA":
-        return "orange", "Ultimo pasto senza dati recenti del sensore"
-    return "green", "Nessuna segnalazione da rivedere"
+        return "orange", "Latest meal without recent sensor data"
+    return "green", "No flags to review"
 
 
 def list_patients(db: Session, current_user: Principal, request: Request) -> List[DoctorPatientItem]:
@@ -87,7 +87,7 @@ def list_patients(db: Session, current_user: Principal, request: Request) -> Lis
     patients = repo.list_patients_for_doctor(db, current_user.id)
     patient_ids = [p.id for p in patients]
 
-    # Query batch (una per tipo di dato) sul solo database clinico (zero chiamate IAM).
+    # Batch queries (one per data type) on the clinical database only (zero IAM calls).
     latest_cgm = repo.get_latest_cgm_readings_for_patients(db, patient_ids)
     latest_meals = repo.get_latest_meals_for_patients(db, patient_ids)
     flags = repo.count_flags_by_patient(db, patient_ids)
@@ -135,8 +135,8 @@ def get_patient_detail(
     interventions = repo.list_interventions_for_patient(db, patient.id)
     pending_flags = repo.list_pending_flags(db, patient.id)
 
-    # I pasti senza dati del sensore (NO_RECENT_DATA) non hanno una previsione reale
-    # e restano fuori dal calcolo del bias del modello (N5).
+    # Meals without sensor data (NO_RECENT_DATA) have no real forecast
+    # and stay out of the model bias computation (N5).
     errors = [
         (m.forecasted_glucose_mmol - m.actual_glucose_30m_mmol)
         for m in meals
@@ -146,15 +146,15 @@ def get_patient_detail(
     ]
     mean_err = sum(errors) / len(errors) if errors else None
     if mean_err is None:
-        # Nessuna coppia previsione/reale ancora disponibile (P9): non si dichiara
-        # che il modello è allineato senza prove.
-        bias_label = "Dati insufficienti per valutare il modello"
+        # No forecast/actual pair available yet (P9): the model is not declared
+        # aligned without evidence.
+        bias_label = "Not enough data to assess the model"
     elif mean_err > 0.35:
-        bias_label = "Il modello tende a sovrastimare leggermente la glicemia"
+        bias_label = "The model tends to slightly overestimate glucose"
     elif mean_err < -0.35:
-        bias_label = "Il modello tende a sottostimare leggermente la glicemia"
+        bias_label = "The model tends to slightly underestimate glucose"
     else:
-        bias_label = "Previsioni allineate ai valori misurati"
+        bias_label = "Forecasts aligned with the measured values"
 
     analysis = analyze_trends(
         meals, patient.diet_carb_limit_g, patient.target_min_mmol, patient.target_max_mmol
@@ -215,14 +215,14 @@ def review_flags(
     payload: ReviewFlagsRequest,
     request: Request,
 ) -> ReviewFlagsResponse:
-    """Il medico segna come visti i flag del paziente nella revisione periodica (RF09)."""
+    """The doctor marks the patient's flags as seen in the periodic review (RF09)."""
     request_id = request_id_of(request)
     patient = _require_assigned_patient(db, current_user, patient_id, request_id)
     reviewed = repo.mark_flags_reviewed(
         db, patient.id, datetime.now(timezone.utc), payload.meal_ids
     )
     add_audit_event(db, current_user, "DOCTOR_REVIEW_FLAGS", request_id, patient.id)
-    # Revisione e audit committano insieme.
+    # Review and audit commit together.
     db.commit()
     pending = repo.count_flags_by_patient(db, [patient.id]).get(patient.id, 0)
     return ReviewFlagsResponse(reviewed=reviewed, pending_flags_count=pending)
@@ -235,8 +235,8 @@ def register_patient(
     request: Request,
 ) -> RegisterPatientResponse:
     request_id = request_id_of(request)
-    # Creazione in due passi nella zona clinica (V1):
-    # 1) provision pending su IAM (zero PII clinica); 2) commit DB clinico; 3) activate su IAM.
+    # Two-step creation in the clinical zone (V1):
+    # 1) pending provisioning on the IAM (zero clinical PII); 2) clinical DB commit; 3) activation on the IAM.
     use_iam_service = bool(saas_settings.IAM_INTERNAL_URL and saas_settings.SERVICE_MODE not in ("all", "iam"))
     provision_key = new_provision_key()
     if use_iam_service:
@@ -258,7 +258,7 @@ def register_patient(
             db.rollback()
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Username, email o codice paziente già registrato.",
+                detail="Username, email or patient code already registered.",
             ) from exc
         new_user_id = new_user.id
 
@@ -271,7 +271,7 @@ def register_patient(
         diet_carb_limit_g=payload.diet_carb_limit_g,
         target_min_mmol=payload.target_min_mmol,
         target_max_mmol=payload.target_max_mmol,
-        # Il medico conferma il consenso raccolto (consent_confirmed è obbligatorio e vero).
+        # The doctor confirms the collected consent (consent_confirmed is mandatory and true).
         consent_given_at=datetime.now(timezone.utc),
     )
     db.add(new_patient)
@@ -282,10 +282,10 @@ def register_patient(
         db.refresh(new_patient)
     except IntegrityError as exc:
         db.rollback()
-        # L'account IAM rimane nello stato non attivabile `pending` (nessun endpoint DELETE).
+        # The IAM account stays in the non-activatable `pending` state (no DELETE endpoint).
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Username, email o codice paziente già registrato.",
+            detail="Username, email or patient code already registered.",
         ) from exc
 
     if use_iam_service:
@@ -300,7 +300,7 @@ def register_patient(
         latest_outcome=None,
         active_flags_count=0,
         status_color="green",
-        status_summary="Nuovo paziente registrato (in attesa di letture CGM)",
+        status_summary="New patient registered (waiting for CGM readings)",
         temporary_password=temporary_password,
     )
 
@@ -319,7 +319,7 @@ def update_diet(
     if new_min >= new_max:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="target_min_mmol deve essere inferiore a target_max_mmol.",
+            detail="target_min_mmol must be lower than target_max_mmol.",
         )
 
     patient.diet_carb_limit_g = payload.diet_carb_limit_g
@@ -332,9 +332,9 @@ def update_diet(
 
 def withdraw_consent(db: Session, current_user: Principal, patient_id: int, request: Request) -> dict:
     """
-    Il paziente revoca il consenso (lo comunica al centro, il medico lo registra). Da subito
-    il worker scarta i suoi campioni e il servizio paziente non tratta più i suoi dati; entro
-    un giorno il job di retention li cancella tutti, account compreso.
+    The patient withdraws consent (tells the center, the doctor records it). From that moment
+    the worker discards their samples and the patient service no longer processes their data; within
+    one day the retention job deletes it all, account included.
     """
     request_id = request_id_of(request)
     patient = _require_assigned_patient(db, current_user, patient_id, request_id)

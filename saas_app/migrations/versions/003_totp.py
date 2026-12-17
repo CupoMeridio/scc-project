@@ -1,9 +1,9 @@
-"""Secondo fattore TOTP: segreto cifrato (AES-256-GCM, chiave solo nell'IAM) e ultimo passo usato.
+"""TOTP second factor: encrypted secret (AES-256-GCM, key only in the IAM) and last used step.
 
-totp_secret_enc  segreto cifrato; presente anche durante l'attivazione, prima del primo codice;
-totp_enabled     vero dopo che l'utente ha confermato un codice valido;
-totp_last_step   ultimo passo di 30 secondi accettato: un codice già usato non vale di nuovo.
-I permessi di saas_iam su users (migrazione 001) coprono già le nuove colonne.
+totp_secret_enc  encrypted secret; present also during enrolment, before the first code;
+totp_enabled     true once the user has confirmed a valid code;
+totp_last_step   last accepted 30-second step: an already used code is not valid again.
+The saas_iam permissions on users (migration 001) already cover the new columns.
 """
 from typing import Sequence, Union
 

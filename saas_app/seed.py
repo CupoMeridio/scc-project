@@ -1,6 +1,6 @@
 """
 FILE: saas_app/seed.py
-RUOLO: Popolamento iniziale idempotente del database (account demo RBAC e serie reali OhioT1DM).
+PURPOSE: Idempotent initial database seeding (RBAC demo accounts and real OhioT1DM series).
 """
 
 import csv
@@ -41,7 +41,7 @@ logger = logging.getLogger("saas-api.seed")
 PredictFn = Callable[[str, List[float], List[float]], MlPredictResponse]
 
 _G_HIST = [f"G(t-{k})" for k in range(12, 0, -1)] + ["G(t)"]
-# Residuo minimo di CHO(t+1) che indica un nuovo pasto: circa 0.5 g di carboidrati.
+# Minimum CHO(t+1) residual that marks a new meal: about 0.5 g of carbohydrates.
 _MEAL_RESIDUAL_MIN = 0.005
 
 DEMO_PATIENTS: List[Tuple[str, str, int, float]] = [
@@ -63,8 +63,8 @@ DEMO_PATIENTS: List[Tuple[str, str, int, float]] = [
 
 def _load_patient_csv_rows(data_dir: Path, patient_code: str, max_rows: int = 180) -> List[dict]:
     """
-    Legge al massimo `max_rows` righe dalla sola parte di replay del CSV di testing
-    (common/dataset_split.py): la parte held-out non entra mai nel cluster.
+    Read at most `max_rows` rows from the replay part only of the testing CSV
+    (common/dataset_split.py): the held-out part never enters the cluster.
     """
     try:
         csv_path = ohio_csv_path(data_dir, patient_code, "testing")
@@ -76,7 +76,7 @@ def _load_patient_csv_rows(data_dir: Path, patient_code: str, max_rows: int = 18
 
 
 def _is_continuous(prev: dict, row: dict) -> bool:
-    """Due righe del CSV sono consecutive (5 min) se le finestre si sovrappongono esattamente."""
+    """Two CSV rows are consecutive (5 min) if their windows overlap exactly."""
     return (
         abs(float(row["G(t-1)"]) - float(prev["G(t)"])) < 1e-4
         and abs(float(row["CHO(t)"]) - float(prev["CHO(t+1)"])) < 1e-4
@@ -84,24 +84,24 @@ def _is_continuous(prev: dict, row: dict) -> bool:
 
 
 def _segment_ids(rows: List[dict]) -> List[int]:
-    """Numera i tratti di righe consecutive: un buco del sensore apre un nuovo tratto."""
+    """Number the runs of consecutive rows: a sensor gap opens a new run."""
     ids: List[int] = []
     for i, row in enumerate(rows):
         ids.append(0 if i == 0 else ids[-1] + (0 if _is_continuous(rows[i - 1], row) else 1))
     return ids
 
 
-# Pausa inserita nel tempo dove il CSV ha un buco del sensore: abbastanza lunga perché
-# il retraining (tolleranza 65 s sul passo di 5 min) non costruisca finestre a cavallo.
+# Pause inserted in time where the CSV has a sensor gap: long enough for
+# retraining (65 s tolerance on the 5 min step) not to build windows across it.
 _SEGMENT_GAP_MIN = 30
 
 
 def replay_timestamps(rows: List[dict], now: datetime) -> List[datetime]:
     """
-    Orari delle righe di replay: una lettura ogni 5 minuti, l'ultima a `now`, come un
-    sensore che ha trasmesso fino a adesso. Dove due righe del CSV non sono consecutive
-    (buco del sensore nel dataset) si lascia un buco anche nel tempo, così la serie nel
-    database ha la stessa continuità del dataset e il retraining può usarla tutta.
+    Times of the replay rows: one reading every 5 minutes, the last one at `now`, like a
+    sensor that has been transmitting until now. Where two CSV rows are not consecutive
+    (sensor gap in the dataset) a gap is left in time too, so the series in the
+    database has the same continuity as the dataset and retraining can use all of it.
     """
     segments = _segment_ids(rows)
     out: List[datetime] = [now] * len(rows)
@@ -113,13 +113,13 @@ def replay_timestamps(rows: List[dict], now: datetime) -> List[datetime]:
 
 def detect_dataset_meals(rows: List[dict]) -> List[Tuple[int, float]]:
     """
-    Ricava i pasti reali dal CSV OhioT1DM: ritorna (indice riga, grammi) con il pasto
-    all'istante t della riga, nella stessa convenzione di `build_exogenous_vector`.
+    Derive the real meals from the OhioT1DM CSV: returns (row index, grams) with the meal
+    at instant t of the row, in the same convention as `build_exogenous_vector`.
 
-    Le colonne CHO sono la somma dei profili di Hovorka dei pasti (vedi clinical.py), quindi
-    un nuovo pasto è il residuo di CHO(t+1) non spiegato dai pasti già trovati, e i grammi
-    sono residuo / profilo di 1 g dopo 5 minuti. Si parte solo da una riga con CHO(t) = 0
-    (nessun pasto precedente ignoto) e si riparte da capo a ogni buco della serie.
+    The CHO columns are the sum of the Hovorka profiles of the meals (see clinical.py), so
+    a new meal is the CHO(t+1) residual not explained by the meals already found, and the grams
+    are residual / profile of 1 g after 5 minutes. It starts only from a row with CHO(t) = 0
+    (no unknown earlier meal) and starts over at every gap in the series.
     """
     unit = hovorka_cho_rate(1.0, HOVORKA_STEP_MIN)
     meals: List[Tuple[int, float]] = []
@@ -153,10 +153,10 @@ def seed_database(
     predict: Optional[PredictFn] = None,
 ) -> Dict[str, str]:
     """
-    Popola utenti demo, pazienti OhioT1DM, serie storiche e interventi se il DB è vuoto.
-    Idempotente: il controllo su existing_user previene doppi inserimenti.
-    Ritorna le chiavi dispositivo in chiaro generate in questo run (username -> chiave),
-    da mostrare una sola volta. Se il seed non crea dati, ritorna un dizionario vuoto.
+    Seed demo users, OhioT1DM patients, time series and interventions if the DB is empty.
+    Idempotent: the check on existing_user prevents double inserts.
+    Returns the plaintext device keys generated in this run (username -> key),
+    to be shown only once. If the seed creates no data, it returns an empty dictionary.
     """
     try:
         return _seed_database_locked(
@@ -169,26 +169,26 @@ def seed_database(
         )
     except IntegrityError:
         db.rollback()
-        logger.info("Seed già eseguito (IntegrityError: dati demo già presenti).")
+        logger.info("Seed already run (IntegrityError: demo data already present).")
         return {}
 
 
-# Interventi clinici distribuiti su 4 settimane per grafici Center Manager & Doctor:
-# (indice paziente, indice medico, giorni fa, tipo, causa, note, nuovo limite carboidrati).
+# Clinical interventions spread over 4 weeks for the Center Manager & Doctor charts:
+# (patient index, doctor index, days ago, type, cause, notes, new carbohydrate limit).
 SAMPLE_INTERVENTIONS = [
-    (0, 0, 24, "diet_change", "patient_behavior", "Ridotta soglia carboidrati serali dopo picchi post-prandiali.", 50.0),
-    (1, 0, 21, "reminder", "patient_behavior", "Promemoria registrazione puntuale dei pasti prima dell'assunzione.", None),
-    (2, 0, 16, "reminder", "model_error", "Sovrastima lieve del modello durante attività fisica pomeridiana.", None),
-    (3, 0, 12, "diet_change", "patient_behavior", "Adeguato tetto carboidrati a 45 g per colazione.", 45.0),
-    (6, 1, 18, "reminder", "model_error", "Segnalato scostamento sistematico in fase notturna al team ML.", None),
-    (7, 1, 9, "diet_change", "patient_behavior", "Confermato piano alimentare e frazionamento spuntini.", 50.0),
-    (10, 1, 4, "reminder", "patient_behavior", "Contattato paziente per episodio iperglicemico post-cena.", None),
-    (11, 1, 2, "reminder", "model_error", "Sottostima lieve rilevata nella finestra t+30m.", None),
+    (0, 0, 24, "diet_change", "patient_behavior", "Lowered the evening carbohydrate threshold after post-meal peaks.", 50.0),
+    (1, 0, 21, "reminder", "patient_behavior", "Reminder to log meals on time, before eating.", None),
+    (2, 0, 16, "reminder", "model_error", "Slight model overestimation during afternoon physical activity.", None),
+    (3, 0, 12, "diet_change", "patient_behavior", "Breakfast carbohydrate cap set to 45 g.", 45.0),
+    (6, 1, 18, "reminder", "model_error", "Systematic night-time deviation reported to the ML team.", None),
+    (7, 1, 9, "diet_change", "patient_behavior", "Meal plan and split snacks confirmed.", 50.0),
+    (10, 1, 4, "reminder", "patient_behavior", "Patient contacted about a post-dinner hyperglycemic episode.", None),
+    (11, 1, 2, "reminder", "model_error", "Slight underestimation detected in the t+30m window.", None),
 ]
 
 
 def _create_staff(db: Session, doctor_pw_hash: str, manager_pw_hash: str) -> List[User]:
-    """Center Manager e 2 Diabetologi (IAM senza PII clinica; anagrafica medici in doctor_profiles)."""
+    """Center Manager and 2 Diabetologists (IAM without clinical PII; doctor details in doctor_profiles)."""
     manager = User(
         username="manager",
         password_hash=manager_pw_hash,
@@ -209,7 +209,7 @@ def _create_staff(db: Session, doctor_pw_hash: str, manager_pw_hash: str) -> Lis
 
     db.add_all([
         DoctorProfile(user_id=doc_0.id, full_name="Dr. Paolo Rossi", email="rossi@diabetes-saas.local"),
-        DoctorProfile(user_id=doc_1.id, full_name="Dr.ssa Marta Bianchi", email="bianchi@diabetes-saas.local"),
+        DoctorProfile(user_id=doc_1.id, full_name="Dr. Marta Bianchi", email="bianchi@diabetes-saas.local"),
     ])
     db.flush()
 
@@ -219,12 +219,12 @@ def _create_staff(db: Session, doctor_pw_hash: str, manager_pw_hash: str) -> Lis
 def _create_demo_patient(
     db: Session, code: str, full_name: str, doctor: User, diet_limit: float, patient_pw_hash: str
 ) -> Tuple[Patient, str]:
-    """Account, anagrafica e dispositivo CGM del paziente; ritorna il paziente e la chiave in chiaro."""
+    """Account, personal data and CGM device of the patient; returns the patient and the plaintext key."""
     p_user = User(
         username=f"patient_{code}",
         password_hash=patient_pw_hash,
         role="patient",
-        must_change_password=True,  # password iniziale assegnata dal medico: da cambiare al primo accesso
+        must_change_password=True,  # initial password assigned by the doctor: to be changed at first login
     )
     db.add(p_user)
     db.flush()
@@ -243,8 +243,8 @@ def _create_demo_patient(
     db.add(patient)
     db.flush()
 
-    # Crea un device CGM per il paziente: chiave casuale, nel DB solo l'hash (N1, regola 17).
-    # La chiave in chiaro viene mostrata una sola volta (device-keys) e non è derivabile.
+    # Creates a CGM device for the patient: random key, only the hash in the DB (N1, rule 17).
+    # The plaintext key is shown only once (device-keys) and cannot be derived.
     device_key = generate_device_key()
     db.add(Device(
         patient_id=patient.id,
@@ -259,7 +259,7 @@ def _replay_readings(patient_id: int, rows: List[dict], timestamps: List[datetim
     for r_i, row in enumerate(rows):
         g_val = float(row["G(t)"])
         ins_val = float(row.get("I(t)", 1.0))
-        # Profilo I(t+1..t+6) della stessa riga, come lo comunica il dispositivo simulato.
+        # I(t+1..t+6) profile of the same row, as the simulated device sends it.
         ins_next = [round(float(row.get(f"I(t+{k})", ins_val)), 3) for k in range(1, 7)]
         cho_val = float(row.get("CHO(t)", 0.0))
 
@@ -280,7 +280,7 @@ def _replay_readings(patient_id: int, rows: List[dict], timestamps: List[datetim
 
 
 def _synthetic_readings(patient_id: int, now: datetime) -> List[CgmReading]:
-    """Fallback sintetico deterministico per ambienti di test senza CSV."""
+    """Deterministic synthetic fallback for test environments without CSVs."""
     readings: List[CgmReading] = []
     for step in range(20):
         ts = now - timedelta(minutes=5 * (19 - step))
@@ -303,9 +303,9 @@ def _seed_demo_meals(
     rows: List[dict], timestamps: List[datetime], predict: PredictFn,
 ) -> bool:
     """
-    Pasti dimostrativi: solo i pasti reali del dataset, con la previsione del modello
-    vero calcolata con lo stesso vettore esogeno usato quando il paziente dichiara un pasto.
-    Ritorna False se il servizio ML non risponde: il seed prosegue senza altri pasti.
+    Demo meals: only the real meals of the dataset, with the forecast of the real
+    model computed with the same exogenous vector used when the patient declares a meal.
+    Returns False if the ML service does not answer: the seed goes on without more meals.
     """
     meals = detect_dataset_meals(rows)
     segments = _segment_ids(rows)
@@ -320,20 +320,20 @@ def _seed_demo_meals(
             float(row[f"I(t+{k})"]) for k in range(1, FORECAST_STEPS + 1)
         ]
         exog = build_exogenous_vector(carbs_g, insulin_profile, previous)
-        # Controllo: il profilo CHO ricostruito deve coincidere con quello della riga.
+        # Check: the rebuilt CHO profile must match the one of the row.
         cho_row = [float(row["CHO(t)"])] + [
             float(row[f"CHO(t+{k})"]) for k in range(1, FORECAST_STEPS + 1)
         ]
         if max(abs(a - b) for a, b in zip(exog[1::2], cho_row, strict=True)) > 0.05:
-            logger.info("Pasto della riga %d (paziente %s) scartato: profilo CHO non ricostruibile.", r_i, code)
+            logger.info("Meal of row %d (patient %s) discarded: CHO profile cannot be rebuilt.", r_i, code)
             continue
         glucose_history = [float(row[c]) for c in _G_HIST]
         try:
             ml = predict(code, glucose_history, exog)
         except MlServiceUnavailableError:
             logger.warning(
-                "Servizio ML non raggiungibile: il seed prosegue senza pasti dimostrativi "
-                "(nessuna previsione inventata)."
+                "ML service unreachable: the seed goes on without demo meals "
+                "(no made-up forecast)."
             )
             return False
         risk_cls, outcome_code, outcome_msg, doc_flag = map_prediction_to_outcome(
@@ -350,7 +350,7 @@ def _seed_demo_meals(
                 carbs_g=carbs_g,
                 current_glucose_mmol=round(float(row["G(t)"]), 2),
                 forecasted_glucose_mmol=ml.forecasted_glucose_mmol_l,
-                # Valore misurato reale a +30 min (stessa riga del dataset).
+                # Real measured value at +30 min (same dataset row).
                 actual_glucose_30m_mmol=round(float(row["G(t+6)"]), 2),
                 risk_class=risk_cls,
                 outcome_code=outcome_code,
@@ -388,13 +388,13 @@ def _seed_database_locked(
     manager_pw: str | None = None,
     predict: PredictFn = call_ml_predict,
 ) -> Dict[str, str]:
-    # Gli account di test dell'SLA monitor non contano: il centro è ancora vuoto.
+    # The SLA monitor test accounts do not count: the center is still empty.
     existing_user = db.execute(select(User.id).where(User.is_test_account.is_(False)).limit(1)).first()
     if existing_user is not None:
         return {}
 
     if not patient_pw or not doctor_pw or not manager_pw:
-        raise ValueError("Il seed demo richiede password esplicite per pazienti, medici e manager.")
+        raise ValueError("The demo seed requires explicit passwords for patients, doctors and managers.")
 
     raw_now = datetime.now(timezone.utc)
     now = raw_now.replace(minute=(raw_now.minute // 5) * 5, second=0, microsecond=0)
@@ -403,24 +403,24 @@ def _seed_database_locked(
     manager_pw_hash = hash_password(manager_pw)
 
     doctors = _create_staff(db, doctor_pw_hash, manager_pw_hash)
-    # Il dataset non è nell'immagine; arriva da un volume montato
-    # in sola lettura (k8s/seed-demo-job.yaml). Se la cartella manca, il seed
-    # crea comunque gli account demo ma senza serie storiche.
+    # The dataset is not in the image; it comes from a read-only mounted
+    # volume (k8s/seed-demo-job.yaml). If the folder is missing, the seed
+    # still creates the demo accounts, but without time series.
     data_dir = Path(saas_settings.DATASET_DIR)
     if not data_dir.is_dir():
         logger.warning(
-            "Dataset OhioT1DM non trovato in '%s': i pazienti demo saranno creati senza serie storiche. "
-            "Montare la cartella come volume e impostare DATASET_DIR (vedi k8s/seed-demo-job.yaml).",
+            "OhioT1DM dataset not found in '%s': the demo patients will be created without time series. "
+            "Mount the folder as a volume and set DATASET_DIR (see k8s/seed-demo-job.yaml).",
             data_dir,
         )
-    # Tutta la parte di replay (circa 4 giorni per paziente, una lettura ogni 5 minuti):
-    # è anche l'unico dato da cui il retraining può costruire finestre nuove per il Champion.
+    # The whole replay part (about 4 days per patient, one reading every 5 minutes):
+    # it is also the only data from which retraining can build new windows for the Champion.
     max_rows = 30 if force_minimal else 5000
 
     created_patients: List[Patient] = []
     device_keys: Dict[str, str] = {}
-    # Le previsioni dei pasti demo arrivano solo dal modello vero. Se il servizio ML non
-    # risponde, il seed prosegue senza pasti: nessuna previsione viene inventata.
+    # The forecasts of the demo meals come only from the real model. If the ML service does not
+    # answer, the seed goes on without meals: no forecast is made up.
     ml_available = True
 
     for code, full_name, doc_idx, diet_limit in DEMO_PATIENTS:
@@ -435,7 +435,7 @@ def _seed_database_locked(
             if ml_available:
                 ml_available = _seed_demo_meals(db, patient, code, diet_limit, rows, timestamps, predict)
         else:
-            # Nessun pasto nel fallback: senza dataset non ci sono pasti reali da riprodurre.
+            # No meals in the fallback: without the dataset there are no real meals to replay.
             db.add_all(_synthetic_readings(patient.id, now))
 
     db.flush()
@@ -443,9 +443,9 @@ def _seed_database_locked(
     _seed_sample_interventions(db, created_patients, doctors, now)
 
     db.commit()
-    # La vista aggregata del manager è materializzata: va rigenerata dopo il caricamento,
-    # altrimenti resta vuota fino al primo giro del job di aggregazione (ogni 15 minuti).
+    # The manager aggregate view is materialised: it must be refreshed after loading,
+    # otherwise it stays empty until the first run of the aggregation job (every 15 minutes).
     repo.refresh_manager_views(db)
     db.commit()
-    logger.info(f"[✓] Seed iniziale completato: {len(created_patients)} pazienti OhioT1DM caricati.")
+    logger.info(f"[✓] Initial seed completed: {len(created_patients)} OhioT1DM patients loaded.")
     return device_keys

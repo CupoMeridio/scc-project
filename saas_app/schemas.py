@@ -1,6 +1,6 @@
 """
 FILE: saas_app/schemas.py
-RUOLO: Schemi Pydantic v2 con validazione limite 72 byte bcrypt e normalizzazione UTC.
+PURPOSE: Pydantic v2 schemas with the 72-byte bcrypt limit check and UTC normalisation.
 """
 
 from datetime import datetime, timezone
@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 def _check_bcrypt_length(password: str) -> str:
     if len(password.encode("utf-8")) > 72:
-        raise ValueError("La password non può superare 72 byte UTF-8.")
+        raise ValueError("The password cannot exceed 72 UTF-8 bytes.")
     return password
 
 
@@ -46,7 +46,7 @@ class UserInfo(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    """Login completo (user presente) oppure in attesa del codice TOTP (mfa_required)."""
+    """Complete login (user present) or waiting for the TOTP code (mfa_required)."""
 
     mfa_required: bool = False
     expires_in_minutes: Optional[int] = None
@@ -72,11 +72,11 @@ class TotpSetupResponse(BaseModel):
 
 
 class MealDeclareRequest(BaseModel):
-    """Il paziente dichiara solo i carboidrati (RF03): ogni altro campo viene rifiutato (422)."""
+    """The patient declares only the carbohydrates (RF03): any other field is rejected (422)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    carbs_g: float = Field(..., ge=0.0, le=300.0, description="Carboidrati del pasto in grammi")
+    carbs_g: float = Field(..., ge=0.0, le=300.0, description="Meal carbohydrates in grams")
 
 
 class MealDeclareResponse(BaseModel):
@@ -84,7 +84,7 @@ class MealDeclareResponse(BaseModel):
     declared_at: datetime
     carbs_g: float
     diet_carb_limit_g: float
-    # Nulli quando l'esito è NO_RECENT_DATA: nessun valore inventato (N5).
+    # Null when the outcome is NO_RECENT_DATA: no made-up value (N5).
     current_glucose_mmol_l: Optional[float] = None
     current_glucose_mg_dl: Optional[float] = None
     forecasted_glucose_mmol_l: Optional[float] = None
@@ -97,8 +97,8 @@ class MealDeclareResponse(BaseModel):
 
 
 class CgmPoint(BaseModel):
-    # from_attributes: un CgmReading ORM si converte direttamente in CgmPoint
-    # (CgmPoint.model_validate(reading)) senza ripetere la mappatura dei campi.
+    # from_attributes: a CgmReading ORM object converts directly into CgmPoint
+    # (CgmPoint.model_validate(reading)) without repeating the field mapping.
     model_config = ConfigDict(from_attributes=True)
 
     recorded_at: datetime
@@ -108,13 +108,13 @@ class CgmPoint(BaseModel):
 
 
 class MealHistoryItem(BaseModel):
-    # from_attributes: un MealPrediction ORM si converte con MealHistoryItem.model_validate(meal).
+    # from_attributes: a MealPrediction ORM object converts with MealHistoryItem.model_validate(meal).
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     declared_at: datetime
     carbs_g: float
-    # Nulli quando l'esito è NO_RECENT_DATA: nessun valore inventato (N5).
+    # Null when the outcome is NO_RECENT_DATA: no made-up value (N5).
     current_glucose_mmol: Optional[float] = None
     forecasted_glucose_mmol: Optional[float] = None
     actual_glucose_30m_mmol: Optional[float] = None
@@ -122,7 +122,7 @@ class MealHistoryItem(BaseModel):
     outcome_code: str
     outcome_message: str
     doctor_flag: bool
-    # Nullo finché il medico non ha visto il flag (RF09).
+    # Null until the doctor has seen the flag (RF09).
     flag_reviewed_at: Optional[datetime] = None
 
 
@@ -156,7 +156,7 @@ class DoctorPatientItem(BaseModel):
     active_flags_count: int
     status_color: Literal["green", "orange", "red"]
     status_summary: str
-    # Consenso revocato: i dati del paziente saranno cancellati dal job di retention.
+    # Consent withdrawn: the patient's data will be deleted by the retention job.
     consent_withdrawn: bool = False
 
 
@@ -170,7 +170,7 @@ class InterventionItem(BaseModel):
 
 
 class DeviationItem(BaseModel):
-    """RF11: confronto puntuale tra previsione e glicemia misurata a +30 minuti."""
+    """RF11: point comparison between forecast and glucose measured at +30 minutes."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -179,12 +179,12 @@ class DeviationItem(BaseModel):
     target_at: datetime
     forecasted_glucose_mmol: float
     actual_glucose_30m_mmol: float
-    deviation_mmol: float  # previsto - misurato: positivo = sovrastima
+    deviation_mmol: float  # forecast - measured: positive = overestimation
     significant: bool
 
 
 class TrendItem(BaseModel):
-    """RF12: trend rilevato nel periodo."""
+    """RF12: trend detected in the period."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -194,7 +194,7 @@ class TrendItem(BaseModel):
 
 
 class PatientTrendSummary(BaseModel):
-    # Nullo finché non esiste almeno una coppia previsione/reale (P9): non si inventa 0.0.
+    # Null until at least one forecast/actual pair exists (P9): no 0.0 is made up.
     mean_prediction_error_mmol: Optional[float] = None
     model_bias_label: str
     above_diet_meals_pct: float
@@ -221,8 +221,8 @@ class DoctorPatientDetailResponse(BaseModel):
     range: Literal["week", "month", "year"]
     readings: List[CgmPoint]
     meals: List[MealHistoryItem]
-    # Flag non ancora visti dal medico, di qualsiasi periodo: la revisione non dipende
-    # dall'intervallo scelto per il grafico (RF09).
+    # Flags not yet seen by the doctor, from any period: the review does not depend
+    # on the interval chosen for the chart (RF09).
     pending_flags: List[MealHistoryItem]
     deviations: List[DeviationItem]
     interventions: List[InterventionItem]
@@ -230,7 +230,7 @@ class DoctorPatientDetailResponse(BaseModel):
 
 
 class ReviewFlagsRequest(BaseModel):
-    """Flag da segnare come visti: elenco di pasti, oppure nessun elenco per tutti quelli in attesa."""
+    """Flags to mark as seen: a list of meals, or no list for all the pending ones."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -250,12 +250,12 @@ class RegisterPatientRequest(BaseModel):
     diet_carb_limit_g: float = Field(default=60.0, ge=10.0, le=300.0)
     target_min_mmol: float = Field(default=3.9, ge=2.5, le=6.0)
     target_max_mmol: float = Field(default=10.0, ge=6.0, le=18.0)
-    # Il medico dichiara di aver raccolto il consenso del paziente: senza, nessuna registrazione.
+    # The doctor declares having collected the patient's consent: without it, no registration.
     consent_confirmed: Literal[True]
 
 
 class RegisterPatientResponse(DoctorPatientItem):
-    """Esito della registrazione: include la password temporanea mostrata una sola volta."""
+    """Registration outcome: includes the temporary password shown only once."""
 
     temporary_password: str
 
@@ -292,7 +292,7 @@ class PodMetricSummary(BaseModel):
 
 
 class SlaMonitorSummary(BaseModel):
-    """Misure dell'SLA monitor nelle ultime ore (percorso della previsione attraverso il gateway)."""
+    """SLA monitor measures over the last hours (forecast path through the gateway)."""
 
     window_hours: int
     forecast_checks: int
@@ -302,7 +302,7 @@ class SlaMonitorSummary(BaseModel):
     ingest_checks: int
     ingest_ok_pct: Optional[float] = None
     last_check_at: Optional[datetime] = None
-    # Ultimo controllo settimanale del Champion: ok, alert, insufficient_data o unknown.
+    # Latest weekly Champion check: ok, alert, insufficient_data or unknown.
     model_quality_status: str = "unknown"
 
 
@@ -314,14 +314,14 @@ class ManagerDashboardResponse(BaseModel):
     total_interventions: int
     interventions_by_model_error: int
     interventions_by_patient_behavior: int
-    # Nullo finché non esiste almeno una coppia previsione/reale (P9): non si inventa 0.0.
+    # Null until at least one forecast/actual pair exists (P9): no 0.0 is made up.
     avg_prediction_mae_mmol: Optional[float] = None
     avg_meals_per_patient_per_day: float
     weekly_interventions: List[WeeklyInterventionsPoint]
     aggregated_risk_distribution: Dict[str, int]
-    # Istante in cui la vista aggregata è stata generata (punto 12): i dati non sono in tempo reale.
+    # Instant at which the aggregate view was generated (point 12): the data is not real-time.
     aggregates_generated_at: Optional[datetime] = None
-    # Vero se il centro ha meno di 5 pazienti: le statistiche non vengono mostrate.
+    # True if the center has fewer than 5 patients: the statistics are not shown.
     small_group_suppressed: bool = False
     service_available: bool
     ml_pods_online: int
@@ -336,9 +336,9 @@ class CgmIngestRequest(BaseModel):
     patient_code: Optional[str] = Field(default=None, min_length=1, max_length=32)
     glucose_mmol: float = Field(..., ge=1.0, le=35.0)
     insulin_u: float = Field(default=0.0, ge=0.0, le=100.0)
-    # Profilo di insulina dei prossimi 30 minuti, I(t+1..t+6), calcolato dal dispositivo
-    # del paziente (§1.4) dalle dosi già erogate. Nel progetto il dispositivo è simulato:
-    # i valori sono quelli della stessa riga del CSV OhioT1DM da cui arriva G(t).
+    # Insulin profile of the next 30 minutes, I(t+1..t+6), computed by the patient's
+    # device (§1.4) from the doses already delivered. In the project the device is simulated:
+    # the values come from the same OhioT1DM CSV row as G(t).
     insulin_next_u: List[float] = Field(..., min_length=6, max_length=6)
     cho_rate: float = Field(default=0.0, ge=0.0, le=15.0)
     recorded_at: Optional[datetime] = None
@@ -347,7 +347,7 @@ class CgmIngestRequest(BaseModel):
     @classmethod
     def check_insulin_range(cls, values: List[float]) -> List[float]:
         if any(v < 0.0 or v > 100.0 for v in values):
-            raise ValueError("Ogni valore di insulin_next_u deve essere tra 0 e 100.")
+            raise ValueError("Each insulin_next_u value must be between 0 and 100.")
         return values
 
     @field_validator("recorded_at")

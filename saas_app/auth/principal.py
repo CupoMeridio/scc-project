@@ -1,4 +1,4 @@
-"""Verifica del token di accesso e dependency FastAPI: utente corrente, passi obbligatori, RBAC."""
+"""Access token verification and FastAPI dependencies: current user, mandatory steps, RBAC."""
 
 from typing import Callable, Optional, Union
 
@@ -24,15 +24,15 @@ _PASSWORD_CHANGE_ALLOWED_PATHS = frozenset({
     "/api/auth/me",
     "/api/auth/change-password",
     "/api/auth/logout",
-    # La verifica per l'Ingress controlla identità, stato e ruolo. Il cambio
-    # password obbligatorio lo impongono i servizi, che restituiscono il codice
-    # PASSWORD_CHANGE_REQUIRED letto dal frontend: un 403 dell'Ingress lo perderebbe.
+    # The Ingress verification checks identity, status and role. The mandatory password
+    # change is enforced by the services, which return the PASSWORD_CHANGE_REQUIRED
+    # code read by the frontend: a 403 from the Ingress would lose it.
     "/api/auth/verify",
 })
 
 
-# Finché un medico o il responsabile non attiva il secondo fattore, l'account raggiunge solo
-# le pagine per attivarlo (e per cambiare la password temporanea).
+# Until a doctor or the manager enables the second factor, the account reaches only
+# the pages to enable it (and to change the temporary password).
 _MFA_SETUP_ALLOWED_PATHS = _PASSWORD_CHANGE_ALLOWED_PATHS | {
     "/api/auth/totp/setup",
     "/api/auth/totp/activate",
@@ -40,13 +40,13 @@ _MFA_SETUP_ALLOWED_PATHS = _PASSWORD_CHANGE_ALLOWED_PATHS | {
 
 
 def _enforce_pending_steps(must_change_password: bool, mfa_setup: bool, request_path: str) -> None:
-    """Prima il cambio della password temporanea, poi l'attivazione del secondo fattore."""
+    """First the temporary password change, then the second factor enrolment."""
     if must_change_password and request_path not in _PASSWORD_CHANGE_ALLOWED_PATHS:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
                 "code": "PASSWORD_CHANGE_REQUIRED",
-                "message": "È necessario cambiare la password prima di continuare.",
+                "message": "You must change your password before continuing.",
             },
         )
     if mfa_setup and request_path not in _MFA_SETUP_ALLOWED_PATHS:
@@ -54,18 +54,18 @@ def _enforce_pending_steps(must_change_password: bool, mfa_setup: bool, request_
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
                 "code": "MFA_SETUP_REQUIRED",
-                "message": "Attiva il secondo fattore (TOTP) prima di continuare.",
+                "message": "Enable the second factor (TOTP) before continuing.",
             },
         )
 
 
 def _extract_raw_token(request: Request) -> Optional[str]:
-    """Solo cookie HttpOnly. Bearer rimosso."""
+    """The access token is read only from the HttpOnly cookie."""
     return request.cookies.get(saas_settings.COOKIE_NAME)
 
 
 def decode_token_locally(raw_token: str, db: Optional[Session] = None) -> dict:
-    """Verifica locale della firma asimmetrica EdDSA tramite chiave pubblica + stato revoca."""
+    """Local verification of the asymmetric EdDSA signature with the public key + revocation status."""
     try:
         payload = jwt.decode(
             raw_token,
@@ -76,12 +76,12 @@ def decode_token_locally(raw_token: str, db: Optional[Session] = None) -> dict:
         if not jti or not payload.get("sub") or not payload.get("role"):
             raise ValueError("Missing claims")
         if "typ" in payload:
-            # Cookie del browser noto o di login a metà: firmati con la stessa chiave, non sono sessioni.
+            # Known-browser or half-login cookies: signed with the same key, they are not sessions.
             raise ValueError("Not an access token")
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token non valido o scaduto.",
+            detail="Invalid or expired token.",
         ) from None
 
     _check_redis_revocation(payload)
@@ -90,13 +90,13 @@ def decode_token_locally(raw_token: str, db: Optional[Session] = None) -> dict:
         if revoked is not None:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Sessione revocata.",
+                detail="Session revoked.",
             )
     return payload
 
 
 def verify_stateless_principal(raw_token: str, request_path: str) -> AuthenticatedUser:
-    """Verifica autonoma nei servizi paziente, medico e manager: nessuna chiamata HTTP all'IAM (V1)."""
+    """Standalone verification in the patient, doctor and manager services: no HTTP call to the IAM (V1)."""
     payload = decode_token_locally(raw_token, db=None)
     must_change = bool(payload.get("mcp", False))
     _enforce_pending_steps(must_change, bool(payload.get("mfs", False)), request_path)
@@ -110,7 +110,7 @@ def verify_stateless_principal(raw_token: str, request_path: str) -> Authenticat
 
 
 def verify_local_user_from_token(raw_token: str, request_path: str, db: Session) -> User:
-    """Verifica firma EdDSA, revoca, stato utente, pwdv e cambio password sul DB IAM."""
+    """Verify EdDSA signature, revocation, user status, pwdv and password change on the IAM DB."""
     payload = decode_token_locally(raw_token, db=db)
     user_id = int(payload["sub"])
 
@@ -118,17 +118,17 @@ def verify_local_user_from_token(raw_token: str, request_path: str, db: Session)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Utente non trovato.",
+            detail="User not found.",
         )
     if not user.can_sign_in:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account disattivato o non attivo.",
+            detail="Account disabled or not active.",
         )
     if payload.get("pwdv") != password_version(user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Sessione non più valida. Effettua di nuovo il login.",
+            detail="Session no longer valid. Log in again.",
         )
     _enforce_pending_steps(user.must_change_password, mfa_setup_required(user), request_path)
     return user
@@ -142,13 +142,13 @@ def get_current_user(
     if not raw_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Autenticazione richiesta (RF01).",
+            detail="Authentication required (RF01).",
         )
     if saas_settings.SERVICE_MODE in STATELESS_AUTH_MODES:
         principal = verify_stateless_principal(raw_token, request.url.path)
     else:
         principal = verify_local_user_from_token(raw_token, request.url.path, db)
-    # Dopo l'autenticazione: la chiave è l'utente verificato, non un valore scelto dal client.
+    # After authentication: the key is the verified user, not a value chosen by the client.
     user_rate_limiter.check_and_record(str(principal.id))
     return principal
 
@@ -161,7 +161,7 @@ def require_roles(*allowed_roles: str) -> Callable[[Principal], Principal]:
         if current_user.role not in allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Accesso negato al ruolo '{current_user.role}'.",
+                detail=f"Access denied for role '{current_user.role}'.",
             )
         return current_user
 

@@ -1,13 +1,13 @@
 """
 FILE: saas_app/sla_accounts.py
-RUOLO: Account di test dell'SLA monitor, creati (o riallineati ai Secret) dal Job di seed.
+PURPOSE: Test accounts of the SLA monitor, created (or realigned with the Secrets) by the seed Job.
 
-- un medico di riferimento disattivato (non può entrare): serve solo come medico del
-  paziente di test, che come ogni paziente deve averne uno;
-- il paziente di test, con consenso, password e chiave del dispositivo simulato presi dal
+- a deactivated reference doctor (cannot log in): it only serves as the doctor of the
+  test patient, who like every patient must have one;
+- the test patient, with consent, password and simulated device key taken from the
   Secret `sla-monitor-secrets`.
-Entrambi sono marcati come account di test: le statistiche del centro e i dati di training
-non li contano.
+Both are flagged as test accounts: the center statistics and the training data
+do not count them.
 """
 
 import logging
@@ -42,14 +42,14 @@ def ensure_sla_monitor_accounts(db: Session, password: str, device_key: str) -> 
         db.add(user)
         db.flush()
         patient = Patient(user_id=user.id, doctor_id=doctor.id, patient_code=SLA_PATIENT_CODE,
-                          full_name="Paziente di test dell'SLA monitor", email="sla-monitor@diabetes-saas.local",
+                          full_name="SLA monitor test patient", email="sla-monitor@diabetes-saas.local",
                           consent_given_at=datetime.now(timezone.utc))
         db.add(patient)
         db.flush()
         db.add(Device(patient_id=patient.id, key_hash=hash_device_key(device_key)))
-        logger.info("[✓] Account di test dell'SLA monitor creati.")
+        logger.info("[✓] SLA monitor test accounts created.")
     else:
-        # Il Secret resta la fonte: dopo una rigenerazione password e chiave si riallineano.
+        # The Secret stays the source: after a regeneration password and key are realigned.
         user.password_hash = hash_password(password)
         user.is_test_account = True
         patient = repo.get_patient_by_user_id(db, user.id)
@@ -59,5 +59,5 @@ def ensure_sla_monitor_accounts(db: Session, password: str, device_key: str) -> 
             db.query(Device).filter(Device.patient_id == patient.id, Device.revoked_at.is_(None)).update(
                 {Device.revoked_at: datetime.now(timezone.utc)})
             db.add(Device(patient_id=patient.id, key_hash=key_hash))
-        logger.info("[✓] Account di test dell'SLA monitor riallineati al Secret.")
+        logger.info("[✓] SLA monitor test accounts realigned with the Secret.")
     db.commit()

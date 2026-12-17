@@ -1,6 +1,6 @@
 """
 FILE: saas_app/config.py
-RUOLO: Configurazione 12-Factor con isolamento per zona (SERVICE_MODE), JWT EdDSA e segreti dedicati.
+PURPOSE: 12-Factor configuration with per-zone isolation (SERVICE_MODE), EdDSA JWT and dedicated secrets.
 """
 
 import logging
@@ -15,7 +15,7 @@ _INSECURE_DEFAULTS = {
 }
 
 VALID_SERVICE_MODES = frozenset({"all", "iam", "patient", "doctor", "manager", "ingest"})
-# Servizi che verificano i token in locale (chiave pubblica + identity store), senza chiamare l'IAM.
+# Services that verify tokens locally (public key + identity store), without calling the IAM.
 STATELESS_AUTH_MODES = frozenset({"patient", "doctor", "manager"})
 
 
@@ -30,40 +30,40 @@ class SaasSettings:
         "DATABASE_URL",
         "sqlite:///./saas_local.db",
     )
-    # Connessioni PostgreSQL per processo: pool + overflow. Ogni servizio le dimensiona nel suo
-    # manifest perché la somma al massimo delle repliche (HPA) resti sotto max_connections
-    # (k8s/postgres-ha.yaml, verificato da tests/test_zone_architecture.py). Oltre il pool le
-    # richieste attendono una connessione libera fino a DB_POOL_TIMEOUT secondi, invece di
-    # far fallire PostgreSQL con "too many clients".
+    # PostgreSQL connections per process: pool + overflow. Each service sizes them in its
+    # manifest so that the total at the maximum number of replicas (HPA) stays below max_connections
+    # (k8s/postgres-ha.yaml, checked by tests/test_zone_architecture.py). Beyond the pool,
+    # requests wait for a free connection for up to DB_POOL_TIMEOUT seconds, instead of
+    # making PostgreSQL fail with "too many clients".
     DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "2"))
     DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "1"))
     DB_POOL_TIMEOUT: int = int(os.getenv("DB_POOL_TIMEOUT", "10"))
 
-    # Firma asimmetrica EdDSA (Ed25519): chiave privata SOLO in IAM; chiave pubblica nei servizi
-    # per verifica locale senza chiamate HTTP verso IAM ad ogni richiesta (V1).
+    # EdDSA (Ed25519) asymmetric signature: private key ONLY in the IAM; public key in the services
+    # for local verification without HTTP calls to the IAM at each request (V1).
     JWT_PRIVATE_KEY_PEM: str = os.getenv("JWT_PRIVATE_KEY_PEM", "").replace("\\n", "\n")
     JWT_PUBLIC_KEY_PEM: str = os.getenv("JWT_PUBLIC_KEY_PEM", "").replace("\\n", "\n")
-    # Token di accesso brevi (15 minuti), rinnovati con un refresh token monouso; la sessione
-    # termina comunque REFRESH_SESSION_HOURS dopo il login.
+    # Short access tokens (15 minutes), renewed with a single-use refresh token; the session
+    # ends anyway REFRESH_SESSION_HOURS after login.
     JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "15"))
     REFRESH_SESSION_HOURS: int = int(os.getenv("REFRESH_SESSION_HOURS", "8"))
 
-    # Provisioning pazienti in due passi (SOLO servizio medico -> iam con credenziale dedicata).
-    # Il manager non possiede alcuna credenziale né percorso di rete verso IAM.
+    # Two-step patient provisioning (ONLY doctor service -> iam with a dedicated credential).
+    # The manager holds no credential nor network path towards the IAM.
     IAM_INTERNAL_URL: str = os.getenv("IAM_INTERNAL_URL", "")
     IAM_PROVISION_TOKEN: str = os.getenv("IAM_PROVISION_TOKEN", "")
     IAM_CA_CERT_PATH: str = os.getenv("IAM_CA_CERT_PATH", "")
 
     COOKIE_NAME: str = os.getenv("COOKIE_NAME", "__Host-scc_session")
-    # Cookie firmato di un browser che ha già fatto login con l'account: esenta dal ritardo
-    # sui tentativi falliti, così chi indovina password non blocca l'utente legittimo.
+    # Signed cookie of a browser that has already logged in with the account: it is exempt from the delay
+    # on failed attempts, so whoever guesses passwords cannot lock out the legitimate user.
     KNOWN_BROWSER_COOKIE_NAME: str = os.getenv("KNOWN_BROWSER_COOKIE_NAME", "__Host-scc_known")
     REFRESH_COOKIE_NAME: str = os.getenv("REFRESH_COOKIE_NAME", "__Host-scc_refresh")
-    # Login a due passi: dopo la password, un cookie breve attende il codice TOTP.
+    # Two-step login: after the password, a short cookie waits for the TOTP code.
     MFA_COOKIE_NAME: str = os.getenv("MFA_COOKIE_NAME", "__Host-scc_mfa")
-    # Chiave AES-256 (64 caratteri esadecimali) dei segreti TOTP: solo nell'IAM.
+    # AES-256 key (64 hexadecimal characters) of the TOTP secrets: only in the IAM.
     TOTP_ENCRYPTION_KEY: str = os.getenv("TOTP_ENCRYPTION_KEY", "")
-    # Ruoli per cui il secondo fattore è obbligatorio; per i pazienti è facoltativo.
+    # Roles for which the second factor is mandatory; for patients it is optional.
     TOTP_REQUIRED_ROLES: frozenset = frozenset(
         r.strip() for r in os.getenv("TOTP_REQUIRED_ROLES", "doctor,manager").split(",") if r.strip()
     )
@@ -87,23 +87,23 @@ class SaasSettings:
     REDIS_REVOCATION_URL: str = os.getenv("REDIS_REVOCATION_URL", "")
     REDIS_CA_CERT_PATH: str = os.getenv("REDIS_CA_CERT_PATH", "")
     REDIS_QUEUE_NAME: str = os.getenv("REDIS_QUEUE_NAME", "cgm:ingest:queue")
-    # Contatori di rate limit condivisi tra repliche: utente ACL `ratelimit_rw`, che può solo
-    # incrementare e far scadere chiavi `ratelimit:*` (paziente, medico e manager non hanno REDIS_URL).
+    # Rate limit counters shared across replicas: ACL user `ratelimit_rw`, which can only
+    # increment and expire `ratelimit:*` keys (patient, doctor and manager have no REDIS_URL).
     REDIS_RATELIMIT_URL: str = os.getenv("REDIS_RATELIMIT_URL", "")
 
-    # Rate limit per singolo utente autenticato (punto 10). Lo SLA è 5000 richieste/min in
-    # totale (~83/s): un utente può usarne al massimo 120/min (2/s, circa il 2.4%), molto sopra
-    # l'uso reale (ogni pagina fa 2-5 chiamate API). La dichiarazione del pasto chiama il
-    # modello: 6/min per paziente. Valore 0 = limite disattivato (solo per gli stress test).
-    # Periodo di conservazione dei campioni, dei pasti e delle previsioni concordato con il
-    # centro: oltre, il job di retention li cancella.
+    # Rate limit per authenticated user (point 10). The SLA is 5000 requests/min in
+    # total (~83/s): a user can use at most 120/min (2/s, about 2.4%), well above
+    # real use (each page makes 2-5 API calls). Meal declaration calls the
+    # model: 6/min per patient. Value 0 = limit disabled (stress tests only).
+    # Retention period of samples, meals and predictions agreed with the
+    # center: past it, the retention job deletes them.
     RETENTION_DAYS: int = int(os.getenv("RETENTION_DAYS", "365"))
     USER_RATE_LIMIT_PER_MIN: int = int(os.getenv("USER_RATE_LIMIT_PER_MIN", "120"))
     MEAL_RATE_LIMIT_PER_MIN: int = int(os.getenv("MEAL_RATE_LIMIT_PER_MIN", "6"))
 
 
-    # Il dataset OhioT1DM non è né nel git né nell'immagine seed.
-    # Il Job di seed lo riceve da un volume montato in sola lettura (k8s/seed-demo-job.yaml).
+    # The OhioT1DM dataset is neither in git nor in the seed image.
+    # The seed Job receives it from a read-only mounted volume (k8s/seed-demo-job.yaml).
     DATASET_DIR: str = os.getenv(
         "DATASET_DIR",
         "Diabetes/GlucoseClassification",
@@ -119,15 +119,15 @@ class SaasSettings:
 
     def validate_security_secrets(self, require_jwt: bool = True) -> None:
         """
-        Fail-fast all'avvio se mancano chiavi o token validi per la zona attiva.
+        Fail fast at startup if keys or valid tokens for the active zone are missing.
 
-        - `iam` / `all`: richiede JWT_PRIVATE_KEY_PEM + JWT_PUBLIC_KEY_PEM (Ed25519).
-        - `iam` e `doctor`: usano `IAM_PROVISION_TOKEN` dedicata per registrazione pazienti.
-        - `patient`, `doctor` e `manager`: verificano i JWT in locale con `JWT_PUBLIC_KEY_PEM` (zero segreti condivisi per auth).
-        - `ingest` / `worker` / `seed`: non usano chiavi JWT né token di provisioning.
+        - `iam` / `all`: require JWT_PRIVATE_KEY_PEM + JWT_PUBLIC_KEY_PEM (Ed25519).
+        - `iam` and `doctor`: use the dedicated `IAM_PROVISION_TOKEN` for patient registration.
+        - `patient`, `doctor` and `manager`: verify JWTs locally with `JWT_PUBLIC_KEY_PEM` (zero shared secrets for auth).
+        - `ingest` / `worker` / `seed`: use neither JWT keys nor provisioning tokens.
         """
         if self.SERVICE_MODE not in VALID_SERVICE_MODES:
-            raise RuntimeError(f"[FAIL-CLOSED] SERVICE_MODE '{self.SERVICE_MODE}' non valido.")
+            raise RuntimeError(f"[FAIL-CLOSED] Invalid SERVICE_MODE '{self.SERVICE_MODE}'.")
 
         if self.SAAS_ENV == "test":
             return
@@ -137,18 +137,18 @@ class SaasSettings:
 
         if not (1 <= self.JWT_EXPIRE_MINUTES <= 15):
             raise RuntimeError(
-                "[FAIL-CLOSED] JWT_EXPIRE_MINUTES in produzione deve essere compreso tra 1 e 15 minuti."
+                "[FAIL-CLOSED] In production JWT_EXPIRE_MINUTES must be between 1 and 15 minutes."
             )
         if not (1 <= self.REFRESH_SESSION_HOURS <= 8):
-            raise RuntimeError("[FAIL-CLOSED] REFRESH_SESSION_HOURS in produzione deve essere compreso tra 1 e 8 ore.")
+            raise RuntimeError("[FAIL-CLOSED] In production REFRESH_SESSION_HOURS must be between 1 and 8 hours.")
 
         if self.SERVICE_MODE in ("all", "iam") and "BEGIN PRIVATE KEY" not in self.JWT_PRIVATE_KEY_PEM:
-            raise RuntimeError("[FAIL-CLOSED] JWT_PRIVATE_KEY_PEM (Ed25519 PKCS8) mancante o non valida.")
+            raise RuntimeError("[FAIL-CLOSED] JWT_PRIVATE_KEY_PEM (Ed25519 PKCS8) missing or invalid.")
 
         if (self.SERVICE_MODE in ("all", "iam") or self.SERVICE_MODE in STATELESS_AUTH_MODES) and (
             "BEGIN PUBLIC KEY" not in self.JWT_PUBLIC_KEY_PEM
         ):
-            raise RuntimeError("[FAIL-CLOSED] JWT_PUBLIC_KEY_PEM (Ed25519 SPKI) mancante o non valida.")
+            raise RuntimeError("[FAIL-CLOSED] JWT_PUBLIC_KEY_PEM (Ed25519 SPKI) missing or invalid.")
 
         needs_provision_token = self.SERVICE_MODE == "iam" or (
             self.SERVICE_MODE == "doctor" and bool(self.IAM_INTERNAL_URL)
@@ -157,18 +157,18 @@ class SaasSettings:
             self.IAM_PROVISION_TOKEN in _INSECURE_DEFAULTS or len(self.IAM_PROVISION_TOKEN) < 32
         ):
             raise RuntimeError(
-                "[FAIL-CLOSED] IAM_PROVISION_TOKEN mancante, insicuro o inferiore a 32 caratteri."
+                "[FAIL-CLOSED] IAM_PROVISION_TOKEN missing, insecure or shorter than 32 characters."
             )
 
         if self.SERVICE_MODE in ("all", "iam") and not re.fullmatch(r"[0-9a-fA-F]{64}", self.TOTP_ENCRYPTION_KEY):
-            raise RuntimeError("[FAIL-CLOSED] TOTP_ENCRYPTION_KEY mancante o diversa da 32 byte esadecimali.")
+            raise RuntimeError("[FAIL-CLOSED] TOTP_ENCRYPTION_KEY missing or not 32 hexadecimal bytes.")
 
 
 saas_settings = SaasSettings()
 
 
 def configure_logging() -> None:
-    """Formato di log comune ai servizi e ai job SaaS (nome del componente in ogni riga)."""
+    """Log format shared by the SaaS services and jobs (component name on every line)."""
     logging.basicConfig(
         level=getattr(logging, saas_settings.LOG_LEVEL, logging.INFO),
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",

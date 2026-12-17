@@ -1,7 +1,7 @@
-"""Model Repository: versioni immutabili del modello, promozione, rollback e report di qualità.
+"""Model Repository: immutable model versions, promotion, rollback and quality reports.
 
-storage (versioni su disco), http (API FastAPI) e cli (comandi dell'amministratore);
-la configurazione è in config.
+storage (versions on disk), http (FastAPI API) and cli (administrator commands);
+the configuration is in config.
 """
 
 from .cli import main

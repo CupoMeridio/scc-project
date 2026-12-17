@@ -1,6 +1,6 @@
 """
 FILE: saas_app/services/ingestion_service.py
-RUOLO: Ingestione asincrona via coda Redis + persistenza immutabile su PostgreSQL.
+PURPOSE: Asynchronous ingestion through the Redis queue + immutable persistence on PostgreSQL.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -16,7 +16,7 @@ from saas_app.schemas import CgmIngestRequest, CgmIngestResponse
 
 
 def _validate_timestamp(ts: datetime) -> datetime:
-    """Valida che il timestamp sia entro la finestra consentita."""
+    """Check that the timestamp is within the allowed window."""
     now = datetime.now(timezone.utc)
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=timezone.utc)
@@ -25,12 +25,12 @@ def _validate_timestamp(ts: datetime) -> datetime:
     if ts > future_limit:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Timestamp nel futuro non consentito.",
+            detail="Timestamp in the future not allowed.",
         )
     if ts < past_limit:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Timestamp troppo vecchio.",
+            detail="Timestamp too old.",
         )
     return ts
 
@@ -56,7 +56,7 @@ def enqueue_or_ingest_sample(
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Coda di ingestione CGM temporaneamente non disponibile.",
+                detail="CGM ingestion queue temporarily unavailable.",
             ) from exc
         return CgmIngestResponse(status="queued", patient_code=patient.patient_code, recorded_at=ts)
 
@@ -78,8 +78,8 @@ def persist_sample(
         cho_rate=payload.cho_rate,
     )
     if inserted:
-        # Verità a terra (P9): la lettura appena salvata chiude i pasti il cui +30 min
-        # è ora raggiunto, in modo che previsione e misurato siano confrontabili.
+        # Ground truth (P9): the reading just stored closes the meals whose +30 min
+        # has now been reached, so that forecast and measurement can be compared.
         repo.backfill_meal_ground_truth(db, patient.id, effective_ts, payload.glucose_mmol)
     db.commit()
     status_str = "ingested" if inserted else "duplicate"

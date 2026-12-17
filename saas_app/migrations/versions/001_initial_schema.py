@@ -1,7 +1,7 @@
-"""Initial SaaS schema: tabelle, trigger append-only audit_logs, viste e permessi per 6 ruoli DB.
+"""Initial SaaS schema: tables, append-only audit_logs trigger, views and permissions for 6 DB roles.
 
-Le password/creazioni dei 6 ruoli DB sono gestite dichiarativamente da CloudNativePG
-(`managed.roles` in k8s/postgres-ha.yaml): `saas_migrator` non richiede CREATEROLE (V8).
+The passwords/creation of the 6 DB roles are managed declaratively by CloudNativePG
+(`managed.roles` in k8s/postgres-ha.yaml): `saas_migrator` does not need CREATEROLE (V8).
 """
 import os
 from typing import Sequence, Union
@@ -140,7 +140,7 @@ def upgrade() -> None:
     )
     op.create_index("ix_audit_logs_actor_user_id", "audit_logs", ["actor_user_id"])
 
-    # --- Viste SQL aggregate per Manager (percorso unico SQLite/PostgreSQL, V5) ---
+    # --- Aggregate SQL views for the Manager (single SQLite/PostgreSQL path, V5) ---
     bind = op.get_bind()
     if bind.dialect.name != "postgresql":
         op.execute(sa.text("""
@@ -185,11 +185,11 @@ def upgrade() -> None:
         """))
         return
 
-    # --- Vista aggregata PostgreSQL (punto 12): viste MATERIALIZZATE ---
-    # Il manager legge una copia aggregata generata periodicamente (cloud_flows: "periodically
-    # generated from operational data"), non le tabelle operative a ogni richiesta. NOW() vale
-    # all'istante del refresh e generated_at dice al manager quanto sono recenti i dati.
-    # Gli indici unici servono a REFRESH ... CONCURRENTLY, che non blocca le letture.
+    # --- PostgreSQL aggregate view (point 12): MATERIALIZED views ---
+    # The manager reads a periodically generated aggregate copy (cloud_flows: "periodically
+    # generated from operational data"), not the operational tables at every request. NOW() is
+    # the instant of the refresh and generated_at tells the manager how recent the data is.
+    # The unique indexes serve REFRESH ... CONCURRENTLY, which does not block reads.
     op.execute(sa.text("""
         CREATE MATERIALIZED VIEW v_manager_overview AS
         SELECT
@@ -234,9 +234,9 @@ def upgrade() -> None:
     op.execute(sa.text("CREATE UNIQUE INDEX ux_v_manager_overview ON v_manager_overview (singleton);"))
     op.execute(sa.text("CREATE UNIQUE INDEX ux_v_manager_risk_distribution ON v_manager_risk_distribution (risk_class);"))
     op.execute(sa.text("CREATE UNIQUE INDEX ux_v_manager_weekly_interventions ON v_manager_weekly_interventions (week_idx);"))
-    # Solo il proprietario (saas_migrator) può fare REFRESH. La funzione SECURITY DEFINER
-    # espone questa sola operazione al worker, senza dargli accesso alle tabelle aggregate.
-    # L'advisory lock evita refresh sovrapposti quando girano più repliche del worker.
+    # Only the owner (saas_migrator) can REFRESH. The SECURITY DEFINER function
+    # exposes this single operation to the worker, without giving it access to the aggregate tables.
+    # The advisory lock prevents overlapping refreshes when several worker replicas run.
     op.execute(sa.text("""
         CREATE OR REPLACE FUNCTION refresh_manager_views() RETURNS boolean
         LANGUAGE plpgsql
@@ -271,12 +271,12 @@ def upgrade() -> None:
         $$;
     """))
 
-    # Trigger append-only su audit_logs: blocca UPDATE, DELETE e TRUNCATE.
+    # Append-only trigger on audit_logs: blocks UPDATE, DELETE and TRUNCATE.
     op.execute(sa.text("""
         CREATE OR REPLACE FUNCTION prevent_audit_modification()
         RETURNS trigger AS $$
         BEGIN
-            RAISE EXCEPTION 'audit_logs è append-only: UPDATE, DELETE e TRUNCATE non consentiti';
+            RAISE EXCEPTION 'audit_logs is append-only: UPDATE, DELETE and TRUNCATE are not allowed';
         END;
         $$ LANGUAGE plpgsql;
     """))
@@ -288,7 +288,7 @@ def upgrade() -> None:
         EXECUTE FUNCTION prevent_audit_modification();
     """))
 
-    # Permessi per i 6 ruoli DB gestiti dichiarativamente da CloudNativePG (o fixture tests/pg/).
+    # Permissions for the 6 DB roles managed declaratively by CloudNativePG (or the tests/pg/ fixture).
     op.execute(sa.text("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;"))
 
     def _grant_if_exists(role_name: str, statements: Sequence[str]) -> None:
@@ -298,7 +298,7 @@ def upgrade() -> None:
         for stmt in statements:
             op.execute(sa.text(stmt))
 
-    # 1. Identity Zone (saas_iam): solo account/token/audit + patient_code (ZERO nome/email/dati clinici).
+    # 1. Identity Zone (saas_iam): only accounts/tokens/audit + patient_code (ZERO name/email/clinical data).
     _grant_if_exists("saas_iam", [
         "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM saas_iam;",
         "GRANT SELECT, INSERT, UPDATE, DELETE ON users TO saas_iam;",
@@ -308,7 +308,7 @@ def upgrade() -> None:
         "GRANT USAGE, SELECT ON SEQUENCE users_id_seq, revoked_tokens_id_seq, audit_logs_id_seq TO saas_iam;",
     ])
 
-    # 2. Application Zone Clinica (saas_clinical): ZERO accesso a users, revoked_tokens, devices.
+    # 2. Clinical Application Zone (saas_clinical): ZERO access to users, revoked_tokens, devices.
     _grant_if_exists("saas_clinical", [
         "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM saas_clinical;",
         "GRANT SELECT, INSERT, UPDATE ON patients, meals_predictions, interventions TO saas_clinical;",
@@ -317,7 +317,7 @@ def upgrade() -> None:
         "GRANT USAGE, SELECT ON SEQUENCE patients_id_seq, meals_predictions_id_seq, interventions_id_seq, audit_logs_id_seq TO saas_clinical;",
     ])
 
-    # 3. Application Zone Manager (saas_manager): SOLO viste aggregate anonime + audit INSERT.
+    # 3. Manager Application Zone (saas_manager): ONLY anonymous aggregate views + audit INSERT.
     _grant_if_exists("saas_manager", [
         "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM saas_manager;",
         "GRANT SELECT ON v_manager_overview, v_manager_risk_distribution, v_manager_weekly_interventions TO saas_manager;",
@@ -325,8 +325,8 @@ def upgrade() -> None:
         "GRANT USAGE, SELECT ON SEQUENCE audit_logs_id_seq TO saas_manager;",
     ])
 
-    # 4. DMZ Internal Ingest (saas_ingest): solo le colonne per riconoscere il dispositivo e il
-    #    paziente associato. Nessun accesso a nome, email, dieta o target del paziente.
+    # 4. DMZ Internal Ingest (saas_ingest): only the columns needed to recognise the device and the
+    #    associated patient. No access to the patient's name, email, diet or target.
     _grant_if_exists("saas_ingest", [
         "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM saas_ingest;",
         "GRANT SELECT (id, patient_id, key_hash, revoked_at) ON devices TO saas_ingest;",
@@ -335,9 +335,9 @@ def upgrade() -> None:
         "GRANT USAGE, SELECT ON SEQUENCE audit_logs_id_seq TO saas_ingest;",
     ])
 
-    # 5. Ingestion Worker (saas_worker): letture CGM + backfill verità a terra + cleanup token scaduti.
-    #    Del paziente legge solo id e codice; dei pasti solo le colonne che servono a trovare
-    #    quelli da chiudere a +30 min (niente carboidrati, previsioni o messaggi clinici).
+    # 5. Ingestion Worker (saas_worker): CGM readings + ground-truth backfill + expired token cleanup.
+    #    Of the patient it reads only id and code; of the meals only the columns needed to find
+    #    those to close at +30 min (no carbohydrates, forecasts or clinical messages).
     _grant_if_exists("saas_worker", [
         "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM saas_worker;",
         "GRANT SELECT (id, patient_code) ON patients TO saas_worker;",
@@ -346,11 +346,11 @@ def upgrade() -> None:
         "UPDATE (actual_glucose_30m_mmol) ON meals_predictions TO saas_worker;",
         "GRANT SELECT (id, expires_at), DELETE ON revoked_tokens TO saas_worker;",
         "GRANT USAGE, SELECT ON SEQUENCE cgm_readings_id_seq TO saas_worker;",
-        # Rigenera la vista aggregata del manager (punto 12) senza leggerla né possederla.
+        # Refreshes the manager aggregate view (point 12) without reading or owning it.
         "GRANT EXECUTE ON FUNCTION refresh_manager_views() TO saas_worker;",
     ])
 
-    # 6. Training Zone (saas_trainer): SOLO vista pseudonimizzata v_training_cgm_series.
+    # 6. Training Zone (saas_trainer): ONLY the pseudonymised view v_training_cgm_series.
     _grant_if_exists("saas_trainer", [
         "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM saas_trainer;",
         "GRANT SELECT ON v_training_cgm_series TO saas_trainer;",

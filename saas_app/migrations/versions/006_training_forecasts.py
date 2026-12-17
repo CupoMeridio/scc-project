@@ -1,8 +1,8 @@
-"""Vista pseudonimizzata delle previsioni, per il controllo di qualità del Champion.
+"""Pseudonymised view of the forecasts, for the Champion quality check.
 
-Il trainer confronta ogni settimana le previsioni della versione in servizio con la glicemia
-misurata 30 minuti dopo. La vista contiene solo questo (con lo stesso pseudonimo della serie
-CGM), per i pazienti con consenso e non di test, e nessun dato del pasto o del paziente.
+Every week the trainer compares the forecasts of the version in service with the glucose
+measured 30 minutes later. The view holds only that (with the same pseudonym as the CGM
+series), for patients with consent who are not test accounts, and no meal or patient data.
 """
 import os
 from typing import Sequence, Union

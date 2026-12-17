@@ -1,14 +1,14 @@
-"""Consenso del paziente e job di retention giornaliero.
+"""Patient consent and daily retention job.
 
-- patients.consent_given_at: registrato dal medico alla registrazione del paziente.
-  Le righe già presenti lo ricevono uguale a created_at: la registrazione prima di questa
-  migrazione richiedeva il consenso raccolto dal centro.
-- patients.consent_withdrawn_at: revoca; da quel momento il worker scarta i campioni e il
-  job di retention cancella tutti i dati del paziente.
-- La vista pseudonimizzata del training contiene solo pazienti con consenso e non di test.
-- Ruolo saas_retention: può solo cancellare (leggendo le colonne che servono a scegliere le
-  righe) e scrivere nell'audit log ogni cancellazione di dati personali.
-- La pulizia di token revocati e refresh token scaduti passa dal worker al job di retention.
+- patients.consent_given_at: recorded by the doctor when registering the patient.
+  Existing rows get it equal to created_at: registration before this
+  migration required the consent collected by the center.
+- patients.consent_withdrawn_at: withdrawal; from that moment the worker discards the samples and the
+  retention job deletes all the patient's data.
+- The pseudonymised training view contains only patients with consent who are not test accounts.
+- saas_retention role: can only delete (reading the columns needed to pick the
+  rows) and write every deletion of personal data to the audit log.
+- The cleanup of revoked tokens and expired refresh tokens moves from the worker to the retention job.
 """
 import os
 from typing import Sequence, Union
@@ -32,9 +32,9 @@ def upgrade() -> None:
     if bind.dialect.name != "postgresql":
         return
 
-    # Vista pseudonimizzata: stesse colonne (i permessi del trainer restano), solo pazienti
-    # con consenso valido e non di test. I dati oltre il periodo di conservazione li cancella
-    # ogni giorno il job di retention.
+    # Pseudonymised view: same columns (the trainer permissions stay), only patients
+    # with valid consent who are not test accounts. The data past the retention period is deleted
+    # every day by the retention job.
     train_salt = os.getenv("TRAINING_PSEUDO_SALT", "default-training-pseudo-salt-override-in-k8s")
     bind.execute(sa.text("SELECT set_config('app.train_salt', :salt, true)"), {"salt": train_salt})
     op.execute(sa.text("""
@@ -60,7 +60,7 @@ def upgrade() -> None:
             for stmt in statements:
                 op.execute(sa.text(stmt))
 
-    # Il worker legge il consenso e non cancella più i token scaduti.
+    # The worker reads the consent and no longer deletes expired tokens.
     _grant_if_exists("saas_worker", [
         "GRANT SELECT (consent_given_at, consent_withdrawn_at) ON patients TO saas_worker;",
         "REVOKE ALL ON revoked_tokens, refresh_tokens FROM saas_worker;",
@@ -81,4 +81,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    raise NotImplementedError("Migrazione 005 non reversibile: ripristinare dal backup.")
+    raise NotImplementedError("Migration 005 is not reversible: restore from backup.")

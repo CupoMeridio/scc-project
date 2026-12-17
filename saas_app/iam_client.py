@@ -1,10 +1,10 @@
 """
 FILE: saas_app/iam_client.py
-RUOLO: Modello in-memory dell'identità verificata dal JWT EdDSA e client di provisioning
-       pazienti in due passi (SOLO servizio medico -> iam con token dedicato IAM_PROVISION_TOKEN).
+PURPOSE: In-memory model of the identity verified from the EdDSA JWT, and two-step patient
+       provisioning client (ONLY doctor service -> iam with the dedicated IAM_PROVISION_TOKEN).
 
-Nessun servizio verifica i token chiamando IAM via HTTP ad ogni richiesta, e `manager`
-non possiede alcuna credenziale né percorso di rete verso la Identity Zone (V1).
+No service verifies tokens by calling the IAM over HTTP at each request, and `manager`
+holds no credential nor network path towards the Identity Zone (V1).
 """
 
 import logging
@@ -24,7 +24,7 @@ _iam_http_client: Optional[httpx.Client] = None
 
 @dataclass
 class AuthenticatedUser:
-    """Identità estratta dal JWT EdDSA verificato localmente (nessuna chiamata IAM)."""
+    """Identity extracted from the EdDSA JWT verified locally (no IAM call)."""
 
     id: int
     username: str
@@ -56,7 +56,7 @@ def _provision_headers() -> dict[str, str]:
     if not saas_settings.IAM_PROVISION_TOKEN:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Credenziale di provisioning IAM non configurata per questa zona.",
+            detail="IAM provisioning credential not configured for this zone.",
         )
     return {"X-Provision-Token": saas_settings.IAM_PROVISION_TOKEN}
 
@@ -65,9 +65,9 @@ def _raise_for_iam_error(resp: httpx.Response) -> None:
     if resp.status_code < 400:
         return
     try:
-        detail = resp.json().get("detail", "Errore IAM.")
+        detail = resp.json().get("detail", "IAM error.")
     except Exception:
-        detail = "Errore IAM."
+        detail = "IAM error."
     raise HTTPException(status_code=resp.status_code, detail=detail)
 
 
@@ -76,7 +76,7 @@ def new_provision_key() -> str:
 
 
 def provision_patient_account_via_iam(username: str, idempotency_key: str) -> Tuple[int, str]:
-    """Passo 1 (pending): crea credenziali in stato `pending` senza nome/email clinici."""
+    """Step 1 (pending): create credentials in the `pending` state without clinical name/email."""
     url = saas_settings.IAM_INTERNAL_URL.rstrip("/") + "/api/auth/internal/patients/provision"
     try:
         resp = get_iam_client().post(
@@ -85,10 +85,10 @@ def provision_patient_account_via_iam(username: str, idempotency_key: str) -> Tu
             headers=_provision_headers(),
         )
     except (httpx.TransportError, httpx.TimeoutException) as exc:
-        logger.error("Servizio IAM irraggiungibile durante provision paziente: %s", exc)
+        logger.error("IAM service unreachable during patient provisioning: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Servizio di autenticazione temporaneamente non disponibile.",
+            detail="Authentication service temporarily unavailable.",
         ) from exc
 
     _raise_for_iam_error(resp)
@@ -97,7 +97,7 @@ def provision_patient_account_via_iam(username: str, idempotency_key: str) -> Tu
 
 
 def activate_patient_account_via_iam(user_id: int, idempotency_key: str) -> None:
-    """Passo 2 (active): attiva l'account solo dopo il commit del profilo clinico."""
+    """Step 2 (active): activate the account only after the clinical profile is committed."""
     url = saas_settings.IAM_INTERNAL_URL.rstrip("/") + f"/api/auth/internal/patients/{user_id}/activate"
     try:
         resp = get_iam_client().post(
@@ -106,10 +106,10 @@ def activate_patient_account_via_iam(user_id: int, idempotency_key: str) -> None
             headers=_provision_headers(),
         )
     except (httpx.TransportError, httpx.TimeoutException) as exc:
-        logger.error("Servizio IAM irraggiungibile durante attivazione paziente %s: %s", user_id, exc)
+        logger.error("IAM service unreachable while activating patient %s: %s", user_id, exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Account creato in stato pending: attivazione IAM temporaneamente non disponibile.",
+            detail="Account created in pending state: IAM activation temporarily unavailable.",
         ) from exc
 
     _raise_for_iam_error(resp)

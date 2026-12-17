@@ -1,9 +1,9 @@
-"""Misure dell'SLA monitor.
+"""SLA monitor measures.
 
-Ogni controllo del monitor è una riga: tipo (previsione attraverso il gateway, campione del
-dispositivo simulato, stato dell'ultimo controllo di qualità del Champion), esito, codice
-HTTP e tempo di risposta. Il ruolo saas_sla può solo inserire; il manager le legge per la
-dashboard; il job di retention cancella le misure oltre il periodo di conservazione.
+Each monitor check is a row: type (forecast through the gateway, sample from the
+simulated device, status of the latest Champion quality check), outcome, HTTP
+code and response time. The saas_sla role can only insert; the manager reads them for the
+dashboard; the retention job deletes the measures past the retention period.
 """
 from typing import Sequence, Union
 

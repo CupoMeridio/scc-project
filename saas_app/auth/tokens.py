@@ -1,4 +1,4 @@
-"""Token firmati EdDSA (Ed25519): accesso, browser noto, login a metà tra password e TOTP."""
+"""EdDSA (Ed25519) signed tokens: access, known browser, login halfway between password and TOTP."""
 
 import threading
 import uuid
@@ -56,7 +56,7 @@ KNOWN_BROWSER_DAYS = 30
 
 
 def _sign_token(claims: dict, lifetime: timedelta) -> Tuple[str, datetime]:
-    """Firma EdDSA con iat/exp; ritorna il token e la sua scadenza."""
+    """EdDSA signature with iat/exp; returns the token and its expiry."""
     now = datetime.now(timezone.utc)
     expires_at = now + lifetime
     payload = {**claims, "iat": int(now.timestamp()), "exp": int(expires_at.timestamp())}
@@ -64,7 +64,7 @@ def _sign_token(claims: dict, lifetime: timedelta) -> Tuple[str, datetime]:
 
 
 def _decode_typed_token(raw: Optional[str], typ: str) -> Optional[dict]:
-    """Payload di un cookie firmato del tipo atteso; None se assente, scaduto, alterato o di altro tipo."""
+    """Payload of a signed cookie of the expected type; None if missing, expired, tampered with or of another type."""
     if not raw:
         return None
     try:
@@ -75,7 +75,7 @@ def _decode_typed_token(raw: Optional[str], typ: str) -> Optional[dict]:
 
 
 def create_known_browser_token(user: User) -> str:
-    """Cookie firmato rilasciato a ogni login riuscito: identifica un browser già usato dall'account."""
+    """Signed cookie issued at every successful login: it identifies a browser already used by the account."""
     claims = {"sub": str(user.id), "usr": user.username, "typ": "known_browser"}
     return _sign_token(claims, timedelta(days=KNOWN_BROWSER_DAYS))[0]
 
@@ -86,18 +86,18 @@ def is_known_browser(raw_token: Optional[str], username: str) -> bool:
 
 
 def create_mfa_pending_token(user: User) -> str:
-    """Cookie breve tra password e codice: dice solo chi ha superato il primo fattore."""
+    """Short cookie between password and code: it only says who passed the first factor."""
     claims = {"typ": "mfa_pending", "sub": str(user.id), "pwdv": password_version(user.password_hash)}
     return _sign_token(claims, timedelta(minutes=MFA_PENDING_MINUTES))[0]
 
 
 def read_mfa_pending_token(raw: Optional[str]) -> Tuple[int, str]:
-    """(id utente, impronta della password) dal cookie; 401 se assente, scaduto o alterato."""
+    """(user id, password fingerprint) from the cookie; 401 if missing, expired or tampered with."""
     payload = _decode_typed_token(raw, "mfa_pending")
     if payload is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Accesso scaduto: inserisci di nuovo la password.",
+            detail="Login expired: enter the password again.",
         )
     return int(payload["sub"]), str(payload["pwdv"])
 
