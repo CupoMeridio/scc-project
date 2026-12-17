@@ -1,7 +1,7 @@
-"""Standardizzazione Z-score condivisa da addestramento, retraining e inferenza.
+"""Z-score standardisation shared by training, retraining and inference.
 
-Le statistiche si calcolano solo sul training set; la stessa funzione le applica
-a validazione, test e serving, così addestramento e servizio non divergono."""
+The statistics are computed on the training set only; the same function applies them
+to validation, test and serving, so training and serving never diverge."""
 
 from collections.abc import Mapping, Sequence
 from typing import Any

@@ -24,7 +24,7 @@ def test_ohio_csv_path_supports_supported_layouts(tmp_path: Path):
 
 
 def test_ohio_csv_path_rejects_missing_file(tmp_path: Path):
-    with pytest.raises(FileNotFoundError, match="CSV OhioT1DM"):
+    with pytest.raises(FileNotFoundError, match="OhioT1DM CSV"):
         ohio_csv_path(tmp_path, "591", "testing")
 
 

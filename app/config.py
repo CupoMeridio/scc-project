@@ -1,53 +1,53 @@
 """
 FILE: app/config.py
-RUOLO: Gestione centralizzata delle variabili di configurazione dell'applicazione.
+PURPOSE: Central handling of the application's configuration variables.
 """
 
-import os  # Modulo standard di Python per interagire con il sistema operativo
+import os  # Standard Python module for interacting with the operating system
 
 
 class Settings:
     """
-    Classe singleton che raccoglie tutte le configurazioni dell'applicazione.
+    Singleton class holding all of the application's configuration.
 
-    METODOLOGIA THE TWELVE-FACTOR APP (Fattore III: Config):
-    I parametri di configurazione NON devono mai essere cablati (hardcoded) nel codice.
-    Utilizzo di os.getenv(NOME_VARIABILE, VALORE_DEFAULT):
-    - Se la variabile d'ambiente esiste nel sistema (es. iniettata da Kubernetes tramite il file YAML),
-      il processo usa quel valore dinamico.
-    - Se non esiste (esecuzione in locale), viene usato il valore di fallback specificato.
+    TWELVE-FACTOR APP METHODOLOGY (Factor III: Config):
+    Configuration parameters must never be hardcoded in the code.
+    os.getenv(VARIABLE_NAME, DEFAULT_VALUE) is used so that:
+    - if the environment variable exists (e.g. injected by Kubernetes from the YAML manifest),
+      the process uses that value;
+    - if it does not exist (local run), the given fallback value is used.
     """
 
-    # Nome dell'applicazione e versione visualizzati nell'interfaccia interattiva Swagger (OpenAPI)
+    # Application name and version shown in the interactive Swagger (OpenAPI) interface
     PROJECT_NAME: str = "OhioT1DM Glucose Forecasting & Risk Classification API"
     VERSION: str = "1.0.0"
 
-    # Percorso del file del modello ONNX.
-    # Default: "model/model.onnx" (percorso relativo che funziona sia in locale dalla radice
-    # del progetto, sia nel container Docker dove la cartella di lavoro WORKDIR è impostata a /app).
-    # Il file model.onnx.data (pesi esterni) deve risiedere nella stessa cartella.
+    # Path of the ONNX model file.
+    # Default: "model/model.onnx" (a relative path that works both locally from the project root
+    # and in the Docker container, whose WORKDIR is /app).
+    # The model.onnx.data file (external weights) must sit in the same folder.
     MODEL_PATH: str = os.getenv("MODEL_PATH", "model/model.onnx")
 
-    # Percorso del file JSON contenente metadati (versione, hash SHA256, parametri di normalizzazione).
+    # Path of the JSON file holding the metadata (version, SHA256 hashes, normalisation parameters).
     METADATA_PATH: str = os.getenv("METADATA_PATH", "model/model_metadata.json")
 
-    # Data Zone Model Repository (opzionale in locale/test, obbligatorio su Kubernetes):
-    # se impostato, i pod ML scaricano all'avvio la versione Champion attiva in MODEL_CACHE_DIR
-    # verificando l'integrità SHA-256 (comportamento fail-closed puro).
+    # Data Zone Model Repository (optional locally and in tests, mandatory on Kubernetes):
+    # when set, the ML pods download the active Champion version into MODEL_CACHE_DIR at startup
+    # and verify its SHA-256 integrity (strictly fail-closed).
     MODEL_REPO_URL: str = os.getenv("MODEL_REPO_URL", "")
-    MODEL_CACHE_DIR: str = os.getenv("MODEL_CACHE_DIR", "/tmp/active_model")  # nosec B108 - /tmp è emptyDir in readOnlyRootFilesystem
+    MODEL_CACHE_DIR: str = os.getenv("MODEL_CACHE_DIR", "/tmp/active_model")  # nosec B108 - /tmp is an emptyDir under readOnlyRootFilesystem
     MODEL_CA_CERT_PATH: str = os.getenv("MODEL_CA_CERT_PATH", "")
     MODEL_SIGNING_PUBLIC_KEY_PEM: str = os.getenv("MODEL_SIGNING_PUBLIC_KEY_PEM", "").replace("\\n", "\n")
 
-    # NOTA: non esiste una modalità "mock". L'applicazione serve esclusivamente il modello ONNX reale:
-    # se l'artefatto o i parametri di normalizzazione mancano, /ready e /predict rispondono 503.
+    # NOTE: there is no "mock" mode. The application serves only the real ONNX model:
+    # if the artifact or the normalisation parameters are missing, /ready and /predict answer 503.
 
-    # Livello di severità dei log di sistema: "INFO", "WARNING", "ERROR", "DEBUG".
+    # Severity level of the system logs: "INFO", "WARNING", "ERROR", "DEBUG".
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO").upper()
 
-    # Ambiente di esecuzione: "production" nasconde la documentazione OpenAPI.
+    # Runtime environment: "production" hides the OpenAPI documentation.
     ML_ENV: str = os.getenv("ML_ENV", "production").lower()
 
 
-# Istanza globale importabile da tutti i moduli del progetto (es. from app.config import settings)
+# Global instance importable by every module of the project (e.g. from app.config import settings)
 settings = Settings()

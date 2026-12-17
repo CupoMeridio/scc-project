@@ -1,6 +1,6 @@
-"""Coppie Ed25519 (token IAM, firma dei modelli) e X25519 (backup) per deploy e test.
+"""Ed25519 key pairs (IAM tokens, model signing) and X25519 key pairs (backups) for deployment and tests.
 
-Uso dagli script di deploy: python -m common.keygen --json | --shell
+Used by the deploy scripts: python -m common.keygen --json | --shell
 """
 
 import argparse
@@ -58,7 +58,7 @@ def generate_deployment_keys() -> dict[str, str]:
     }
 
 
-# Ordine dei campi nell'uscita --shell, letto con `read -r` da deploy_k8s.sh.
+# Field order of the --shell output, read with `read -r` by deploy_k8s.sh.
 SHELL_FIELDS = (
     "jwt_private_pem", "jwt_public_pem",
     "model_private_pem", "model_public_pem",
@@ -67,7 +67,7 @@ SHELL_FIELDS = (
 
 
 def shell_line(keys: dict[str, str]) -> str:
-    """Una riga con i campi separati da spazi; i PEM, multilinea, sono codificati in base64."""
+    """One line of space-separated fields; the multi-line PEMs are base64-encoded."""
     return " ".join(
         base64.b64encode(keys[k].encode("ascii")).decode("ascii") if k.endswith("_pem") else keys[k]
         for k in SHELL_FIELDS
@@ -75,10 +75,10 @@ def shell_line(keys: dict[str, str]) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Genera le chiavi crittografiche del deploy.")
+    parser = argparse.ArgumentParser(description="Generate the deployment's cryptographic keys.")
     fmt = parser.add_mutually_exclusive_group(required=True)
-    fmt.add_argument("--json", action="store_const", const="json", dest="fmt", help="oggetto JSON (PowerShell)")
-    fmt.add_argument("--shell", action="store_const", const="shell", dest="fmt", help="una riga per `read -r` (Bash)")
+    fmt.add_argument("--json", action="store_const", const="json", dest="fmt", help="JSON object (PowerShell)")
+    fmt.add_argument("--shell", action="store_const", const="shell", dest="fmt", help="one line for `read -r` (Bash)")
     args = parser.parse_args(argv)
 
     keys = generate_deployment_keys()

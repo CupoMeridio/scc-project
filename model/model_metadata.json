@@ -71,37 +71,37 @@
   },
   "risk_classes": {
     "1": {
-      "name": "Ipoglicemia Severa",
+      "name": "Severe Hypoglycemia",
       "range": "[0.0, 3.0) mmol/L",
       "alert": "CRITICAL_HYPO"
     },
     "2": {
-      "name": "Ipoglicemia Lieve",
+      "name": "Mild Hypoglycemia",
       "range": "[3.0, 3.9) mmol/L",
       "alert": "WARNING_HYPO"
     },
     "3": {
-      "name": "Pre-target Basso",
+      "name": "Low Pre-target",
       "range": "[3.9, 5.0) mmol/L",
       "alert": "NORMAL"
     },
     "4": {
-      "name": "Target Ottimale",
+      "name": "Optimal Target",
       "range": "[5.0, 7.8) mmol/L",
       "alert": "OPTIMAL"
     },
     "5": {
-      "name": "Sopra Target",
+      "name": "Above Target",
       "range": "[7.8, 10.0) mmol/L",
       "alert": "ELEVATED"
     },
     "6": {
-      "name": "Iperglicemia Elevata",
+      "name": "High Hyperglycemia",
       "range": "[10.0, 13.9) mmol/L",
       "alert": "WARNING_HYPER"
     },
     "7": {
-      "name": "Iperglicemia Grave",
+      "name": "Severe Hyperglycemia",
       "range": "[>= 13.9) mmol/L",
       "alert": "CRITICAL_HYPER"
     }

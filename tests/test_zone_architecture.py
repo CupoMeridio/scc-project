@@ -897,13 +897,13 @@ def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytes
 
     # Verifica comune: firma valida, chiave mancante, chiave sbagliata, manifest alterato.
     assert verify_model_dir(model_dir, pub_pem)["model_version"] == meta["model_version"]
-    with pytest.raises(ModelIntegrityError, match="non configurata"):
+    with pytest.raises(ModelIntegrityError, match="not configured"):
         verify_model_dir(model_dir, "")
-    with pytest.raises(ModelIntegrityError, match="Firma"):
+    with pytest.raises(ModelIntegrityError, match="signature invalid"):
         verify_model_dir(model_dir, generate_ed25519_pair()[1])
     tampered = dict(meta, trained_until="2030-01-01T00:00:00+00:00")
     (model_dir / "model_metadata.json").write_text(json.dumps(tampered), encoding="utf-8")
-    with pytest.raises(ModelIntegrityError, match="Firma"):
+    with pytest.raises(ModelIntegrityError, match="signature invalid"):
         verify_model_dir(model_dir, pub_pem)  # così il trainer rifiuta un Champion alterato
 
     # Servizio ML in produzione senza chiave: il modello non viene caricato.
@@ -920,7 +920,7 @@ def test_model_signature_is_mandatory_outside_tests(tmp_path, monkeypatch: pytes
     with pytest.raises(RuntimeError, match="MODEL_SIGNING_PUBLIC_KEY_PEM"), TestClient(model_repo.app):
         pass
     (model_dir / "model_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
-    with pytest.raises(ModelIntegrityError, match="non configurata"):
+    with pytest.raises(ModelIntegrityError, match="not configured"):
         model_repo._verify_dir_integrity(model_dir, require_signature=True)
 
 

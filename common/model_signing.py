@@ -1,6 +1,6 @@
 """
 FILE: common/model_signing.py
-RUOLO: Firma e verifica asimmetrica Ed25519 del manifest dei metadati ML (V4).
+PURPOSE: Asymmetric Ed25519 signing and verification of the ML metadata manifest (V4).
 """
 
 import base64
@@ -22,14 +22,14 @@ _SIGNED_KEYS = (
     "model_sha256",
     "artifacts_integrity",
     "scaler",
-    # Esito del gate Champion/Challenger: firmato, così chi può scrivere sul PVC del
-    # repository non può far passare per "superato" un modello che non lo è.
+    # Outcome of the Champion/Challenger gate: signed, so whoever can write to the repository
+    # PVC cannot pass off a model as "passed" when it did not pass.
     "promotion_gate",
 )
 
 
 def canonical_manifest_payload(metadata: Dict[str, Any]) -> bytes:
-    """Serializza in forma deterministica i campi critici del manifest escludendo la firma."""
+    """Serialise the critical manifest fields deterministically, excluding the signature."""
     subset = {k: metadata[k] for k in _SIGNED_KEYS if k in metadata}
     return json.dumps(subset, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
@@ -37,7 +37,7 @@ def canonical_manifest_payload(metadata: Dict[str, Any]) -> bytes:
 def sign_manifest_ed25519(metadata: Dict[str, Any], private_pem: str) -> str:
     key = serialization.load_pem_private_key(private_pem.encode("utf-8"), password=None)
     if not isinstance(key, Ed25519PrivateKey):
-        raise ValueError("La chiave di firma modello deve essere Ed25519 (PKCS8 PEM).")
+        raise ValueError("The model signing key must be Ed25519 (PKCS8 PEM).")
     sig = key.sign(canonical_manifest_payload(metadata))
     return base64.b64encode(sig).decode("ascii")
 

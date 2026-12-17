@@ -1,8 +1,8 @@
-"""Configurazione comune dei test: il servizio ML gira in ambiente di test.
+"""Shared test configuration: the ML service runs in the test environment.
 
-Fuori dai test la firma Ed25519 del modello è obbligatoria (app/main.py,
-signature_required); qui i test che la verificano impostano la chiave esplicitamente.
-Va impostato prima che app.config venga importato.
+Outside tests the Ed25519 model signature is mandatory (app/main.py,
+signature_required); the tests that check it set the key explicitly.
+ML_ENV must be set before app.config is imported.
 """
 
 import os
