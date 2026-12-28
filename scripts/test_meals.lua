@@ -5,17 +5,19 @@
 -- the declared carbohydrates do not add up) with the session cookie of one of the stress test
 -- patients, in turn: the per-user limits stay active and the load is spread over all of them.
 --
--- Arguments after `--`: <cookie file> <threads> <requests per second>
+-- Arguments after `--`: <cookie file> <threads> <requests per second> [<first cookie>]
 --   cookie file: one `name=value` session cookie per line (stress_tools.py login);
 --   threads:     the -t of wrk: thread k uses the cookies k, k+threads, k+2*threads, ...;
 --   requests/s:  total target rate. Each thread sends its requests on a fixed schedule (one every
 --                threads/rate seconds, wall clock), so the rate does not grow when the latency drops
 --                and every patient is reached at regular intervals, below the per-user limit. When
 --                the cluster is slower than the schedule, every connection is busy and the rate
---                measured is what the cluster takes. The first cookie depends on the wall clock, so
---                runs one after the other (warm-up and measured run) continue the rotation instead
---                of starting again from the first patients, who would get the meals of two runs in
---                the same minute of the per-user limit.
+--                measured is what the cluster takes;
+--   first cookie: requests already sent by the runs before this one (warm-up steps), so that this run
+--                continues the rotation where they stopped. Starting from any other point, some
+--                patients would get the meals of two runs in the same minute of the per-user limit.
+--                Without it the first cookie depends on the wall clock, which continues the rotation
+--                only between runs at the same rate.
 --
 -- At the end it prints how many responses were refused by a rate limit (429), had another
 -- error, or had no forecast because the patient's readings were missing or too old.
@@ -59,8 +61,19 @@ function init(args)
             i = i + 1
         end
     end
-    -- Cookie of the current slot of the rotation: one cookie every interval_ms since the epoch.
-    position = interval_ms > 0 and math.floor(next_slot / interval_ms) % #cookies or 0
+    -- One patient in twenty stays out of the rotation, for the repeated calls (see request).
+    spare = math.floor(#cookies / 20)
+    rotation = #cookies - spare
+    spare_position = 0
+    -- First cookie: after those of the previous runs, or one every interval_ms since the epoch.
+    local first = tonumber(args[4])
+    if first then
+        position = math.floor(first / nthreads) % rotation
+    else
+        position = interval_ms > 0 and math.floor(next_slot / interval_ms) % rotation or 0
+    end
+    start_ms = next_slot
+    advanced = 0
     limited = 0
     failed = 0
     no_data = 0
@@ -68,9 +81,25 @@ function init(args)
 end
 
 function request()
-    position = position % #cookies + 1
+    -- wrk calls request() again when a TLS write has to be repeated (connections closed by a reload of
+    -- the gateway), up to hundreds of times for one request. The rotation therefore never gets ahead of
+    -- the schedule: the calls in excess use the spare patients instead of skipping to later ones, who
+    -- would get their next meal too early for the per-user limit.
+    local due = math.huge
+    if interval_ms > 0 then
+        due = math.floor((now_ms() - start_ms) / interval_ms + 0.5) + 1
+    end
+    local cookie
+    if advanced < due or spare == 0 then
+        advanced = advanced + 1
+        position = position % rotation + 1
+        cookie = cookies[position]
+    else
+        spare_position = spare_position % spare + 1
+        cookie = cookies[rotation + spare_position]
+    end
     return wrk.format("POST", "/api/patient/meals",
-        { ["Content-Type"] = "application/json", ["Cookie"] = cookies[position] },
+        { ["Content-Type"] = "application/json", ["Cookie"] = cookie },
         '{"carbs_g":0.0}')
 end
 

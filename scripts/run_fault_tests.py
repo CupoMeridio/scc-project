@@ -136,6 +136,8 @@ class Load:
                           ROOT / "scripts" / "test_meals.lua", self.workdir,
                           ["{workdir}/cookies.txt", str(threads), str(self.args.rps)], name=self.wrk_name)
         self.wrk = subprocess.Popen(cmd, stdout=self.wrk_out, stderr=subprocess.STDOUT)
+        # The stop file of the previous case would end the device simulator at once.
+        (self.workdir / "fleet.stop").unlink(missing_ok=True)
         self.fleet_log = open(self.workdir / "fleet.log", "w", encoding="utf-8")
         self.fleet = subprocess.Popen(
             [sys.executable, str(ROOT / "scripts" / "stress_tools.py"), "fleet", "--insecure",
@@ -533,7 +535,8 @@ def main() -> int:
     if results:
         path = write_report(results, args)
         log(f"Report saved in {path}")
-    return 0 if results and all("error" not in r and r.get("within_sla_max") for r in results) else 1
+    return 0 if results and all(
+        "error" not in r and r.get("within_sla_max") and r.get("check_passed", True) for r in results) else 1
 
 
 if __name__ == "__main__":

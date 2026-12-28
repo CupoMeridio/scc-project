@@ -13,7 +13,7 @@ test"), on Linux (run_stress_test.sh fullpath, make stress-test-full) and on Win
      ingestion queue is empty;
   3. the patients are logged in just before the test;
   4. wrk sends real meal declarations with the cookie of one patient after the other
-     (scripts/test_meals.lua) at --rps (default 88/s, about 5.3 meals per patient per minute, below
+     (scripts/test_meals.lua) at --rps (default 88/s, about 5.6 meals per patient per minute, below
      the per-user limit of 6), while the device simulator sends --device-rate transmissions per
      minute (default 10,000, the worst case of the SLA);
   5. the warm-up of --warmup seconds raises the load in four steps (25, 50, 75 and 100 % of --rps),
@@ -73,10 +73,10 @@ def restore_gateway_auth(where: dict) -> None:
     sc.log("Policy patient-auth restored on the route /api/patient.")
 
 
-def run_wrk(args: argparse.Namespace, workdir: Path, seconds: int, rps: Optional[float] = None) -> str:
+def run_wrk(args: argparse.Namespace, workdir: Path, seconds: int, first: int, rps: Optional[float] = None) -> str:
     cmd = sc.wrk_command(args.threads, args.connections, f"{seconds}s", MEALS_URL,
                          ROOT / "scripts" / "test_meals.lua", workdir,
-                         ["{workdir}/cookies.txt", str(args.threads), str(rps or args.rps)])
+                         ["{workdir}/cookies.txt", str(args.threads), str(rps or args.rps), str(first)])
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
     return result.stdout + result.stderr
 
@@ -99,7 +99,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.duration < 60:
         parser.error("the measured run lasts at least 60 s (k8s_sla.tex)")
-    per_patient = args.rps * 60 / args.patients
+    # One patient in twenty is kept for the requests that wrk repeats (scripts/test_meals.lua).
+    per_patient = args.rps * 60 / (args.patients * 0.95)
     if per_patient >= 6:
         parser.error(f"{per_patient:.1f} meals per patient per minute would exceed the per-user limit of 6")
 
@@ -167,15 +168,19 @@ def main() -> int:
             hpa = subprocess.Popen(["kubectl", "get", "hpa", "-A", "-w"], stdout=hpa_log, stderr=subprocess.STDOUT)
 
             # test_meals.lua sends the requests on a fixed schedule of --rps per second in total.
+            # Every run continues the rotation of the patients after the requests of the previous ones,
+            # with ten more per thread for those in progress or skipped when wrk stopped.
+            first = 0
             for share in (0.25, 0.5, 0.75, 1.0):
                 step_rps = round(args.rps * share, 2)
                 sc.log(f"Warm-up {step_seconds} s at {step_rps} req/s...")
-                warm = sc.parse_wrk(run_wrk(args, workdir, step_seconds, step_rps))
+                warm = sc.parse_wrk(run_wrk(args, workdir, step_seconds, first, step_rps))
+                first += warm["total"] + 10 * args.threads
                 lines.append(f"--- Warm-up step (not measured), {step_seconds} s at {step_rps} req/s: "
                              f"{warm['rps']} req/s, meals {warm['meals']}, latency {warm['latency_ms']} ---")
             lines.append(f"--- Measured run: {args.duration} s at {args.rps} req/s ---")
             sc.log(f"Measured run {args.duration} s at {args.rps} req/s...")
-            raw = run_wrk(args, workdir, args.duration)
+            raw = run_wrk(args, workdir, args.duration, first)
             print(raw)
             lines.append(raw)
             if fleet:
