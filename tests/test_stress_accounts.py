@@ -78,7 +78,7 @@ def test_wrk_output_parsed_with_socket_errors_and_meal_counts():
 
     raw = """Running 1m test @ https://localhost/api/patient/meals
   5280 requests in 1.00m, 2.10MB read
-  Socket errors: connect 2, read 1, write 0, timeout 3
+  Socket errors: connect 2, read 60, write 1, timeout 3
   Non-2xx or 3xx responses: 4
 Requests/sec:     87.95
 MEALS forecasts=5270 no_recent_data=0 rate_limited=0 other_errors=4
@@ -86,8 +86,10 @@ LATENCY_MS mean=95.2 p50=80.1 p95=210.4 p99=480.9
 """
     result = stress_cluster.parse_wrk(raw)
     assert result["requests"] == 5280 and result["rps"] == 87.95
-    assert result["socket_errors"] == 6 and result["non_2xx"] == 4
+    assert result["socket_errors"] == 66 and result["non_2xx"] == 4
     # Refused and timed-out requests are added to the completed ones.
     assert result["total"] == 5285
-    assert result["error_percent"] == round(100 * 10 / 5285, 3)
+    # Connections closed by the gateway (read and write errors) are not failed requests.
+    assert result["socket_read_write"] == 61
+    assert result["error_percent"] == round(100 * 9 / 5285, 3)
     assert result["meals"]["rate_limited"] == 0 and result["latency_ms"]["p99"] == 480.9

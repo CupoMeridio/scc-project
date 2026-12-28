@@ -210,7 +210,8 @@ def main() -> int:
          result["rps"] >= TARGET_RPS_SLA),
         ("p99 latency", f"{latency.get('p99', 0):.1f} ms (p95 {latency.get('p95', 0):.1f}, mean "
          f"{latency.get('mean', 0):.1f})", f"<= {P99_SLA_MS:.0f} ms", 0 < latency.get("p99", 0) <= P99_SLA_MS),
-        ("Error rate", f"{result['error_percent']:.2f} %", f"<= {ERROR_SLA_PERCENT:.2f} %",
+        ("Error rate", f"{result['error_percent']:.2f} % ({result['socket_read_write']} connections closed by "
+         f"the gateway at its reloads, not counted)", f"<= {ERROR_SLA_PERCENT:.2f} %",
          result["error_percent"] <= ERROR_SLA_PERCENT),
         ("Per-user limits", f"{meals.get('rate_limited', '?')} meals refused with 429", "0 (load below 6/min per patient)",
          meals.get("rate_limited", 1) == 0),

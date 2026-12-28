@@ -200,7 +200,7 @@ def stop_wrk(proc: subprocess.Popen, name: str) -> None:
 def parse_wrk(text: str) -> dict:
     """Requests, errors and the extra lines printed by test_meals.lua."""
     result = {"requests": 0, "non_2xx": 0, "socket_errors": 0, "socket_connect": 0, "socket_timeout": 0,
-              "rps": 0.0, "meals": {}, "latency_ms": {}}
+              "socket_read_write": 0, "rps": 0.0, "meals": {}, "latency_ms": {}}
     for line in text.splitlines():
         stripped = line.strip()
         parts = stripped.split()
@@ -213,6 +213,7 @@ def parse_wrk(text: str) -> dict:
             result["socket_errors"] = sum(numbers.values())
             result["socket_connect"] = numbers.get("connect", 0)
             result["socket_timeout"] = numbers.get("timeout", 0)
+            result["socket_read_write"] = numbers.get("read", 0) + numbers.get("write", 0)
         elif stripped.startswith("Requests/sec:"):
             result["rps"] = float(parts[-1])
         elif stripped.startswith("MEALS "):
@@ -220,8 +221,12 @@ def parse_wrk(text: str) -> dict:
         elif stripped.startswith("LATENCY_MS "):
             result["latency_ms"] = {k: float(v) for k, v in (p.split("=") for p in parts[1:])}
     # Timed-out and refused requests are not among the completed ones: they are added to the total.
+    # Read and write errors are connections closed by the gateway: every reload of its configuration (a
+    # pod added or removed behind it) closes the idle keepalive connections, after finishing the
+    # requests in progress, and wrk sends the next request on a new connection. They are reported
+    # apart and are not failed requests.
     total = result["requests"] + result["socket_connect"] + result["socket_timeout"]
-    errors = result["non_2xx"] + result["socket_errors"]
+    errors = result["non_2xx"] + result["socket_connect"] + result["socket_timeout"]
     result["total"] = total
     result["error_percent"] = round(100.0 * errors / total, 3) if total else 0.0
     return result

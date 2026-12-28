@@ -437,7 +437,8 @@ def run_case(case: Case, ctx: Context) -> dict:
         "within_sla_max": (recovery or 0) <= SLA_MAX_OUTAGE_S and outage <= SLA_MAX_OUTAGE_S,
     })
     log(f"{case.name}: component back after {recovery} s, service downtime {outage} s, "
-        f"probe errors {probe['failures']}/{probe['requests']}, wrk errors {wrk['error_percent']} %.")
+        f"probe errors {probe['failures']}/{probe['requests']}, wrk errors {wrk['error_percent']} %, "
+        f"connections closed by the gateway {wrk['socket_read_write']}.")
     return result
 
 
@@ -454,9 +455,13 @@ def write_report(results: List[dict], args: argparse.Namespace) -> Path:
         f"device simulator at {args.device_rate} transmissions/min, probe every {args.probe_interval} s over "
         f"{PROBE_PATIENTS} other patients; fault after {args.before} s, load kept {args.after} s after the recovery.  ",
         "Per-address limits of the gateway and of the IAM login raised during the tests; per-user and per-device "
-        "limits unchanged.", "",
-        "| Case | Component back (s) | Service downtime (s) | Probe errors | wrk errors | Check |",
-        "|---|---:|---:|---:|---:|---|",
+        "limits unchanged.  ",
+        "wrk errors: responses other than 2xx, refused connections and timeouts. Connections closed by the "
+        "gateway: idle keepalive connections closed, after the requests in progress, when the gateway reloads "
+        "its configuration because a pod behind it changed; wrk sends the next request on a new connection.", "",
+        "| Case | Component back (s) | Service downtime (s) | Probe errors | wrk errors | "
+        "Connections closed by the gateway | Check |",
+        "|---|---:|---:|---:|---:|---:|---|",
     ]
     for r in results:
         probe = r.get("probe", {})
@@ -465,6 +470,7 @@ def write_report(results: List[dict], args: argparse.Namespace) -> Path:
             f"| {r.get('title', r.get('case'))} | {r.get('component_recovery_s')} | "
             f"{probe.get('service_downtime_s')} | {probe.get('failures')}/{probe.get('requests')} | "
             f"{r.get('wrk', {}).get('error_percent')} % | "
+            f"{r.get('wrk', {}).get('socket_read_write')} | "
             f"{'' if check is None else ('passed' if check else 'FAILED')}{' ' + r['error'] if 'error' in r else ''} |")
     if outages:
         lines += ["", f"Longest service downtime: {max(outages):.1f} s (SLA: at most {SLA_MAX_OUTAGE_S} s); "
