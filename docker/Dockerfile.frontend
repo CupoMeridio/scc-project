@@ -13,11 +13,11 @@ FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25d
 # SECURITY PATCHES AND NGINX: apk upgrade applies the fixes published after the pinned
 # digest; with the Docker cache active the layer is reused, so new patches
 # need `make build DOCKER_BUILD_FLAGS=--no-cache` (or a new base digest).
-# The package creates the nginx group (GID 101); the process user is "web" with UID 101,
-# the same UID/GID used by the Deployment (runAsUser/runAsGroup 101).
+# The process runs with the numeric UID/GID 101 used by the Deployment (runAsUser/runAsGroup 101).
+# No named user is created: the IDs that the nginx package assigns to its own user change between
+# versions, and NGINX needs no entry in /etc/passwd when it does not start as root.
 RUN apk upgrade --no-cache && \
     apk add --no-cache nginx && \
-    adduser -S -D -H -u 101 -G nginx -s /sbin/nologin web && \
     rm -f /etc/nginx/http.d/default.conf && \
     mkdir -p /etc/nginx/conf.d /usr/share/nginx/html
 
