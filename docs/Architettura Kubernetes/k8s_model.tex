@@ -128,7 +128,7 @@ current model. The job reads only the pseudonymized view of the data. It
 first checks the quality in service of the current model
 (\cref{sec:quality}), and then trains a new candidate, the \emph{challenger}, which is compared with the
 model in service, the \emph{champion}, on data that the champion has never
-seen. The challenger is published only if:
+seen. The challenger passes this quality check only if:
 
 \begin{itemize}
     \item its RMSE is lower than that of the champion by at least
@@ -136,13 +136,34 @@ seen. The challenger is published only if:
     \item its band accuracy is not lower by more than one percentage point;
     \item both conditions hold over the 95\% confidence interval computed by a
           paired bootstrap on the test samples, so that the improvement is not
-          due to chance.
+          due to chance;
+    \item the share of hypoglycemia cases it recognizes is not lower by more
+          than two percentage points, measured on at least 30 cases: a better
+          average error must not hide a loss on the most dangerous events.
 \end{itemize}
+
+The challenger is published in the model repository in both cases, with the
+outcome of the check and the measured values in its signed manifest. A
+rejected candidate thus stays available for review and leaves a trace, while
+the model in service does not change.
+
+The model is shared by all the diabetes centers, so it is managed by the
+administrator of the service, not by doctors or center managers. The
+administrator can also start the same job \textbf{on demand}, outside its
+weekly schedule, when there is a reason not to wait: a quality alert, a
+significant amount of new data, or a problem reported by doctors or center
+managers, who cannot start it themselves. The run is created from the same
+CronJob (\texttt{kubectl create job -{}-from=cronjob/...}), so it uses the same
+image, permissions and checks as the weekly one, and is recorded by the audit
+log of the API server (\cref{sec:cluster-audit}).
 
 A published version is not yet in service. An administrator of the service
 reviews the report of the comparison and promotes the version from the
 management zone; the prediction pods then load it one at a time
-(\cref{sec:rollout}). The training zone has no permission on the running
+(\cref{sec:rollout}). The model repository refuses to promote a version that
+did not pass the check, unless the administrator explicitly forces it with a
+written reason, which is kept in the log of the repository. The training zone
+has no permission on the running
 services, so a compromised training job can publish a version but cannot put
 it into service.
 
@@ -164,7 +185,8 @@ reads the state of the last report from the model repository and sends the
 alert to the administrators through the same channel as its own alerts, so
 the training zone needs no outgoing connection. The administrator then
 decides whether to restore the previous version, to
-promote the challenger of the same run, or to investigate the data.
+promote the challenger of the same run, to start a new run on demand, or to
+investigate the data.
 
 The cloud architecture assigned this check to the SLA monitor as a continuous
 alarm. A weekly check is enough: the error of the model changes with the

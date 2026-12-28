@@ -23,7 +23,7 @@ Data from the device & ingestion endpoint and queue & Deployment in the DMZ, Red
 Separate roles & separate services and IAM & one Deployment per role, authentication sub-request on every route, database roles \\
 Authentication & IAM, second factor, revocable tokens & Argon2id, TOTP for doctors and center managers, increasing delay per account, access tokens of 15 minutes, single-use refresh tokens \\
 Statistics for the center manager & aggregated view & materialized views refreshed by the aggregation job and readable only by the role of the manager service \\
-Offline training & isolated training zone & weekly CronJob, pseudonymized view, signed model versions \\
+Offline training & isolated training zone & weekly CronJob, also started on demand by the administrator, pseudonymized view, signed model versions \\
 Model update without interruption & versioned model repository & rolling update with \texttt{maxUnavailable: 0} \\
 Quality of the forecasts & monitoring of the error & weekly check of the champion by the training job, alert to the administrator \\
 Response time & elastic scaling & HPA on the IAM, patient and prediction services, stress test with \texttt{wrk} \\
@@ -56,6 +56,8 @@ previous document is left without a place in this one.
 \midrule
 Five logical storage devices & PostgreSQL for relational data, time series and views; two Redis instances for the queue and the identity store & \cref{sec:storage} \\
 Synchronized replica, recovery point objective zero & preferred synchronous replication on two instances; three instances in production & \cref{sec:storage}, \cref{ch:limits} \\
+Training once a week, at night & weekly CronJob, also started on demand by the administrator & \cref{sec:retraining} \\
+Quality check before the publication of a model & every challenger is published with the outcome of the check; the check blocks the promotion, not the publication & \cref{sec:retraining} \\
 Continuous alarm on the quality of the forecasts & weekly check of the champion by the training job & \cref{sec:quality} \\
 SLA monitor on every service & polling of the forecast path, the one bound by the response time; external probe in production & \cref{sec:sla-monitor}, \cref{ch:limits} \\
 Second factor for the administrators & applies to the access to the cluster, since administrators do not use the application & \cref{ch:limits} \\
