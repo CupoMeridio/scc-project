@@ -6,13 +6,20 @@ ML_ENV must be set before app.config is imported.
 """
 
 import os
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
 os.environ.setdefault("ML_ENV", "test")
+
+# The Model Repository runs only in Linux containers and locks its files with fcntl, which Windows
+# does not have: the tests use a single process, so there the lock can do nothing.
+if sys.platform == "win32":
+    sys.modules.setdefault("fcntl", SimpleNamespace(LOCK_EX=2, LOCK_UN=8, flock=lambda *_: None))
 
 from app.main import app as ml_app
 from common.keygen import generate_ed25519_pair

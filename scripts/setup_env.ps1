@@ -59,10 +59,9 @@ if (-not (Test-Path $TargetPython)) {
     & $TargetPip install --upgrade pip setuptools wheel
 
     Write-Host "[+] Installing the base dependencies..." -ForegroundColor Cyan
-    & $TargetPip install --require-hashes `
-        -r (Join-Path $ProjectRoot "requirements.lock") `
-        -r (Join-Path $ProjectRoot "requirements-saas.lock") `
-        -r (Join-Path $ProjectRoot "requirements-test.lock")
+    # The Linux locks require uvloop, which does not support Windows: same versions, Windows lock.
+    & $TargetPip install --require-hashes -r (Join-Path $ProjectRoot "requirements-windows.lock")
+    if ($LASTEXITCODE -ne 0) { throw "Installing the base dependencies failed: delete $TargetVenv and retry." }
 
     switch ($SelectedProfile) {
         "cpu-minimal" {
@@ -71,7 +70,9 @@ if (-not (Test-Path $TargetPython)) {
         "cpu-train" {
             Write-Host "[+] Installing CPU PyTorch..." -ForegroundColor Cyan
             & $TargetPip install "torch==2.15.0" --index-url https://download.pytorch.org/whl/cpu
+            if ($LASTEXITCODE -ne 0) { throw "Installing PyTorch failed: delete $TargetVenv and retry." }
             & $TargetPip install --require-hashes -r (Join-Path $ProjectRoot "requirements-train.lock")
+            if ($LASTEXITCODE -ne 0) { throw "Installing the training dependencies failed: delete $TargetVenv and retry." }
         }
     }
 } else {

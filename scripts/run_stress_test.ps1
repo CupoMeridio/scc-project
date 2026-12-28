@@ -72,7 +72,8 @@ try {
     Write-Host "[+] Running the pre-flight check on $preflightUrl..." -ForegroundColor Yellow
     $preflightPayload = '{"patient_id":"PREFLIGHT_WIN","glucose_history":[4.2,4.0,3.8,3.6,3.5,3.7,3.9,4.3,5.0,5.5,6.1,6.7,7.3],"exogenous_inputs":[3.6,0.0,3.8,0.0,3.9,0.0,4.1,0.0,4.2,0.0,4.3,0.0,4.5,0.0]}'
     try {
-        $preflight = Invoke-WebRequest -Uri $preflightUrl -Method POST -ContentType "application/json" -Body $preflightPayload -MaximumRedirection 0 -UseBasicParsing -ErrorAction Stop
+        # The service certificate is signed by the internal CA, unknown to Windows (PowerShell 7 option).
+        $preflight = Invoke-WebRequest -SkipCertificateCheck -Uri $preflightUrl -Method POST -ContentType "application/json" -Body $preflightPayload -MaximumRedirection 0 -UseBasicParsing -ErrorAction Stop
         if ($preflight.StatusCode -ne 200) {
             Write-Host "[-] Pre-flight failed: status code $($preflight.StatusCode) instead of 200 OK!" -ForegroundColor Red
             exit 1
