@@ -7,8 +7,21 @@
 set -euo pipefail
 
 NAMESPACE="${NAMESPACE:-data}"
-PRIV_FILE="${BACKUP_PRIVATE_KEY_FILE:-${HOME}/.config/scc-cluster/backup_private.b64}"
+CONFIG_HOME="$HOME"
+TMP_TEMPLATE="${TMPDIR:-/tmp}/scc-backup.XXXXXX"
 PY_BIN="./venv/bin/python3"
+case "$(uname -s)" in
+  CYGWIN*|MINGW*|MSYS*)
+    # Windows: python, kubectl and docker are native programs that do not understand the paths of this
+    # shell, so the temporary folder is relative (and ignored by git). MSYS must not rewrite the
+    # paths of the containers.
+    export MSYS_NO_PATHCONV=1
+    CONFIG_HOME="$(cygpath -u "$USERPROFILE")"
+    TMP_TEMPLATE="./_tmp-backup.XXXXXX"
+    PY_BIN="./venv/Scripts/python.exe"
+    ;;
+esac
+PRIV_FILE="${BACKUP_PRIVATE_KEY_FILE:-${CONFIG_HOME}/.config/scc-cluster/backup_private.b64}"
 if [ ! -x "$PY_BIN" ]; then
   PY_BIN="python3"
 fi
@@ -22,7 +35,7 @@ BK_PRIV_B64="$(tr -d '[:space:]' < "$PRIV_FILE")"
 mkdir -p evidence/audit_reports
 TS="$(date -u +%Y%m%d-%H%M%SZ)"
 REPORT="evidence/audit_reports/backup_restore_${TS}.txt"
-TMP_DIR="$(mktemp -d)"
+TMP_DIR="$(mktemp -d "$TMP_TEMPLATE")"
 RESTORE_CID=""
 cleanup() {
   kubectl delete job pg-backup-verify -n "$NAMESPACE" --ignore-not-found >/dev/null 2>&1 || true

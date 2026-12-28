@@ -61,7 +61,7 @@ expect_ok saas_manager "$PG_MGR" "SELECT total_patients, total_doctors FROM v_ma
 expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM users;"
 expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM patients;"
 expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM cgm_readings;"
-expect_deny saas_manager "$PG_MGR" "SELECT actor_username, detail_json FROM audit_logs;"
+expect_deny saas_manager "$PG_MGR" "SELECT actor_user_id, action FROM audit_logs;"
 expect_deny saas_manager "$PG_MGR" "REFRESH MATERIALIZED VIEW CONCURRENTLY v_manager_overview;"
 expect_ok saas_manager "$PG_MGR" "SELECT generated_at FROM v_manager_overview;"
 expect_deny saas_manager "$PG_MGR" "SELECT count(*) FROM v_training_cgm_series;"

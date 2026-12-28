@@ -38,6 +38,19 @@ fi
 chmod 600 "$ENC_FILE"
 install -m 600 k8s/control-plane/audit-policy.yaml "${CP_DIR}/audit-policy.yaml"
 
+# Kernel inotify limits (Linux): with three nodes and dozens of pods the default of 128 instances runs
+# out, and a restarted node cannot start kube-proxy ("too many open files"). Changing them needs root.
+INOTIFY_INSTANCES="$(cat /proc/sys/fs/inotify/max_user_instances 2>/dev/null || echo 512)"
+INOTIFY_WATCHES="$(cat /proc/sys/fs/inotify/max_user_watches 2>/dev/null || echo 524288)"
+if [ "$INOTIFY_INSTANCES" -lt 512 ] || [ "$INOTIFY_WATCHES" -lt 524288 ]; then
+  {
+    echo "[!] Low inotify limits: instances=${INOTIFY_INSTANCES} (512 needed), watches=${INOTIFY_WATCHES} (524288 needed)."
+    echo "    A restarted node may not come back. To raise them permanently:"
+    echo "      printf 'fs.inotify.max_user_instances=512\\nfs.inotify.max_user_watches=524288\\n' | sudo tee /etc/sysctl.d/99-kind.conf"
+    echo "      sudo sysctl --system"
+  } >&2
+fi
+
 KIND_CONFIG=$(mktemp)
 trap 'rm -f "$KIND_CONFIG"' EXIT
 sed "s|__SCC_CONTROL_PLANE_DIR__|${CP_DIR}|" k8s/kind-config.yaml > "$KIND_CONFIG"
