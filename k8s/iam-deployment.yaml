@@ -156,6 +156,9 @@ spec:
               scheme: HTTPS
             initialDelaySeconds: 2
             periodSeconds: 5
+            # A burst of logins keeps the CPU busy with Argon2: the probe waits up to 3 s, so the
+            # pods do not all leave the service, which would stop every identity check.
+            timeoutSeconds: 3
             failureThreshold: 3
           livenessProbe:
             httpGet:
@@ -164,6 +167,7 @@ spec:
               scheme: HTTPS
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 3
             failureThreshold: 3
       volumes:
         - name: tmp-volume

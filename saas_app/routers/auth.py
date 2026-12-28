@@ -1,6 +1,7 @@
 """
 FILE: saas_app/routers/auth.py
-PURPOSE: HTTP router for EdDSA authentication (HttpOnly cookies), Redis/DB revocation and 2-step provisioning.
+PURPOSE: HTTP router for EdDSA authentication (HttpOnly cookies), Redis/DB revocation, 2-step provisioning
+         and CGM device tokens.
 """
 
 import secrets
@@ -21,6 +22,8 @@ from saas_app.auth import (
     IssuedSession,
     _extract_raw_token,
     add_audit_event,
+    associate_device,
+    bearer_token,
     begin_totp_enrollment,
     close_all_sessions,
     close_session,
@@ -32,6 +35,7 @@ from saas_app.auth import (
     get_current_user,
     hash_password,
     is_known_browser,
+    issue_for_active_device,
     login_rate_limiter,
     mfa_setup_required,
     password_needs_rehash,
@@ -39,7 +43,9 @@ from saas_app.auth import (
     publish_revocations,
     publish_revoked_pwdv,
     read_mfa_pending_token,
+    renew_device_token,
     request_id_of,
+    revoke_devices,
     rotate_refresh_token,
     start_session,
     verify_local_user_from_token,
@@ -51,6 +57,7 @@ from saas_app.db import get_db
 from saas_app.models import User
 from saas_app.schemas import (
     ChangePasswordRequest,
+    DeviceTokenResponse,
     LoginRequest,
     TokenResponse,
     TotpCodeRequest,
@@ -396,9 +403,24 @@ def me(current_user: User = Depends(get_current_user), db: Session = Depends(get
     return _build_user_info(db, current_user)
 
 
+@router.post("/device/renew", response_model=DeviceTokenResponse)
+def renew_device(
+    authorization: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+) -> DeviceTokenResponse:
+    """
+    A CGM device renews its token before the expiry by presenting the current one
+    (Authorization: Bearer). The new token is issued only while the device is still
+    associated with its patient: a revoked device can no longer renew.
+    """
+    token, expires_at = renew_device_token(db, bearer_token(authorization))
+    return DeviceTokenResponse(device_token=token, expires_at=expires_at)
+
+
 # -----------------------------------------------------------------------------
 # Internal patient provisioning endpoints (ONLY doctor service -> iam with X-Provision-Token)
-# Zero PII lookups, zero DELETE endpoints on patients (two-step creation V1).
+# Zero PII lookups, zero DELETE endpoints on patients (two-step creation V1). The same channel
+# associates, replaces and revokes the patients' CGM devices.
 # -----------------------------------------------------------------------------
 class _InternalProvisionPatientRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.\-]+$")
@@ -481,5 +503,45 @@ def internal_activate_patient_account(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Activation key does not match.")
     if user.status != "active":
         user.status = "active"
-        db.commit()
-    return {"status": "active", "user_id": user.id}
+    # The patient's CGM device is associated at registration and receives its first token.
+    # A repeated activation issues a new token for the same device.
+    patient = repo.get_patient_ref_by_user_id(db, user.id)
+    if patient is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient profile not found.")
+    _, device_token, expires_at = issue_for_active_device(db, patient)
+    db.commit()
+    return {
+        "status": "active",
+        "user_id": user.id,
+        "device_token": device_token,
+        "device_token_expires_at": expires_at.isoformat(),
+    }
+
+
+@router.post("/internal/patients/{patient_id}/device", include_in_schema=False)
+def internal_replace_device(
+    patient_id: int,
+    _: None = Depends(_require_provision_caller),
+    db: Session = Depends(get_db),
+) -> dict:
+    """New device for a patient (lost or replaced device): the previous one is revoked."""
+    patient = repo.get_patient_ref_by_id(db, patient_id)
+    if patient is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+    _, device_token, expires_at = associate_device(db, patient)
+    db.commit()
+    return {"device_token": device_token, "device_token_expires_at": expires_at.isoformat()}
+
+
+@router.post("/internal/patients/{patient_id}/device/revoke", include_in_schema=False)
+def internal_revoke_device(
+    patient_id: int,
+    _: None = Depends(_require_provision_caller),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Remove the association of the patient's device: its samples are discarded from now on."""
+    if repo.get_patient_ref_by_id(db, patient_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+    revoked = revoke_devices(db, patient_id)
+    db.commit()
+    return {"revoked": revoked}

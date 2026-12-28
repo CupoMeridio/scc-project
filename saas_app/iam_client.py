@@ -1,7 +1,8 @@
 """
 FILE: saas_app/iam_client.py
 PURPOSE: In-memory model of the identity verified from the EdDSA JWT, and two-step patient
-       provisioning client (ONLY doctor service -> iam with the dedicated IAM_PROVISION_TOKEN).
+       provisioning client (ONLY doctor service -> iam with the dedicated IAM_PROVISION_TOKEN),
+       which also associates, replaces and revokes the patients' CGM devices.
 
 No service verifies tokens by calling the IAM over HTTP at each request, and `manager`
 holds no credential nor network path towards the Identity Zone (V1).
@@ -10,6 +11,7 @@ holds no credential nor network path towards the Identity Zone (V1).
 import logging
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Optional, Tuple
 
 import httpx
@@ -96,8 +98,11 @@ def provision_patient_account_via_iam(username: str, idempotency_key: str) -> Tu
     return int(data["user_id"]), str(data["temporary_password"])
 
 
-def activate_patient_account_via_iam(user_id: int, idempotency_key: str) -> None:
-    """Step 2 (active): activate the account only after the clinical profile is committed."""
+def activate_patient_account_via_iam(user_id: int, idempotency_key: str) -> Tuple[str, datetime]:
+    """Step 2 (active): activate the account after the clinical profile is committed.
+
+    The IAM also associates the patient's CGM device and returns its first token.
+    """
     url = saas_settings.IAM_INTERNAL_URL.rstrip("/") + f"/api/auth/internal/patients/{user_id}/activate"
     try:
         resp = get_iam_client().post(
@@ -113,3 +118,32 @@ def activate_patient_account_via_iam(user_id: int, idempotency_key: str) -> None
         ) from exc
 
     _raise_for_iam_error(resp)
+    return _device_token_of(resp.json())
+
+
+def _device_token_of(data: dict) -> Tuple[str, datetime]:
+    return str(data["device_token"]), datetime.fromisoformat(str(data["device_token_expires_at"]))
+
+
+def _post_device_operation(path: str) -> dict:
+    url = saas_settings.IAM_INTERNAL_URL.rstrip("/") + path
+    try:
+        resp = get_iam_client().post(url, headers=_provision_headers())
+    except (httpx.TransportError, httpx.TimeoutException) as exc:
+        logger.error("IAM service unreachable during a device operation: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service temporarily unavailable.",
+        ) from exc
+    _raise_for_iam_error(resp)
+    return resp.json()
+
+
+def replace_device_via_iam(patient_id: int) -> Tuple[str, datetime]:
+    """New CGM device for the patient (the previous one is revoked): its first token."""
+    return _device_token_of(_post_device_operation(f"/api/auth/internal/patients/{patient_id}/device"))
+
+
+def revoke_device_via_iam(patient_id: int) -> int:
+    """Remove the association of the patient's CGM device; returns how many devices were revoked."""
+    return int(_post_device_operation(f"/api/auth/internal/patients/{patient_id}/device/revoke")["revoked"])

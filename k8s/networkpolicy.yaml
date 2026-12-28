@@ -240,8 +240,9 @@ spec:
         - protocol: TCP
           port: 8080
 ---
-# DMZ — ingestion endpoint: device samples from the gateway; it enqueues on the queue
-# (app zone) and checks the device on PostgreSQL. No access to the identity store.
+# DMZ — ingestion endpoint: device transmissions from the gateway; it checks the device token
+# with the IAM public key and enqueues on the queue (app zone). No access to the identity store
+# nor to PostgreSQL.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -276,16 +277,6 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: data
-          podSelector:
-            matchLabels:
-              cnpg.io/cluster: diabetes-pg
-      ports:
-        - protocol: TCP
-          port: 5432
 ---
 # Identity — IAM: from the gateway (login, token verification) and from the doctor service (patient
 # registration only). The manager and the patient service do not reach it.
@@ -708,12 +699,6 @@ spec:
           podSelector:
             matchLabels:
               app: diabetes-manager-api
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: dmz
-          podSelector:
-            matchLabels:
-              app: diabetes-ingest-api
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: app

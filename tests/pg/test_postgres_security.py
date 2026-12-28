@@ -90,6 +90,7 @@ def pg_security_env():
         with MigSession() as db:
             seed_database(
                 db,
+                staff_must_change_password=False,
                 force_minimal=True,
                 patient_pw="TestPatient-2026!",
                 doctor_pw="TestDoctor-2026!",
@@ -250,41 +251,48 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
     finally:
         pat_engine.dispose()
 
-    # 3. saas_iam: manages users/revoked_tokens and only patient_code from patients; zero clinical PII.
+    # 3. saas_iam: manages users/revoked_tokens and the devices, only patient_code from patients;
+    #    zero clinical PII.
     iam_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_iam", role_pws["saas_iam"], dbname))
     try:
-        with iam_engine.connect() as conn:
+        with iam_engine.begin() as conn:
             assert conn.execute(text("SELECT count(*) FROM users")).scalar_one() >= 3
             assert conn.execute(text("SELECT patient_code FROM patients LIMIT 1")).scalar_one()
+            # The real device operations of the IAM (auth/devices.py): associate, revoke, renew.
+            pid = conn.execute(text("SELECT id FROM patients LIMIT 1")).scalar_one()
+            dev_id = conn.execute(text(
+                "INSERT INTO devices (patient_id, created_at) VALUES (:p, now()) RETURNING id"
+            ), {"p": pid}).scalar_one()
+            conn.execute(text("UPDATE devices SET revoked_at = now() WHERE id = :d"), {"d": dev_id})
+            assert conn.execute(text(
+                "SELECT id FROM devices WHERE id = :d AND patient_id = :p AND revoked_at IS NULL"
+            ), {"d": dev_id, "p": pid}).first() is None
         for forbidden in (
             "SELECT full_name FROM patients LIMIT 1",
             "SELECT email FROM patients LIMIT 1",
             "SELECT count(*) FROM doctor_profiles",
             "SELECT count(*) FROM cgm_readings",
             "SELECT count(*) FROM meals_predictions",
-            "SELECT count(*) FROM devices",
+            "DELETE FROM devices WHERE false",
+            "UPDATE devices SET patient_id = patient_id WHERE false",
         ):
             _assert_denied(iam_engine, forbidden)
     finally:
         iam_engine.dispose()
 
-    # 4. saas_ingest & saas_worker
+    # 4. saas_ingest has no permission left (migration 010: the ingestion endpoint reaches no
+    #    database); saas_worker reads only the association between device and patient.
     ing_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_ingest", role_pws["saas_ingest"], dbname))
     wrk_engine = _role_engine(_with_role(PG_ADMIN_URL, "saas_worker", role_pws["saas_worker"], dbname))
     try:
-        with ing_engine.connect() as conn:
-            # The real device lookup query (repositories.get_active_device_by_key_hash).
-            assert conn.execute(text(
-                "SELECT d.id, p.id, p.patient_code FROM devices d JOIN patients p ON p.id = d.patient_id "
-                "WHERE d.revoked_at IS NULL"
-            )).first() is not None
-        _assert_denied(ing_engine, "SELECT count(*) FROM users")
-        _assert_denied(ing_engine, "SELECT count(*) FROM cgm_readings")
-        # Least privilege per column: no personal data nor prescriptions of the patient.
-        for column in ("full_name", "email", "diet_carb_limit_g", "target_min_mmol", "doctor_id", "user_id"):
-            _assert_denied(ing_engine, f"SELECT {column} FROM patients LIMIT 1")
-        _assert_denied(ing_engine, "SELECT * FROM patients LIMIT 1")
-        _assert_denied(ing_engine, "SELECT created_at FROM devices LIMIT 1")
+        for forbidden in (
+            "SELECT count(*) FROM devices",
+            "SELECT count(*) FROM patients",
+            "SELECT count(*) FROM users",
+            "SELECT count(*) FROM cgm_readings",
+            "SELECT count(id) FROM audit_logs",
+        ):
+            _assert_denied(ing_engine, forbidden)
 
         with wrk_engine.connect() as conn:
             assert conn.execute(text("SELECT count(*) FROM cgm_readings")).scalar_one() >= 1
@@ -293,8 +301,14 @@ def test_pg_least_privilege_matrix(pg_security_env, monkeypatch: pytest.MonkeyPa
                 "SELECT id, declared_at FROM meals_predictions "
                 "WHERE actual_glucose_30m_mmol IS NULL AND outcome_code <> 'NO_RECENT_DATA' LIMIT 1"
             ))
+        with wrk_engine.connect() as conn:
+            # The real association check of the worker (repositories.device_associated).
+            assert conn.execute(text(
+                "SELECT d.id FROM devices d WHERE d.patient_id IS NOT NULL AND d.revoked_at IS NULL LIMIT 1"
+            )).first() is not None
         _assert_denied(wrk_engine, "SELECT count(*) FROM users")
-        _assert_denied(wrk_engine, "SELECT count(*) FROM devices")
+        _assert_denied(wrk_engine, "SELECT created_at FROM devices LIMIT 1")
+        _assert_denied(wrk_engine, "UPDATE devices SET revoked_at = now() WHERE false")
         for column in ("full_name", "email", "diet_carb_limit_g", "target_max_mmol"):
             _assert_denied(wrk_engine, f"SELECT {column} FROM patients LIMIT 1")
         for column in ("carbs_g", "forecasted_glucose_mmol", "outcome_message"):

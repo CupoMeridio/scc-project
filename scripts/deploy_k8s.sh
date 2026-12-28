@@ -63,6 +63,19 @@ ensure_secret() {
   kubectl create secret "$type" "$name" -n "$ns" "$@" >/dev/null
   echo "[+] Secret '${ns}/${name}' created."
 }
+# New token for the simulated device of the SLA monitor, issued inside an IAM pod.
+refresh_sla_device_token() {
+  local token
+  token=$(kubectl exec -n "$NS_ID" deploy/diabetes-iam-api -- python -m saas_app.device_cli token --patient SLA-MONITOR \
+    | sed -n 's/^DEVICE_TOKEN SLA-MONITOR //p')
+  if [ -z "$token" ]; then
+    echo "[-] The IAM did not issue the device token of the SLA monitor." >&2
+    exit 1
+  fi
+  kubectl create secret generic sla-device-token -n "$NS_MON" --from-literal=token="$token" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  echo "[✓] Device token of the SLA monitor issued by the IAM."
+}
 # ConfigMap with public data (certificates, public keys): rewritten at every deploy.
 apply_configmap() {
   local ns="$1" name="$2"; shift 2
@@ -231,15 +244,13 @@ IAM_PW=$(pw_or_new "$NS_DATA" pg-role-iam password)
 PATIENT_PW=$(pw_or_new "$NS_DATA" pg-role-patient password)
 DOCTOR_PW=$(pw_or_new "$NS_DATA" pg-role-doctor password)
 MANAGER_PW=$(pw_or_new "$NS_DATA" pg-role-manager password)
-INGEST_PW=$(pw_or_new "$NS_DATA" pg-role-ingest password)
 WORKER_PW=$(pw_or_new "$NS_DATA" pg-role-worker password)
 TRAINER_PW=$(pw_or_new "$NS_DATA" pg-role-trainer password)
 AGG_PW=$(pw_or_new "$NS_DATA" pg-role-aggregator password)
 RET_PW=$(pw_or_new "$NS_DATA" pg-role-retention password)
 SLA_PW=$(pw_or_new "$NS_DATA" pg-role-sla password)
-# SLA monitor test patient: password and key of the simulated device.
+# SLA monitor test patient: password (the token of its device is issued by the IAM, below).
 SLA_PATIENT_PW=$(pw_or_new "$NS_MON" sla-monitor-secrets SLA_PATIENT_PASSWORD 24)
-SLA_DEVICE_KEY=$(pw_or_new "$NS_MON" sla-monitor-secrets SLA_DEVICE_KEY 32)
 TRAIN_SALT=$(pw_or_new "$NS_DATA" migrator-secrets TRAINING_PSEUDO_SALT)
 
 REDIS_PASS=$(pw_or_new "$NS_ID" redis-secrets REDIS_PASSWORD)
@@ -303,7 +314,6 @@ create_pg_role_secret pg-role-iam saas_iam "$IAM_PW"
 create_pg_role_secret pg-role-patient saas_patient "$PATIENT_PW"
 create_pg_role_secret pg-role-doctor saas_doctor "$DOCTOR_PW"
 create_pg_role_secret pg-role-manager saas_manager "$MANAGER_PW"
-create_pg_role_secret pg-role-ingest saas_ingest "$INGEST_PW"
 create_pg_role_secret pg-role-worker saas_worker "$WORKER_PW"
 create_pg_role_secret pg-role-trainer saas_trainer "$TRAINER_PW"
 create_pg_role_secret pg-role-aggregator saas_aggregator "$AGG_PW"
@@ -312,7 +322,8 @@ create_pg_role_secret pg-role-sla saas_sla "$SLA_PW"
 
 # Public keys: only in the namespaces of the services that use them.
 apply_configmap "$NS_DATA" pg-backup-public --from-literal=BACKUP_PUBLIC_KEY_B64="$BK_PUB_B64"
-for ns in "$NS_ID" "$NS_APP"; do
+# The ingestion endpoint (dmz) verifies the device tokens with it.
+for ns in "$NS_ID" "$NS_APP" "$NS_DMZ"; do
   apply_configmap "$ns" iam-jwt-public --from-literal=JWT_PUBLIC_KEY_PEM="$JWT_PUB_PEM"
 done
 for ns in "$NS_APP" "$NS_DATA"; do
@@ -337,8 +348,7 @@ ensure_secret "$NS_DATA" model-repo-secrets generic \
   --from-literal=MODEL_REPO_UPLOAD_TOKEN="$MODEL_REPO_TOKEN"
 # The seed job creates the SLA monitor test patient with these credentials.
 ensure_secret "$NS_DATA" sla-monitor-secrets generic \
-  --from-literal=SLA_PATIENT_PASSWORD="$SLA_PATIENT_PW" \
-  --from-literal=SLA_DEVICE_KEY="$SLA_DEVICE_KEY"
+  --from-literal=SLA_PATIENT_PASSWORD="$SLA_PATIENT_PW"
 
 # --- identity
 ensure_secret "$NS_ID" iam-secrets generic \
@@ -370,9 +380,10 @@ ensure_secret "$NS_APP" redis-queue-secrets generic \
   --from-literal=REDIS_QUEUE_INGEST_PASSWORD="$QUEUE_INGEST_PASS" \
   --from-literal=REDIS_QUEUE_WORKER_PASSWORD="$QUEUE_WORKER_PASS"
 
-# --- dmz
-ensure_secret "$NS_DMZ" ingest-secrets generic \
-  --from-literal=DATABASE_URL="$(pg_url saas_ingest "$INGEST_PW")"
+# --- dmz: the ingestion endpoint holds only the queue URL (set below), no database credential.
+kubectl delete secret pg-role-ingest -n "$NS_DATA" --ignore-not-found >/dev/null 2>&1 || true
+kubectl create secret generic ingest-secrets -n "$NS_DMZ" --from-literal=REDIS_URL="" \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 # --- training: the only namespace with the model signing private key.
 ensure_secret "$NS_TRAIN" training-secrets generic \
@@ -383,8 +394,7 @@ ensure_secret "$NS_TRAIN" training-secrets generic \
 # --- monitoring. ALERT_WEBHOOK_URL (administrators' notification channel) is added by hand.
 ensure_secret "$NS_MON" sla-monitor-secrets generic \
   --from-literal=DATABASE_URL="$(pg_url saas_sla "$SLA_PW")" \
-  --from-literal=SLA_PATIENT_PASSWORD="$SLA_PATIENT_PW" \
-  --from-literal=SLA_DEVICE_KEY="$SLA_DEVICE_KEY"
+  --from-literal=SLA_PATIENT_PASSWORD="$SLA_PATIENT_PW"
 
 # Redis URL of each component: derived from the passwords, rewritten at every deploy so
 # they follow the topology (identity store in the identity zone, queue in the app zone).
@@ -418,8 +428,10 @@ kubectl wait --for=condition=Ready cluster/diabetes-pg -n "$NS_DATA" --timeout=6
 
 # CA of the PostgreSQL cluster (created by CloudNativePG in the data zone): the clients of the other
 # zones receive a copy of the certificate only, at every deploy (CNPG renews it by itself).
+# No workload of the DMZ reaches PostgreSQL, so the DMZ receives no copy.
+kubectl delete secret diabetes-pg-ca -n "$NS_DMZ" --ignore-not-found >/dev/null 2>&1 || true
 PG_CA_CRT=$(kubectl get secret -n "$NS_DATA" diabetes-pg-ca -o 'jsonpath={.data.ca\.crt}' | base64 -d)
-for ns in "$NS_DMZ" "$NS_ID" "$NS_APP" "$NS_TRAIN" "$NS_MON"; do
+for ns in "$NS_ID" "$NS_APP" "$NS_TRAIN" "$NS_MON"; do
   kubectl create secret generic diabetes-pg-ca -n "$ns" --from-literal=ca.crt="$PG_CA_CRT" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 done
@@ -438,11 +450,11 @@ wait_pg_role() {
   echo "[-] Timeout syncing CNPG managed.roles for ${role} (expected rv=${expected}, found=${current:-empty})." >&2
   exit 1
 }
-for pair in iam:saas_iam patient:saas_patient doctor:saas_doctor manager:saas_manager ingest:saas_ingest \
+for pair in iam:saas_iam patient:saas_patient doctor:saas_doctor manager:saas_manager \
   worker:saas_worker trainer:saas_trainer aggregator:saas_aggregator retention:saas_retention sla:saas_sla; do
   wait_pg_role "pg-role-${pair%%:*}" "${pair#*:}"
 done
-echo "[✓] All 10 PostgreSQL roles reconciled by CloudNativePG."
+echo "[✓] All 9 PostgreSQL roles reconciled by CloudNativePG."
 
 echo "[+] Step 6: Starting TLS Redis, TLS Model Repository, Ed25519 baseline signature and Alembic migrations..."
 # Redis has no volume: a restart empties the queue and the identity store, so it is restarted
@@ -547,6 +559,12 @@ done
 for d in $DEPLOYMENTS; do
   kubectl rollout status "deployment/${d#*:}" -n "${d%%:*}" --timeout=180s
 done
+
+# Token of the SLA monitor's simulated device: issued by the IAM (the only holder of the signing
+# key) at every deploy, stored in a Secret mounted by the monitor, which renews it in memory.
+refresh_sla_device_token
+kubectl rollout restart deployment/diabetes-sla-monitor -n "$NS_MON"
+kubectl rollout status deployment/diabetes-sla-monitor -n "$NS_MON" --timeout=120s
 
 echo "[✓] Per-zone HA deployment with end-to-end TLS, EdDSA and HPA completed successfully!"
 kubectl get nodes -o wide

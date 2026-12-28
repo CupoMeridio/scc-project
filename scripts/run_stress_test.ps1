@@ -5,6 +5,11 @@
 #        and launches `wrk` in-cluster (pod with the label app=diabetes-saas-api) against
 #        svc/diabetes-forecasting-service to balance over all 3 ML replicas.
 #        Saves the raw output in evidence/audit_reports/wrk_<date>.txt.
+#        In 'fullpath' mode it runs scripts/run_fullpath_stress.py, the same program as on Linux:
+#        1,000 test patients logged in, one cookie after the other, per-user limits active and the
+#        device simulator at 10,000 transmissions/min in parallel. wrk runs from the williamyeh/wrk
+#        image with the host network: in Docker Desktop enable Settings > Resources > Network >
+#        "Enable host networking". Example: .\scripts\run_stress_test.ps1 -TargetHost fullpath -Duration 60s
 # ==============================================================================
 
 param(
@@ -16,6 +21,22 @@ param(
 
 $ErrorActionPreference = "Stop"
 $ProjectRootPath = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+
+if ($TargetHost -eq "fullpath") {
+    $Python = if (Test-Path (Join-Path $ProjectRootPath "venv/Scripts/python.exe")) {
+        Join-Path $ProjectRootPath "venv/Scripts/python.exe"
+    } elseif (Test-Path (Join-Path $ProjectRootPath "venv/bin/python3")) {
+        Join-Path $ProjectRootPath "venv/bin/python3"
+    } else {
+        "python"
+    }
+    # 200 connections unless given: enough to keep 88 requests/s while each one waits.
+    $FullConnections = if ($PSBoundParameters.ContainsKey("Connections")) { $Connections } else { 200 }
+    $FullDuration = if ($PSBoundParameters.ContainsKey("Duration")) { $Duration.TrimEnd("s") } else { "60" }
+    & $Python (Join-Path $PSScriptRoot "run_fullpath_stress.py") `
+        --duration $FullDuration --threads $Threads --connections $FullConnections @args
+    exit $LASTEXITCODE
+}
 $ProjectRoot = $ProjectRootPath.Replace('\', '/')
 $LuaScript = Join-Path $PSScriptRoot "test_predict.lua"
 $ReportDir = Join-Path $ProjectRootPath "evidence/audit_reports"

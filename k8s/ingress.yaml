@@ -171,7 +171,7 @@ spec:
 # ---------------------------------------------------------------------------
 # VIRTUALSERVER (dmz): single gateway for the localhost host with TLS and per-zone routing.
 # /predict and /metrics are not exposed (no route defines them); /api/cgm/ingest
-# receives the samples of the CGM devices (device key verified by the service).
+# receives the transmissions of the CGM devices (device token verified by the ingestion endpoint).
 # ---------------------------------------------------------------------------
 apiVersion: k8s.nginx.org/v1
 kind: VirtualServer
@@ -391,6 +391,16 @@ spec:
           namespace: dmz
         - name: api-conn-limit
           namespace: dmz
+      # NGINX turns every answer of the identity check other than 2xx, 401 and 403 into a 500: the 503
+      # of the IAM when the identity store cannot be reached, or the IAM without ready pods. Here it
+      # becomes a 503, so the client knows the service is temporarily unavailable and retries.
+      # The mapping also covers a 500 of the service itself, whose details stay in its own log.
+      errorPages:
+        - codes: [500]
+          return:
+            code: 503
+            type: application/json
+            body: '{\"detail\":\"Service temporarily unavailable. Try again in a few minutes.\"}'
       action:
         pass: patient
 ---
@@ -428,6 +438,13 @@ spec:
           namespace: dmz
         - name: api-conn-limit
           namespace: dmz
+      # 500 of the identity check or of the service -> 503, as on the patient route.
+      errorPages:
+        - codes: [500]
+          return:
+            code: 503
+            type: application/json
+            body: '{\"detail\":\"Service temporarily unavailable. Try again in a few minutes.\"}'
       action:
         pass: doctor
 ---
@@ -465,5 +482,12 @@ spec:
           namespace: dmz
         - name: api-conn-limit
           namespace: dmz
+      # 500 of the identity check or of the service -> 503, as on the patient route.
+      errorPages:
+        - codes: [500]
+          return:
+            code: 503
+            type: application/json
+            body: '{\"detail\":\"Service temporarily unavailable. Try again in a few minutes.\"}'
       action:
         pass: manager

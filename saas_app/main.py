@@ -21,7 +21,7 @@ from saas_app.config import STATELESS_AUTH_MODES, configure_logging, saas_settin
 from saas_app.db import SessionLocal
 from saas_app.iam_client import close_iam_client
 from saas_app.ml_client import close_http_client
-from saas_app.queue_client import close_sync_redis
+from saas_app.queue_client import close_sync_redis, get_sync_redis
 from saas_app.routers import auth, doctor, ingestion, manager, patient
 
 configure_logging()
@@ -69,8 +69,7 @@ def create_app(service_mode: str | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def _mode_lifespan(application: FastAPI):
-        require_jwt = active_mode != "ingest"
-        saas_settings.validate_security_secrets(require_jwt=require_jwt)
+        saas_settings.validate_security_secrets(require_jwt=True)
         logger.info(
             "[✓] SaaS backend started (SAAS_ENV=%s, SERVICE_MODE=%s).",
             saas_settings.SAAS_ENV,
@@ -108,8 +107,10 @@ def create_app(service_mode: str | None = None) -> FastAPI:
         apply_security_headers(response, request_id)
         return response
 
+    # Liveness: answered on the event loop, not in the thread pool of the routes, so that a process
+    # busy with requests is not seen as dead and restarted by Kubernetes, which would worsen the overload.
     @application.get("/api/health", tags=["Monitoring"])
-    def health() -> dict:
+    async def health() -> dict:
         return {
             "status": "healthy",
             "service": "saas-api",
@@ -119,6 +120,12 @@ def create_app(service_mode: str | None = None) -> FastAPI:
 
     @application.get("/api/ready", tags=["Monitoring"])
     def ready() -> dict:
+        if active_mode == "ingest":
+            # The ingestion endpoint has no database: it is ready when the queue answers.
+            queue = get_sync_redis()
+            if queue is not None:
+                queue.ping()
+            return {"status": "ready", "service": "saas-api", "service_mode": active_mode, "queue": "ok"}
         with SessionLocal() as db:
             db.execute(text("SELECT 1"))
         rev_redis = _get_revocation_redis(readonly=True)

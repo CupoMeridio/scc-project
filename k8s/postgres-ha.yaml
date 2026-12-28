@@ -76,11 +76,10 @@ spec:
         ensure: present
         passwordSecret:
           name: pg-role-manager
+      # saas_ingest must not exist: the ingestion endpoint checks only the device token and
+      # reaches no database. CloudNativePG drops it once migration 010 has revoked its permissions.
       - name: saas_ingest
-        login: true
-        ensure: present
-        passwordSecret:
-          name: pg-role-ingest
+        ensure: absent
       - name: saas_worker
         login: true
         ensure: present

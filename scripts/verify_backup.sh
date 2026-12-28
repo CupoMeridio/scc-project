@@ -101,7 +101,7 @@ for i in $(seq 1 40); do
   fi
   sleep 1
 done
-for ROLE_NAME in saas_iam saas_patient saas_doctor saas_manager saas_ingest saas_worker saas_trainer saas_aggregator saas_retention saas_sla saas_migrator; do
+for ROLE_NAME in saas_iam saas_patient saas_doctor saas_manager saas_worker saas_trainer saas_aggregator saas_retention saas_sla saas_migrator; do
   docker exec "$RESTORE_CID" psql -U postgres -d diabetes_restore -c "CREATE ROLE ${ROLE_NAME} NOLOGIN;" >/dev/null
 done
 docker cp "${TMP_DIR}/restored.dump" "${RESTORE_CID}:/tmp/restored.dump" >/dev/null

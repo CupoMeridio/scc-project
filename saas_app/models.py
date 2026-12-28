@@ -107,13 +107,12 @@ class Patient(Base):
 
 
 class Device(Base):
-    """CGM device associated with a patient, with a hashed key."""
+    """CGM device associated with a patient; it authenticates with a token signed by the IAM."""
 
     __tablename__ = "devices"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id"), nullable=False, index=True)
-    key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 

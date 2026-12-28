@@ -75,8 +75,7 @@ def test_aggregated_views_hide_groups_below_five_patients(saas_env):
     assert dashboard["small_group_suppressed"] is (dashboard["total_patients"] < 5)
 
 def test_sla_monitor_accounts_are_test_accounts_and_follow_the_secret(saas_env):
-    """SLA monitor accounts: test patient with consent, key from the Secret, out of the statistics."""
-    from saas_app.auth import hash_device_key
+    """SLA monitor accounts: test patient with consent and a device, password from the Secret, out of the statistics."""
     from saas_app.sla_accounts import (
         SLA_DOCTOR_USERNAME,
         SLA_PATIENT_USERNAME,
@@ -89,7 +88,7 @@ def test_sla_monitor_accounts_are_test_accounts_and_follow_the_secret(saas_env):
     before = manager.get("/api/manager/dashboard").json()["total_patients"]
 
     with SessionLocal() as db:
-        ensure_sla_monitor_accounts(db, "SlaMonitor-Pw-2026!", "device-key-1")
+        ensure_sla_monitor_accounts(db, "SlaMonitor-Pw-2026!")
     monitor = login_client(app, SLA_PATIENT_USERNAME, "SlaMonitor-Pw-2026!")
     assert monitor.get("/api/auth/me").json()["must_change_password"] is False
     # The reference doctor is disabled: it cannot log in.
@@ -97,14 +96,13 @@ def test_sla_monitor_accounts_are_test_accounts_and_follow_the_secret(saas_env):
         assert db.query(User).filter(User.username == SLA_DOCTOR_USERNAME).one().is_active is False
     assert manager.get("/api/manager/dashboard").json()["total_patients"] == before
 
-    # New Secret: password and device key are realigned, the old key is revoked.
+    # New Secret: the password is realigned and the patient keeps exactly one active device.
     with SessionLocal() as db:
-        ensure_sla_monitor_accounts(db, "SlaMonitor-Pw-2027!", "device-key-2")
+        ensure_sla_monitor_accounts(db, "SlaMonitor-Pw-2027!")
     with SessionLocal() as db:
         patient = db.query(Patient).filter(Patient.patient_code == "SLA-MONITOR").one()
-        devices = {d.key_hash: d.revoked_at for d in db.query(Device).filter(Device.patient_id == patient.id)}
-        assert devices[hash_device_key("device-key-2")] is None
-        assert devices[hash_device_key("device-key-1")] is not None
+        active = db.query(Device).filter(Device.patient_id == patient.id, Device.revoked_at.is_(None)).count()
+        assert active == 1
     login_client(app, SLA_PATIENT_USERNAME, "SlaMonitor-Pw-2027!")
 
 def test_manager_dashboard_summarises_sla_monitor_measures(saas_env):

@@ -1,12 +1,14 @@
 """
 FILE: tests/test_simulate_cgm_ingest.py
-PURPOSE: N2 — checks that the simulator sends the X-Device-Key header and the right body
-       and handles 401/403/202 with non-zero exit codes.
+PURPOSE: checks that the simulator sends the device token and transmissions with the readings
+       of the last hour, renews the token, and handles 401/429 with non-zero exit codes.
 """
 
+import base64
 import importlib.util
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -22,9 +24,6 @@ def _load_simulator():
 
 
 sim = _load_simulator()
-
-RECORDS = [{"step_index": 0, "current_glucose": 6.5, "current_insulin": 1.0, "next_insulin": [1.0, 1.1, 1.2, 1.3, 1.4, 1.5], "current_cho": 0.0}]
-
 
 class _RecordingHandler(BaseHTTPRequestHandler):
     status_code = 202
@@ -68,34 +67,65 @@ def test_build_ingest_url_maps_predict_to_internal_endpoint():
     assert sim._build_ingest_url("http://127.0.0.1:8080") == "http://127.0.0.1:8080/api/cgm/ingest"
 
 
-def test_ingest_sends_device_key_header_and_body(fake_server, capsys):
+def _token(iat: float, exp: float) -> str:
+    """Unsigned JWT-shaped token: the simulator reads iat/exp only to decide when to renew."""
+    claims = base64.urlsafe_b64encode(json.dumps({"iat": iat, "exp": exp}).encode()).decode().rstrip("=")
+    return f"header.{claims}.signature"
+
+
+FRESH = _token(time.time(), time.time() + 86400)
+
+
+def _record(i: int) -> dict:
+    return {"step_index": i, "current_glucose": 6.0 + i, "current_insulin": 1.0,
+            "next_insulin": [1.0, 1.1, 1.2, 1.3, 1.4, 1.5], "current_cho": 0.0}
+
+
+def test_ingest_sends_device_token_and_last_hour_window(fake_server, capsys):
     server, handler = fake_server
     url = f"http://127.0.0.1:{server.server_port}/api/cgm/ingest"
-    rc = sim._ingest_records(url, "591", RECORDS, "device-key-secret-value", delay=0.0, insecure=False)
+    records = [_record(i) for i in range(15)]
+    rc = sim._ingest_records(url, records, FRESH, delay=0.0, insecure=False)
     assert rc == 0
-    assert len(handler.captured) == 1
-    req = handler.captured[0]
-    assert req["path"] == "/api/cgm/ingest"
-    assert req["headers"]["X-Device-Key"] == "device-key-secret-value"
-    body = json.loads(req["body"].decode("utf-8"))
-    assert body["patient_code"] == "591"
-    assert body["glucose_mmol"] == 6.5
-    assert body["insulin_u"] == 1.0
-    assert body["insulin_next_u"] == [1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
-    assert "recorded_at" in body
+    assert len(handler.captured) == 15
+    first, last = handler.captured[0], handler.captured[-1]
+    assert first["path"] == "/api/cgm/ingest"
+    assert first["headers"]["Authorization"] == f"Bearer {FRESH}"
+    assert len(json.loads(first["body"])["samples"]) == 1
+    window = json.loads(last["body"])["samples"]
+    # Each transmission carries the readings of the last hour, the newest last.
+    assert len(window) == sim.TRANSMISSION_SAMPLES
+    assert window[-1]["glucose_mmol"] == 6.0 + 14
+    assert window[-1]["insulin_next_u"] == [1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
+    times = [s["recorded_at"] for s in window]
+    assert times == sorted(times)
     assert "Ingestion completed" in capsys.readouterr().out
+
+
+def test_token_renewed_after_half_of_its_validity(fake_server):
+    server, handler = fake_server
+    now = time.time()
+    old = _token(now - 3600 * 13, now + 3600 * 11)
+    handler.response_body = json.dumps({"device_token": FRESH, "expires_at": "x"}).encode()
+    handler.status_code = 200
+    url = f"http://127.0.0.1:{server.server_port}/api/cgm/ingest"
+    rc = sim._ingest_records(url, [_record(0)], old, delay=0.0, insecure=False)
+    assert rc == 0
+    assert [r["path"] for r in handler.captured] == ["/api/auth/device/renew", "/api/cgm/ingest"]
+    assert handler.captured[0]["headers"]["Authorization"] == f"Bearer {old}"
+    assert handler.captured[1]["headers"]["Authorization"] == f"Bearer {FRESH}"
 
 
 def test_ingest_401_returns_nonzero(fake_server, capsys):
     server, handler = fake_server
     handler.status_code = 401
-    handler.response_body = b'{"detail": "Device not registered or revoked."}'
+    handler.response_body = b'{"detail": "Device token invalid or expired."}'
     url = f"http://127.0.0.1:{server.server_port}/api/cgm/ingest"
-    rc = sim._ingest_records(url, "591", RECORDS, "wrong-key", delay=0.0, insecure=False)
+    rc = sim._ingest_records(url, [_record(0)], FRESH, delay=0.0, insecure=False)
     assert rc != 0
     err = capsys.readouterr().err
     assert "401" in err
-    assert "device_cli" in err
+    assert "make device-token" in err
 
 
 def test_ingest_429_prints_rate_limit_hint(fake_server, capsys):
@@ -103,7 +133,7 @@ def test_ingest_429_prints_rate_limit_hint(fake_server, capsys):
     handler.status_code = 429
     handler.response_body = b'{"detail": "Per-device rate limit exceeded."}'
     url = f"http://127.0.0.1:{server.server_port}/api/cgm/ingest"
-    rc = sim._ingest_records(url, "591", RECORDS, "any-key", delay=0.0, insecure=False)
+    rc = sim._ingest_records(url, [_record(0)], FRESH, delay=0.0, insecure=False)
     assert rc != 0
     err = capsys.readouterr().err
     assert "429" in err

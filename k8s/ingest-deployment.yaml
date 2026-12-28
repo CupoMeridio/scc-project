@@ -1,5 +1,6 @@
 # FILE: k8s/ingest-deployment.yaml
-# PURPOSE: DMZ Queue Entry — receives CGM samples through X-Device-Key (internal only) and enqueues them on TLS Redis.
+# PURPOSE: DMZ Queue Entry — receives the CGM transmissions, checks the device token signed by the IAM
+#          (public key only) and enqueues them on TLS Redis. It has no database access.
 
 apiVersion: apps/v1
 kind: Deployment
@@ -77,16 +78,11 @@ spec:
               value: "ingest"
             - name: REDIS_CA_CERT_PATH
               value: "/etc/internal-ca/ca.crt"
-            # PostgreSQL connections per process (pool + overflow), within the max_connections budget.
-            - name: DB_POOL_SIZE
-              value: "2"
-            - name: DB_MAX_OVERFLOW
-              value: "1"
-            - name: DATABASE_URL
+            - name: JWT_PUBLIC_KEY_PEM
               valueFrom:
-                secretKeyRef:
-                  name: ingest-secrets
-                  key: DATABASE_URL
+                configMapKeyRef:
+                  name: iam-jwt-public
+                  key: JWT_PUBLIC_KEY_PEM
             - name: REDIS_URL
               valueFrom:
                 secretKeyRef:
@@ -107,15 +103,17 @@ spec:
             - name: internal-ca
               mountPath: /etc/internal-ca
               readOnly: true
-            - name: pg-ca
-              mountPath: /etc/pg-ca
-              readOnly: true
+          # In the worst case of the SLA the devices send 10,000 transmissions per minute (about 167/s),
+          # twice the meal declarations: each one is a TLS request with a token check and a validation
+          # of 13 samples. With 300m per pod the stress test measured the pods at the limit and about
+          # 7,000 transmissions per minute; 800m per pod leaves room for the worst case, and two pods
+          # plus one more during a rolling update stay within the quota of the zone (3 CPUs).
           resources:
             requests:
               cpu: "50m"
               memory: "96Mi"
             limits:
-              cpu: "300m"
+              cpu: "800m"
               memory: "256Mi"
           startupProbe:
             httpGet:
@@ -132,6 +130,8 @@ spec:
               scheme: HTTPS
             initialDelaySeconds: 2
             periodSeconds: 5
+            # Under the worst-case load the probe waits up to 3 s, so the pods do not leave the service.
+            timeoutSeconds: 3
             failureThreshold: 3
           livenessProbe:
             httpGet:
@@ -140,6 +140,7 @@ spec:
               scheme: HTTPS
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 3
             failureThreshold: 3
       volumes:
         - name: tmp-volume
@@ -150,12 +151,6 @@ spec:
         - name: internal-ca
           configMap:
             name: internal-ca
-        - name: pg-ca
-          secret:
-            secretName: diabetes-pg-ca
-            items:
-              - key: ca.crt
-                path: ca.crt
 ---
 apiVersion: v1
 kind: Service

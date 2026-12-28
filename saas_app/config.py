@@ -38,6 +38,10 @@ class SaasSettings:
     DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "2"))
     DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "1"))
     DB_POOL_TIMEOUT: int = int(os.getenv("DB_POOL_TIMEOUT", "10"))
+    # Transmissions that the ingestion worker stores in one transaction. Every commit waits for the
+    # write of the WAL and for the synchronous standby: with one commit per transmission the
+    # worker would store far fewer than the 10,000 transmissions per minute of the SLA.
+    WORKER_BATCH_SIZE: int = int(os.getenv("WORKER_BATCH_SIZE", "50"))
 
     # EdDSA (Ed25519) asymmetric signature: private key ONLY in the IAM; public key in the services
     # for local verification without HTTP calls to the IAM at each request (V1).
@@ -47,6 +51,9 @@ class SaasSettings:
     # ends anyway REFRESH_SESSION_HOURS after login.
     JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "15"))
     REFRESH_SESSION_HOURS: int = int(os.getenv("REFRESH_SESSION_HOURS", "8"))
+    # Validity of a CGM device token: the device renews it before the expiry, so a copied
+    # token stops working within this time.
+    DEVICE_TOKEN_HOURS: int = int(os.getenv("DEVICE_TOKEN_HOURS", "24"))
 
     # Two-step patient provisioning (ONLY doctor service -> iam with a dedicated credential).
     # The manager holds no credential nor network path towards the IAM.
@@ -100,6 +107,9 @@ class SaasSettings:
     RETENTION_DAYS: int = int(os.getenv("RETENTION_DAYS", "365"))
     USER_RATE_LIMIT_PER_MIN: int = int(os.getenv("USER_RATE_LIMIT_PER_MIN", "120"))
     MEAL_RATE_LIMIT_PER_MIN: int = int(os.getenv("MEAL_RATE_LIMIT_PER_MIN", "6"))
+    # Login attempts per address per minute on the IAM. The stress test raises it while it logs in
+    # its test patients, who all come from one computer.
+    LOGIN_RATE_LIMIT_PER_MIN: int = int(os.getenv("LOGIN_RATE_LIMIT_PER_MIN", "12"))
 
 
     # The OhioT1DM dataset is neither in git nor in the seed image.
@@ -124,7 +134,8 @@ class SaasSettings:
         - `iam` / `all`: require JWT_PRIVATE_KEY_PEM + JWT_PUBLIC_KEY_PEM (Ed25519).
         - `iam` and `doctor`: use the dedicated `IAM_PROVISION_TOKEN` for patient registration.
         - `patient`, `doctor` and `manager`: verify JWTs locally with `JWT_PUBLIC_KEY_PEM` (zero shared secrets for auth).
-        - `ingest` / `worker` / `seed`: use neither JWT keys nor provisioning tokens.
+        - `ingest`: verifies the device tokens with `JWT_PUBLIC_KEY_PEM` only.
+        - `worker` / `seed`: use neither JWT keys nor provisioning tokens.
         """
         if self.SERVICE_MODE not in VALID_SERVICE_MODES:
             raise RuntimeError(f"[FAIL-CLOSED] Invalid SERVICE_MODE '{self.SERVICE_MODE}'.")
@@ -141,11 +152,13 @@ class SaasSettings:
             )
         if not (1 <= self.REFRESH_SESSION_HOURS <= 8):
             raise RuntimeError("[FAIL-CLOSED] In production REFRESH_SESSION_HOURS must be between 1 and 8 hours.")
+        if not (1 <= self.DEVICE_TOKEN_HOURS <= 24):
+            raise RuntimeError("[FAIL-CLOSED] In production DEVICE_TOKEN_HOURS must be between 1 and 24 hours.")
 
         if self.SERVICE_MODE in ("all", "iam") and "BEGIN PRIVATE KEY" not in self.JWT_PRIVATE_KEY_PEM:
             raise RuntimeError("[FAIL-CLOSED] JWT_PRIVATE_KEY_PEM (Ed25519 PKCS8) missing or invalid.")
 
-        if (self.SERVICE_MODE in ("all", "iam") or self.SERVICE_MODE in STATELESS_AUTH_MODES) and (
+        if (self.SERVICE_MODE in ("all", "iam", "ingest") or self.SERVICE_MODE in STATELESS_AUTH_MODES) and (
             "BEGIN PUBLIC KEY" not in self.JWT_PUBLIC_KEY_PEM
         ):
             raise RuntimeError("[FAIL-CLOSED] JWT_PUBLIC_KEY_PEM (Ed25519 SPKI) missing or invalid.")

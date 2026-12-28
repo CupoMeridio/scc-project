@@ -332,15 +332,13 @@ $iamPw          = Get-OrNew (Get-SecretField $NsData "pg-role-iam" "password")
 $patientPw      = Get-OrNew (Get-SecretField $NsData "pg-role-patient" "password")
 $doctorPw       = Get-OrNew (Get-SecretField $NsData "pg-role-doctor" "password")
 $managerPw      = Get-OrNew (Get-SecretField $NsData "pg-role-manager" "password")
-$ingestPw       = Get-OrNew (Get-SecretField $NsData "pg-role-ingest" "password")
 $workerPw       = Get-OrNew (Get-SecretField $NsData "pg-role-worker" "password")
 $trainerPw      = Get-OrNew (Get-SecretField $NsData "pg-role-trainer" "password")
 $aggregatorPw   = Get-OrNew (Get-SecretField $NsData "pg-role-aggregator" "password")
 $retentionPw    = Get-OrNew (Get-SecretField $NsData "pg-role-retention" "password")
 $slaPw          = Get-OrNew (Get-SecretField $NsData "pg-role-sla" "password")
-# SLA monitor test patient: password and key of the simulated device.
+# SLA monitor test patient: password (the token of its device is issued by the IAM, below).
 $slaPatientPw   = Get-OrNew (Get-SecretField $NsMon "sla-monitor-secrets" "SLA_PATIENT_PASSWORD") 24
-$slaDeviceKey   = Get-OrNew (Get-SecretField $NsMon "sla-monitor-secrets" "SLA_DEVICE_KEY") 32
 $trainSalt      = Get-OrNew (Get-SecretField $NsData "migrator-secrets" "TRAINING_PSEUDO_SALT")
 $redisPass      = Get-OrNew (Get-SecretField $NsId "redis-secrets" "REDIS_PASSWORD")
 $redisRevPass   = Get-OrNew (Get-SecretField $NsId "redis-secrets" "REDIS_REVOCATION_PASSWORD")
@@ -391,7 +389,6 @@ foreach ($pair in @(
     @("pg-role-patient", "saas_patient", $patientPw),
     @("pg-role-doctor", "saas_doctor", $doctorPw),
     @("pg-role-manager", "saas_manager", $managerPw),
-    @("pg-role-ingest", "saas_ingest", $ingestPw),
     @("pg-role-worker", "saas_worker", $workerPw),
     @("pg-role-trainer", "saas_trainer", $trainerPw),
     @("pg-role-aggregator", "saas_aggregator", $aggregatorPw),
@@ -404,7 +401,8 @@ foreach ($pair in @(
 
 # Public keys: only in the namespaces of the services that use them.
 Set-ConfigMap $NsData "pg-backup-public" @("--from-literal=BACKUP_PUBLIC_KEY_B64=$bkPub")
-foreach ($ns in @($NsId, $NsApp)) { Set-ConfigMap $ns "iam-jwt-public" @("--from-literal=JWT_PUBLIC_KEY_PEM=$jwtPub") }
+# The ingestion endpoint (dmz) verifies the device tokens with it.
+foreach ($ns in @($NsId, $NsApp, $NsDmz)) { Set-ConfigMap $ns "iam-jwt-public" @("--from-literal=JWT_PUBLIC_KEY_PEM=$jwtPub") }
 foreach ($ns in @($NsApp, $NsData)) { Set-ConfigMap $ns "model-signing-public" @("--from-literal=MODEL_SIGNING_PUBLIC_KEY_PEM=$modPub") }
 
 $pgSsl = "sslmode=verify-full&sslrootcert=/etc/pg-ca/ca.crt"
@@ -423,9 +421,7 @@ Ensure-Secret $NsData "retention-secrets" "generic" @("--from-literal=DATABASE_U
 # The Model Repository receives only the publishing token, not the signing key.
 Ensure-Secret $NsData "model-repo-secrets" "generic" @("--from-literal=MODEL_REPO_UPLOAD_TOKEN=$modelRepoToken")
 # The seed job creates the SLA monitor test patient with these credentials.
-Ensure-Secret $NsData "sla-monitor-secrets" "generic" @(
-    "--from-literal=SLA_PATIENT_PASSWORD=$slaPatientPw",
-    "--from-literal=SLA_DEVICE_KEY=$slaDeviceKey")
+Ensure-Secret $NsData "sla-monitor-secrets" "generic" @("--from-literal=SLA_PATIENT_PASSWORD=$slaPatientPw")
 
 # --- identity
 Ensure-Secret $NsId "iam-secrets" "generic" @(
@@ -448,8 +444,9 @@ Ensure-Secret $NsApp "redis-queue-secrets" "generic" @(
     "--from-literal=REDIS_QUEUE_INGEST_PASSWORD=$queueIngestPass",
     "--from-literal=REDIS_QUEUE_WORKER_PASSWORD=$queueWorkerPass")
 
-# --- dmz
-Ensure-Secret $NsDmz "ingest-secrets" "generic" @("--from-literal=DATABASE_URL=$(Get-PgUrl saas_ingest $ingestPw)")
+# --- dmz: the ingestion endpoint holds only the queue URL (set below), no database credential.
+kubectl delete secret pg-role-ingest -n $NsData --ignore-not-found 2>$null | Out-Null
+kubectl create secret generic ingest-secrets -n $NsDmz "--from-literal=REDIS_URL=" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
 
 # --- training: the only namespace with the model signing private key.
 Ensure-Secret $NsTrain "training-secrets" "generic" @(
@@ -460,8 +457,7 @@ Ensure-Secret $NsTrain "training-secrets" "generic" @(
 # --- monitoring. ALERT_WEBHOOK_URL (administrators' notification channel) is added by hand.
 Ensure-Secret $NsMon "sla-monitor-secrets" "generic" @(
     "--from-literal=DATABASE_URL=$(Get-PgUrl saas_sla $slaPw)",
-    "--from-literal=SLA_PATIENT_PASSWORD=$slaPatientPw",
-    "--from-literal=SLA_DEVICE_KEY=$slaDeviceKey")
+    "--from-literal=SLA_PATIENT_PASSWORD=$slaPatientPw")
 
 # Redis URL of each component: derived from the passwords, rewritten at every deploy so
 # they follow the topology (identity store in the identity zone, queue in the app zone). The patch
@@ -503,15 +499,17 @@ kubectl wait --for=condition=Ready cluster/diabetes-pg -n $NsData --timeout=600s
 
 # CA of the PostgreSQL cluster (created by CloudNativePG in the data zone): the clients of the other
 # zones receive a copy of the certificate only, at every deploy (CNPG renews it by itself).
+# No workload of the DMZ reaches PostgreSQL, so the DMZ receives no copy.
+kubectl delete secret diabetes-pg-ca -n $NsDmz --ignore-not-found 2>$null | Out-Null
 $pgCaCrt = Get-SecretField $NsData "diabetes-pg-ca" 'ca\.crt'
-foreach ($ns in @($NsDmz, $NsId, $NsApp, $NsTrain, $NsMon)) {
+foreach ($ns in @($NsId, $NsApp, $NsTrain, $NsMon)) {
     kubectl create secret generic diabetes-pg-ca -n $ns "--from-literal=ca.crt=$pgCaCrt" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
 }
 
 kubectl annotate cluster diabetes-pg -n $NsData ("scc.cluster/roles-sync=" + (Get-Date).ToUniversalTime().ToString("yyyyMMddHHmmss")) --overwrite | Out-Null
 # The migrations grant permissions only to the roles that exist: the deploy waits until CloudNativePG
 # has created (or updated) each role with the password of its Secret.
-foreach ($role in @("iam", "patient", "doctor", "manager", "ingest", "worker", "trainer", "aggregator", "retention", "sla")) {
+foreach ($role in @("iam", "patient", "doctor", "manager", "worker", "trainer", "aggregator", "retention", "sla")) {
     $expectedRv = kubectl get secret "pg-role-$role" -n $NsData -o jsonpath='{.metadata.resourceVersion}'
     $currentRv = ""
     for ($i = 0; $i -lt 60; $i++) {
@@ -524,7 +522,7 @@ foreach ($role in @("iam", "patient", "doctor", "manager", "ingest", "worker", "
     }
 }
 
-Write-Host "[+] Step 6: Redis, Model Repository, Ed25519 baseline signature, Alembic (10 roles + views)..." -ForegroundColor Yellow
+Write-Host "[+] Step 6: Redis, Model Repository, Ed25519 baseline signature, Alembic (9 roles + views)..." -ForegroundColor Yellow
 # Redis has no volume: a restart empties the queue and the identity store, so it is restarted
 # only when the certificates have been renewed.
 kubectl apply -f k8s/redis.yaml
@@ -628,6 +626,17 @@ $deployments = @(
 )
 foreach ($d in $deployments) { kubectl rollout restart "deployment/$($d[1])" -n $d[0] }
 foreach ($d in $deployments) { kubectl rollout status "deployment/$($d[1])" -n $d[0] --timeout=180s }
+
+# Token of the SLA monitor's simulated device: issued by the IAM (the only holder of the signing
+# key) at every deploy, stored in a Secret mounted by the monitor, which renews it in memory.
+$slaTokenLine = kubectl exec -n $NsId deploy/diabetes-iam-api -- python -m saas_app.device_cli token --patient SLA-MONITOR |
+    Where-Object { $_ -like "DEVICE_TOKEN SLA-MONITOR *" } | Select-Object -First 1
+if (-not $slaTokenLine) { throw "The IAM did not issue the device token of the SLA monitor." }
+$slaToken = $slaTokenLine.Substring("DEVICE_TOKEN SLA-MONITOR ".Length).Trim()
+kubectl create secret generic sla-device-token -n $NsMon "--from-literal=token=$slaToken" --dry-run=client -o yaml | kubectl apply -f - | Out-Null
+kubectl rollout restart deployment/diabetes-sla-monitor -n $NsMon
+kubectl rollout status deployment/diabetes-sla-monitor -n $NsMon --timeout=120s
+Write-Host "[OK] Device token of the SLA monitor issued by the IAM." -ForegroundColor Green
 
 Write-Host "`n[ok] Per-zone HA deployment completed! HTTPS portal: https://localhost" -ForegroundColor Green
 kubectl get hpa -A

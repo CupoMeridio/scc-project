@@ -1,22 +1,26 @@
 """
 FILE: saas_app/routers/ingestion.py
-PURPOSE: HTTP router for CGM ingestion with per-device authentication.
+PURPOSE: HTTP router for CGM ingestion, authenticated by the device token signed by the IAM.
+
+The endpoint checks the signature and the expiry of the token with the public key of the IAM and
+reaches neither the identity store nor the database: the association between device and patient
+is checked by the ingestion worker before the samples are stored.
 """
 
 import time
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Header, HTTPException, Response, status
 
-from saas_app.auth import hash_device_key
-from saas_app.db import get_db
+from saas_app.auth import bearer_token, read_device_token
+from saas_app.config import saas_settings
+from saas_app.db import SessionLocal
 from saas_app.schemas import CgmIngestRequest, CgmIngestResponse
 from saas_app.services import ingestion_service
 
 router = APIRouter(prefix="/api/cgm", tags=["CGM Ingestion"])
 
-_DEVICE_RATE_LIMIT = 60  # max 60 readings/minute per device
+_DEVICE_RATE_LIMIT = 60  # max 60 transmissions/minute per device
 _DEVICE_RATE_WINDOW = 60
 _device_hits: dict[int, list[float]] = {}
 
@@ -44,37 +48,34 @@ def _check_device_rate_limit(device_id: int) -> None:
     _device_hits[device_id] = hits
 
 
+def _device_claims(authorization: Optional[str]) -> dict:
+    raw = bearer_token(authorization)
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Device token missing.")
+    claims = read_device_token(raw)
+    if claims is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Device token invalid or expired.")
+    return claims
+
+
 @router.post("/ingest", response_model=CgmIngestResponse)
-def ingest_cgm_sample(
+def ingest_cgm_samples(
     payload: CgmIngestRequest,
     response: Response,
-    x_device_key: Optional[str] = Header(default=None),
-    db: Session = Depends(get_db),
+    authorization: Optional[str] = Header(default=None),
 ) -> CgmIngestResponse:
-    # Devices come through the gateway (TLS, per-address limit); here the device key
-    # and the per-device limit are checked.
+    # Devices come through the gateway (TLS, per-address limit); here the device token
+    # and the per-device limit are checked. Device and patient come from the token.
+    claims = _device_claims(authorization)
+    _check_device_rate_limit(int(claims["sub"]))
+    event = ingestion_service.build_transmission_event(claims, payload)
 
-    if not x_device_key:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Device key missing.")
+    if saas_settings.REDIS_URL:
+        response.status_code = status.HTTP_202_ACCEPTED
+        return ingestion_service.enqueue_transmission(event)
 
-    key_hash = hash_device_key(x_device_key)
-    from saas_app import repositories as repo
-
-    device = repo.get_active_device_by_key_hash(db, key_hash)
-    if device is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Device not registered or revoked.")
-
-    # The patient is derived from the device, not from the payload
-    if payload.patient_code and payload.patient_code != device.patient.patient_code:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="patient_code does not match the device.",
-        )
-
-    _check_device_rate_limit(device.id)
-
-    result = ingestion_service.enqueue_or_ingest_sample(db, payload, device.patient)
-    response.status_code = (
-        status.HTTP_202_ACCEPTED if result.status == "queued" else status.HTTP_201_CREATED
-    )
+    # Without a queue (local single-process mode and tests) the transmission is stored at once.
+    with SessionLocal() as db:
+        result = ingestion_service.store_transmission(db, event)
+    response.status_code = status.HTTP_201_CREATED
     return result

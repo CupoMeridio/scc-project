@@ -1,7 +1,7 @@
 """SaaS IAM: HttpOnly cookies, EdDSA JWT with revocation on Redis, rate limiting, TOTP, RBAC, audit.
 
 The package exposes here the names used by the rest of the code; each submodule has a single responsibility:
-passwords, ratelimit, revocation, totp, tokens, sessions, principal (verification and RBAC), audit.
+passwords, ratelimit, revocation, totp, tokens, sessions, principal (verification and RBAC), audit, devices.
 To replace a function in tests, patch the submodule that uses it, not the package.
 """
 
@@ -9,11 +9,15 @@ from saas_app.auth.audit import (
     add_audit_event,
     request_id_of,
 )
+from saas_app.auth.devices import (
+    associate_device,
+    issue_for_active_device,
+    renew_device_token,
+    revoke_devices,
+)
 from saas_app.auth.passwords import (
     _DUMMY_PASSWORD_HASH,
-    generate_device_key,
     generate_temporary_password,
-    hash_device_key,
     hash_password,
     password_needs_rehash,
     password_version,
@@ -53,9 +57,12 @@ from saas_app.auth.sessions import (
 from saas_app.auth.tokens import (
     KNOWN_BROWSER_DAYS,
     MFA_PENDING_MINUTES,
+    bearer_token,
+    create_device_token,
     create_known_browser_token,
     create_mfa_pending_token,
     is_known_browser,
+    read_device_token,
     read_mfa_pending_token,
 )
 from saas_app.auth.totp import (
@@ -65,10 +72,15 @@ from saas_app.auth.totp import (
 )
 
 __all__ = [
+    "associate_device",
+    "issue_for_active_device",
+    "renew_device_token",
+    "revoke_devices",
+    "bearer_token",
+    "create_device_token",
+    "read_device_token",
     "_DUMMY_PASSWORD_HASH",
-    "generate_device_key",
     "generate_temporary_password",
-    "hash_device_key",
     "hash_password",
     "password_needs_rehash",
     "password_version",

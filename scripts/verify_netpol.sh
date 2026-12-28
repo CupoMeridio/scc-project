@@ -204,12 +204,12 @@ run_zone_probe "np-test-trainer" "app=diabetes-model-trainer" \
   "$ID_STORE $QUEUE $IAM $ML" \
   "ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=4 deny_fail=0" training
 
-# Step 4b: ingestion endpoint (DMZ) -> enqueues and checks the device; it does not reach
-# the identity store, the IAM or the prediction service.
+# Step 4b: ingestion endpoint (DMZ) -> only the queue: it checks the device token with the IAM
+# public key and reaches neither PostgreSQL nor the identity store, the IAM or the prediction service.
 run_zone_probe "np-test-ingest" "app=diabetes-ingest-api" \
-  "$QUEUE $PG" \
-  "$ID_STORE $IAM $ML" \
-  "ZONE SUMMARY allow_ok=2 allow_fail=0 deny_ok=3 deny_fail=0" dmz
+  "$QUEUE" \
+  "$PG $ID_STORE $IAM $ML" \
+  "ZONE SUMMARY allow_ok=1 allow_fail=0 deny_ok=4 deny_fail=0" dmz
 
 # Step 4c: SLA monitor (monitoring) -> gateway, PG (measures), ModelRepo (reports); no
 # direct access to the services.

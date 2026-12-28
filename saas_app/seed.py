@@ -7,7 +7,7 @@ import csv
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from common.dataset_split import ohio_csv_path, replay_rows
 from saas_app import repositories as repo
-from saas_app.auth import generate_device_key, hash_device_key, hash_password
+from saas_app.auth import hash_password
 from saas_app.clinical import (
     FORECAST_STEPS,
     HOVORKA_STEP_MIN,
@@ -151,12 +151,13 @@ def seed_database(
     doctor_pw: str | None = None,
     manager_pw: str | None = None,
     predict: Optional[PredictFn] = None,
-) -> Dict[str, str]:
+    staff_must_change_password: bool = True,
+) -> List[str]:
     """
     Seed demo users, OhioT1DM patients, time series and interventions if the DB is empty.
     Idempotent: the check on existing_user prevents double inserts.
-    Returns the plaintext device keys generated in this run (username -> key),
-    to be shown only once. If the seed creates no data, it returns an empty dictionary.
+    Returns the codes of the patients created in this run (empty if the seed creates no data).
+    Each patient has a CGM device, whose tokens are issued by the IAM.
     """
     try:
         return _seed_database_locked(
@@ -166,11 +167,12 @@ def seed_database(
             doctor_pw=doctor_pw,
             manager_pw=manager_pw,
             predict=predict or call_ml_predict,
+            staff_must_change_password=staff_must_change_password,
         )
     except IntegrityError:
         db.rollback()
         logger.info("Seed already run (IntegrityError: demo data already present).")
-        return {}
+        return []
 
 
 # Clinical interventions spread over 4 weeks for the Center Manager & Doctor charts:
@@ -187,22 +189,27 @@ SAMPLE_INTERVENTIONS = [
 ]
 
 
-def _create_staff(db: Session, doctor_pw_hash: str, manager_pw_hash: str) -> List[User]:
-    """Center Manager and 2 Diabetologists (IAM without clinical PII; doctor details in doctor_profiles)."""
+def _create_staff(db: Session, doctor_pw_hash: str, manager_pw_hash: str, must_change: bool) -> List[User]:
+    """Center Manager and 2 Diabetologists (IAM without clinical PII; doctor details in doctor_profiles).
+
+    Their passwords are printed once by `make seed-demo`, so they are changed at the first login."""
     manager = User(
         username="manager",
         password_hash=manager_pw_hash,
         role="manager",
+        must_change_password=must_change,
     )
     doc_0 = User(
         username="dr.rossi",
         password_hash=doctor_pw_hash,
         role="doctor",
+        must_change_password=must_change,
     )
     doc_1 = User(
         username="dr.bianchi",
         password_hash=doctor_pw_hash,
         role="doctor",
+        must_change_password=must_change,
     )
     db.add_all([manager, doc_0, doc_1])
     db.flush()
@@ -218,8 +225,8 @@ def _create_staff(db: Session, doctor_pw_hash: str, manager_pw_hash: str) -> Lis
 
 def _create_demo_patient(
     db: Session, code: str, full_name: str, doctor: User, diet_limit: float, patient_pw_hash: str
-) -> Tuple[Patient, str]:
-    """Account, personal data and CGM device of the patient; returns the patient and the plaintext key."""
+) -> Patient:
+    """Account, personal data and CGM device of the patient."""
     p_user = User(
         username=f"patient_{code}",
         password_hash=patient_pw_hash,
@@ -243,15 +250,10 @@ def _create_demo_patient(
     db.add(patient)
     db.flush()
 
-    # Creates a CGM device for the patient: random key, only the hash in the DB (N1, rule 17).
-    # The plaintext key is shown only once (device-keys) and cannot be derived.
-    device_key = generate_device_key()
-    db.add(Device(
-        patient_id=patient.id,
-        key_hash=hash_device_key(device_key),
-    ))
+    # The patient's CGM device: its tokens are issued by the IAM (python -m saas_app.device_cli).
+    db.add(Device(patient_id=patient.id))
 
-    return patient, device_key
+    return patient
 
 
 def _replay_readings(patient_id: int, rows: List[dict], timestamps: List[datetime]) -> List[CgmReading]:
@@ -387,11 +389,12 @@ def _seed_database_locked(
     doctor_pw: str | None = None,
     manager_pw: str | None = None,
     predict: PredictFn = call_ml_predict,
-) -> Dict[str, str]:
+    staff_must_change_password: bool = True,
+) -> List[str]:
     # The SLA monitor test accounts do not count: the center is still empty.
     existing_user = db.execute(select(User.id).where(User.is_test_account.is_(False)).limit(1)).first()
     if existing_user is not None:
-        return {}
+        return []
 
     if not patient_pw or not doctor_pw or not manager_pw:
         raise ValueError("The demo seed requires explicit passwords for patients, doctors and managers.")
@@ -402,7 +405,7 @@ def _seed_database_locked(
     doctor_pw_hash = hash_password(doctor_pw)
     manager_pw_hash = hash_password(manager_pw)
 
-    doctors = _create_staff(db, doctor_pw_hash, manager_pw_hash)
+    doctors = _create_staff(db, doctor_pw_hash, manager_pw_hash, staff_must_change_password)
     # The dataset is not in the image; it comes from a read-only mounted
     # volume (k8s/seed-demo-job.yaml). If the folder is missing, the seed
     # still creates the demo accounts, but without time series.
@@ -418,15 +421,13 @@ def _seed_database_locked(
     max_rows = 30 if force_minimal else 5000
 
     created_patients: List[Patient] = []
-    device_keys: Dict[str, str] = {}
     # The forecasts of the demo meals come only from the real model. If the ML service does not
     # answer, the seed goes on without meals: no forecast is made up.
     ml_available = True
 
     for code, full_name, doc_idx, diet_limit in DEMO_PATIENTS:
-        patient, device_key = _create_demo_patient(db, code, full_name, doctors[doc_idx], diet_limit, patient_pw_hash)
+        patient = _create_demo_patient(db, code, full_name, doctors[doc_idx], diet_limit, patient_pw_hash)
         created_patients.append(patient)
-        device_keys[f"patient_{code}"] = device_key
 
         rows = _load_patient_csv_rows(data_dir, code, max_rows=max_rows)
         if rows:
@@ -448,4 +449,4 @@ def _seed_database_locked(
     repo.refresh_manager_views(db)
     db.commit()
     logger.info(f"[✓] Initial seed completed: {len(created_patients)} OhioT1DM patients loaded.")
-    return device_keys
+    return [p.patient_code for p in created_patients]

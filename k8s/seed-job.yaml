@@ -53,11 +53,19 @@ spec:
                   name: sla-monitor-secrets
                   key: SLA_PATIENT_PASSWORD
                   optional: true
-            - name: SLA_DEVICE_KEY
+            # Test patients of the stress test: the Secret exists only after the first stress test
+            # (scripts/run_stress_test.sh fullpath), which creates it.
+            - name: STRESS_PATIENTS
               valueFrom:
                 secretKeyRef:
-                  name: sla-monitor-secrets
-                  key: SLA_DEVICE_KEY
+                  name: stress-test-secrets
+                  key: STRESS_PATIENTS
+                  optional: true
+            - name: STRESS_PATIENT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: stress-test-secrets
+                  key: STRESS_PATIENT_PASSWORD
                   optional: true
           securityContext:
             allowPrivilegeEscalation: false

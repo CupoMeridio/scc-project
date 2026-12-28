@@ -333,6 +333,11 @@ def declare_meal(
         )
         return _meal_response(meal_record, patient)
 
+    # The reads are done: ending the read-only transaction returns the PostgreSQL connection to
+    # the pool while the prediction service answers, and the session takes one again to store
+    # the meal. Otherwise every meal in progress holds a connection for the whole call, and under
+    # load the requests (and the readiness check) wait for the pool.
+    db.rollback()
     try:
         ml_resp = call_ml_predict(patient.patient_code, glucose_history, exog)
     except MlServiceUnavailableError as exc:

@@ -23,7 +23,7 @@ from common.keygen import generate_ed25519_pair
 from saas_app import auth as saas_auth
 from saas_app import db as saas_db
 from saas_app import iam_client, model_repo
-from saas_app.auth import reset_rate_limiters
+from saas_app.auth import read_device_token, reset_rate_limiters
 from saas_app.auth import revocation as auth_revocation
 from saas_app.config import SaasSettings, saas_settings
 from saas_app.main import create_app
@@ -104,6 +104,7 @@ def isolated_db(tmp_path, monkeypatch: pytest.MonkeyPatch):
     with TestSessionLocal() as session:
         seed_database(
             session,
+            staff_must_change_password=False,
             force_minimal=True,
             patient_pw="TestPatient-2026!",
             doctor_pw="TestDoctor-2026!",
@@ -153,15 +154,19 @@ def test_service_mode_router_isolation(isolated_db):
         assert tc.get("/api/manager/dashboard").status_code == 404
         assert tc.post("/api/cgm/ingest", json={}).status_code in (401, 422)
 
+    # The ingestion endpoint verifies the device tokens: it needs the public key, never the private one.
+    priv_pem, pub_pem = generate_ed25519_pair()
     cfg = SaasSettings()
     cfg.SAAS_ENV = "production"
     cfg.SERVICE_MODE = "ingest"
     cfg.JWT_PRIVATE_KEY_PEM = ""
     cfg.JWT_PUBLIC_KEY_PEM = ""
-    cfg.validate_security_secrets(require_jwt=False)
+    with pytest.raises(RuntimeError, match="JWT_PUBLIC_KEY_PEM"):
+        cfg.validate_security_secrets(require_jwt=True)
+    cfg.JWT_PUBLIC_KEY_PEM = pub_pem
+    cfg.validate_security_secrets(require_jwt=True)
 
     # Manager, patient and doctor in production must not require the JWT private key nor the IAM to verify.
-    priv_pem, pub_pem = generate_ed25519_pair()
     mgr_cfg = SaasSettings()
     mgr_cfg.SAAS_ENV = "production"
     mgr_cfg.SERVICE_MODE = "manager"
@@ -272,8 +277,14 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
         # 3. Only the doctor service is connected to the IAM to test 2-step pending -> active provisioning
         class _IamTestClientProxy:
             def post(self, path, json=None, headers=None):
+                # The IAM runs in this process: it signs the device token with its own key,
+                # which the doctor service does not hold.
                 rel = path.replace("http://diabetes-iam-service", "")
-                return iam_tc.post(rel, json=json, headers=headers)
+                monkeypatch.setattr(saas_settings, "JWT_PRIVATE_KEY_PEM", saved_priv_pem)
+                try:
+                    return iam_tc.post(rel, json=json, headers=headers)
+                finally:
+                    monkeypatch.setattr(saas_settings, "JWT_PRIVATE_KEY_PEM", "")
 
         monkeypatch.setattr(saas_settings, "IAM_INTERNAL_URL", "http://diabetes-iam-service")
         monkeypatch.setattr(saas_settings, "SERVICE_MODE", "doctor")
@@ -294,6 +305,8 @@ def test_eddsa_local_verification_revocation_and_2step_provisioning(
             assert reg_res.status_code == 201
             temp_pw = reg_res.json()["temporary_password"]
             assert reg_res.json()["patient_code"] == "888"
+            # The IAM associated the device and returned its first token, signed by the IAM key.
+            assert read_device_token(reg_res.json()["device_token"])["pcd"] == "888"
 
             # Collision on patient_code -> the clinical profile fails, but the IAM account stays `pending` (cannot log in)
             dup_res = clin_tc.post(
@@ -1067,3 +1080,21 @@ def test_postgres_connection_budget_fits_max_connections():
     total = sum(budget.values())
     assert {"diabetes-patient-api", "diabetes-iam-api", "diabetes-doctor-api"} <= budget.keys()
     assert total <= max_connections - 30, f"budget {total} > {max_connections - 30}: {budget}"
+
+
+def test_identity_check_unavailable_answers_503_on_protected_routes():
+    """NGINX turns a failed identity check (IAM 503, no IAM pod) into a 500: every route with an
+    externalAuth Policy maps it to a 503 with a JSON body, so the client knows it can retry."""
+    _, policies, _, vsrs = _load_ingress_resources()
+    auth_policies = {key for key, p in policies.items() if "externalAuth" in p["spec"]}
+    protected = 0
+    for (ns, _), vsr in vsrs.items():
+        for sub in vsr["spec"]["subroutes"]:
+            refs = {(r.get("namespace", ns), r["name"]) for r in sub.get("policies", [])}
+            if not refs & auth_policies:
+                continue
+            protected += 1
+            pages = sub.get("errorPages", [])
+            assert any(500 in p["codes"] and p["return"]["code"] == 503
+                       and p["return"]["type"] == "application/json" for p in pages), sub["path"]
+    assert protected == 3

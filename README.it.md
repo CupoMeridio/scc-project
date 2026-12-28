@@ -60,7 +60,7 @@ La traccia ufficiale dell'esame definisce 8 compiti sequenziali. La tabella segu
 | **Task C** | Containerizzazione multi-stage non-root con Docker Desktop | `make build` | `docker build -t diabetes-api:1.0.0 -f docker/Dockerfile .` | [`docker/Dockerfile`](docker/Dockerfile), [`docker/Dockerfile.saas`](docker/Dockerfile.saas), [`docker/Dockerfile.frontend`](docker/Dockerfile.frontend) |
 | **Task D & E** | Analisi vulnerabilità CVE e patching con Docker Scout | `make scan` | `docker scout cves diabetes-api:1.0.0` (richiede `docker login`) | [`evidence/report_sicurezza_immagini.md`](evidence/report_sicurezza_immagini.md) |
 | **Task F** | Creazione cluster Kubernetes (1 Control-Plane + 2 Worker) | `make cluster-up` | `.\scripts\deploy_k8s.ps1` | [`k8s/kind-config.yaml`](k8s/kind-config.yaml) |
-| **Task G** | Benchmark `wrk` e validazione automatica dei vincoli SLA su Linux/macOS | `make stress-test` | `.\scripts\run_stress_test.ps1` | [`scripts/run_stress_test.sh`](scripts/run_stress_test.sh), [`scripts/test_predict.lua`](scripts/test_predict.lua) |
+| **Task G** | Benchmark `wrk` e validazione automatica dei vincoli SLA su Linux/macOS | `make stress-test-full` (percorso completo), `make stress-test` (solo modello), `make fault-tests` | `.\scripts\run_stress_test.ps1 -TargetHost fullpath` | [`scripts/run_fullpath_stress.py`](scripts/run_fullpath_stress.py), [`scripts/test_meals.lua`](scripts/test_meals.lua), [`scripts/run_fault_tests.py`](scripts/run_fault_tests.py) |
 | **Task H** | Deployment finale della Web App sul cluster Kubernetes | `make deploy` | `.\scripts\deploy_k8s.ps1` | [`k8s/deployment.yaml`](k8s/deployment.yaml), [`k8s/ingress.yaml`](k8s/ingress.yaml) |
 
 ---
@@ -74,6 +74,7 @@ Assicurarsi che l'ambiente host soddisfi i seguenti requisiti tecnici prima dell
   * **macOS (Homebrew):** `brew install python@3.14 kind kubectl wrk jq` e `brew install --cask docker`.
   * **Debian/Ubuntu:** `sudo apt install python3-venv wrk jq curl`, più Docker CE dal [repository ufficiale Docker](https://docs.docker.com/engine/install/debian/), [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/), [KinD](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) e la [CLI di Docker Scout](https://github.com/docker/scout-cli). Aggiungere l'utente al gruppo `docker` (`sudo usermod -aG docker $USER`, poi `newgrp docker`).
   * **Windows (10/11):** Docker Desktop con backend WSL2, poi `winget install Kubernetes.kubectl Kubernetes.kind` in PowerShell. `wrk` viene eseguito automaticamente dentro un container Docker.
+* **Limiti inotify del kernel:** con tre nodi kind e decine di pod il valore predefinito (128 istanze) si esaurisce, e un nodo riavviato non avvia kube-proxy (`too many open files`, [problema noto di kind](https://kind.sigs.k8s.io/docs/user/known-issues/#pod-errors-due-to-too-many-open-files)). Su Linux: `sudo sysctl fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288`; su Docker Desktop: `docker run --rm --privileged alpine sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288` (va ripetuto dopo ogni riavvio di Docker Desktop).
 
 ---
 
@@ -151,20 +152,25 @@ Per eseguire la simulazione in-process (senza cluster):
 ```bash
 make simulate-cgm
 ```
-I dispositivi inviano i campioni attraverso il gateway, come i sensori CGM reali: `https://localhost/api/cgm/ingest` con una chiave per dispositivo nell'header `X-Device-Key` (limite per indirizzo nel gateway, per dispositivo nel servizio). La chiave è nel Secret `device-keys` creato dal Job di seed (una voce per paziente, N1):
+I dispositivi inviano i campioni attraverso il gateway, come i sensori CGM reali: `https://localhost/api/cgm/ingest` con il token del dispositivo nell'header `Authorization: Bearer`. Ogni trasmissione porta le letture dell'ultima ora, così le letture perse durante un guasto vengono salvate con la successiva (il worker ignora quelle già presenti). Il token è firmato dall'IAM, indica il dispositivo e il suo paziente e vale 24 ore; il dispositivo lo rinnova su `/api/auth/device/renew` prima della scadenza. L'endpoint di ingestione controlla solo firma e scadenza e non raggiunge nessun database; il worker di ingestione salva i campioni solo se il dispositivo è ancora associato al paziente e il consenso del paziente è attivo. Il medico riceve il primo token quando registra il paziente e dalla pagina del paziente può sostituire o revocare un dispositivo perso.
 ```bash
-make simulate-cgm-ingest PATIENT=591
+make device-token PATIENT=591          # token emesso dall'IAM nel suo pod
+make simulate-cgm-ingest PATIENT=591   # ottiene un token e invia i campioni
 ```
-Su Windows, `scripts/simulate_cgm_ingest.ps1` esegue lo stesso flusso (legge la chiave dal Secret ed esegue il simulatore).
+Su Windows, `scripts/simulate_cgm_ingest.ps1` esegue lo stesso flusso (ottiene il token dall'IAM ed esegue il simulatore).
 
 **SLA monitor.** Il Deployment `diabetes-sla-monitor` (una replica) misura il servizio dall'esterno: ogni 30 s un paziente di test dichiara un pasto attraverso il gateway, ogni 5 minuti il suo dispositivo simulato invia i campioni, ogni 10 minuti legge dal Model Repository l'ultimo report di qualità del Champion. Le misure vanno in `sla_measures` (ruolo `saas_sla`: solo INSERT) e compaiono nel cruscotto del manager (disponibilità, p95/p99 delle ultime 24 ore). Gli avvisi finiscono nel log come `[ALERT]` (`kubectl logs deploy/diabetes-sla-monitor | grep ALERT`) e, se nel Secret `sla-monitor-secrets` si aggiunge `ALERT_WEBHOOK_URL`, vengono inviati a quel webhook. Gli account di test sono esclusi dalle statistiche del centro e dai dati di training.
 
 #### Passo 9: Stress Test di Carico e Validazione SLA (Task G)
 Esecuzione del benchmark automatizzato con `wrk` per convalidare i requisiti stringenti di Service Level Agreement stabiliti dalla traccia (Throughput $\ge 83.33\text{ RPS}$, Latenza $p99 \le 1000\text{ ms}$, Tasso di Errore $< 0.5\%$, corrispondente a una disponibilità del $99.5\%$):
 ```bash
-make stress-test
+make stress-test-full   # percorso completo di una dichiarazione di pasto, quello a cui si riferisce lo SLA
+make stress-test        # solo il servizio di previsione (capacità del modello)
+make fault-tests        # test di guasto con wrk in esecuzione (CASES=pg-primary,queue per alcuni)
 ```
-Su Windows, `run_stress_test.ps1` esegue `wrk` all'interno di un container Docker ed espone le metriche aggregate di throughput e latenza.
+Il percorso completo (`scripts/run_fullpath_stress.py`) crea 1.000 pazienti di test con il Job di seed (password nel Secret `stress-test-secrets`), li autentica e fa dichiarare i pasti a `wrk` con il cookie di un paziente dopo l'altro (`scripts/test_meals.lua`, 88 richieste/s a cadenza fissa, circa 5,3 pasti per paziente al minuto), mentre il simulatore dei dispositivi (`scripts/stress_tools.py fleet`) invia 10.000 trasmissioni al minuto, il caso peggiore dello SLA. Un riscaldamento di due minuti alza il carico in quattro gradini, come cresce il carico della giornata dall'inizio della finestra di servizio, così l'autoscaler aggiunge le repliche prima del minuto misurato. I limiti per utente e per dispositivo restano attivi; durante il test si alzano solo i limiti per indirizzo del gateway e del login dell'IAM, perché tutte le richieste partono da un solo computer, e vengono ripristinati alla fine. I test di guasto (`scripts/run_fault_tests.py`) cancellano pod, il primario e lo standby di PostgreSQL, l'identity store e la coda, fermano un worker ed eseguono un rolling update, ognuno con `wrk` in esecuzione, e misurano il tempo di ripristino rispetto allo SLA. I report finiscono in `evidence/audit_reports/`.
+
+Su Windows, `.\scripts\run_stress_test.ps1 -TargetHost fullpath` esegue lo stesso test del percorso completo; `wrk` gira dall'immagine `williamyeh/wrk` con la rete dell'host (Docker Desktop: Settings > Resources > Network > Enable host networking).
 
 #### Passo 10: Ispezione Log e Dismissione del Cluster
 * Visualizzazione in tempo reale dei flussi di log aggregati delle 3 repliche:
@@ -268,7 +274,7 @@ La traccia definisce i seguenti livelli di servizio per l'Opzione 1:
 2. **Repliche e Resilienza Pod Kubernetes:**
    La distribuzione di 3 repliche pod su 2 nodi worker tramite `podAntiAffinity` (preferred) massimizza la ridondanza applicativa. Il PodDisruptionBudget (`minAvailable: 2`) protegge dalle interruzioni volontarie come lo svuotamento di un nodo (non dalla cancellazione o dal crash di un pod), e il `RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`) sostituisce un'istanza alla volta. Sono pensati per rispettare l'obiettivo del 99,5%; il comportamento sotto carico durante failover e aggiornamenti non è ancora stato misurato (vedi [Mappa di corrispondenza architettura](evidence/mappa_architettura.md)).
 3. **NGINX Ingress come Perimetro di Sicurezza & Terminazione TLS:**
-   Configurato come gateway perimetrale con Rate Limiting per IP dimensionato sullo SLA di 83.33 RPS (API: 10 RPS con burst 5x e 20 connessioni per IP; portale statico: 20 RPS; `/api/auth/login`: 20 richieste/min per IP senza burst), risposte `429` (`limit-req-status-code`) e limiti per singolo utente nell'applicazione (120 richieste/min per account autenticato, 6 dichiarazioni di pasto/min per paziente, 12 tentativi di login/min per IP e per username, contatori condivisi tra repliche su Redis con l'utente ACL `ratelimit_rw`). Lo stress test `fullpath` applica un'eccezione temporanea registrata nel report (`STRESS_KEEP_LIMITS=1` mantiene i limiti reali), terminazione TLS su porta 443 con certificato e chiave generati on-the-fly con SAN (`DNS:localhost, IP:127.0.0.1`), redirect HTTP→HTTPS obbligatorio (`ssl-redirect: "true"` e `force-ssl-redirect: "true"`) e nessuna annotazione snippet personalizzata (`allow-snippet-annotations=false`). I verbi di scrittura non ammessi (`PUT`/`DELETE`) ricevono `405` da `frontend/nginx.conf` su `/` e dal routing FastAPI su `/api/*`.
+   Configurato come gateway perimetrale con Rate Limiting per IP dimensionato sullo SLA di 83.33 RPS (API: 10 RPS con burst 5x e 20 connessioni per IP; portale statico: 20 RPS; `/api/auth/login`: 20 richieste/min per IP senza burst), risposte `429` (`limit-req-status-code`) e limiti per singolo utente nell'applicazione (120 richieste/min per account autenticato, 6 dichiarazioni di pasto/min per paziente, 12 tentativi di login/min per IP e, per account, un ritardo crescente dopo 5 errori consecutivi (non un blocco), contatori condivisi tra repliche su Redis con l'utente ACL `ratelimit_rw`). Lo stress test del percorso completo alza solo i limiti per indirizzo durante la misura (tutte le richieste partono da un solo computer) e mantiene quelli per utente e per dispositivo; terminazione TLS su porta 443 con certificato e chiave generati on-the-fly con SAN (`DNS:localhost, IP:127.0.0.1`), redirect HTTP→HTTPS obbligatorio (`ssl-redirect: "true"` e `force-ssl-redirect: "true"`) e nessuna annotazione snippet personalizzata (`allow-snippet-annotations=false`). I verbi di scrittura non ammessi (`PUT`/`DELETE`) ricevono `405` da `frontend/nginx.conf` su `/` e dal routing FastAPI su `/api/*`.
 
 ---
 

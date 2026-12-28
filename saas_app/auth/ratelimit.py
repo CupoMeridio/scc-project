@@ -117,10 +117,11 @@ class RateLimiter:
                 logger.warning("Redis rate limiter reset failed: %s", exc)
 
 
-# Login brute force: 12 attempts/min per IP and per username (counter on the IAM Redis).
+# Login brute force: 12 attempts/min per IP by default (counter on the IAM Redis); the growing
+# delay per username is applied by the failed login tracker.
 login_rate_limiter = RateLimiter(
     prefix="login_rate",
-    max_attempts=12,
+    max_attempts=lambda: saas_settings.LOGIN_RATE_LIMIT_PER_MIN,
     window_seconds=60,
     detail="Too many login attempts in a short time. Try again in a minute.",
     redis_url=lambda: saas_settings.REDIS_URL,

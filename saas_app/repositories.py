@@ -38,14 +38,6 @@ class PatientRef:
     patient_code: str
 
 
-@dataclass(frozen=True)
-class DeviceRef:
-    """Active device with the patient it is associated with (identifiers only)."""
-
-    id: int
-    patient: PatientRef
-
-
 def get_user_by_username(db: Session, username: str) -> Optional[User]:
     return db.execute(select(User).where(User.username == username)).scalar_one_or_none()
 
@@ -285,32 +277,60 @@ def patient_consent_active(db: Session, patient_id: int) -> bool:
     return row is not None and row.consent_given_at is not None and row.consent_withdrawn_at is None
 
 
-def get_active_device_by_key_hash(db: Session, key_hash: str) -> Optional[DeviceRef]:
-    """Ingest lookup: reads only the columns granted to saas_ingest on devices and patients."""
+def get_patient_ref_by_id(db: Session, patient_id: int) -> Optional[PatientRef]:
+    """Identifiers of a patient only (IAM and worker roles)."""
     row = db.execute(
-        select(Device.id, Patient.id.label("patient_id"), Patient.patient_code)
-        .join(Patient, Patient.id == Device.patient_id)
-        .where(Device.key_hash == key_hash, Device.revoked_at.is_(None))
+        select(Patient.id, Patient.patient_code).where(Patient.id == patient_id)
     ).first()
-    if row is None:
-        return None
-    return DeviceRef(id=row.id, patient=PatientRef(id=row.patient_id, patient_code=row.patient_code))
+    return PatientRef(id=row.id, patient_code=row.patient_code) if row else None
 
 
-def get_device_by_patient_id(db: Session, patient_id: int) -> Optional[Device]:
+def get_patient_ref_by_user_id(db: Session, user_id: int) -> Optional[PatientRef]:
+    """Patient of an account (IAM): identifiers only."""
+    row = db.execute(
+        select(Patient.id, Patient.patient_code).where(Patient.user_id == user_id)
+    ).first()
+    return PatientRef(id=row.id, patient_code=row.patient_code) if row else None
+
+
+def device_associated(db: Session, device_id: int, patient_id: int) -> bool:
+    """True if the device is not revoked and belongs to the patient (worker and IAM renewal)."""
+    row = db.execute(
+        select(Device.id).where(
+            Device.id == device_id,
+            Device.patient_id == patient_id,
+            Device.revoked_at.is_(None),
+        )
+    ).first()
+    return row is not None
+
+
+def get_active_device_id(db: Session, patient_id: int) -> Optional[int]:
+    """Device currently associated with the patient, if any."""
     return db.execute(
-        select(Device).where(Device.patient_id == patient_id).order_by(desc(Device.id))
+        select(Device.id)
+        .where(Device.patient_id == patient_id, Device.revoked_at.is_(None))
+        .order_by(desc(Device.id))
     ).scalars().first()
 
 
-def set_device_key_hash(db: Session, device: Device, key_hash: str) -> None:
-    """Rotate the key of an existing device (device_cli create)."""
-    device.key_hash = key_hash
-    device.revoked_at = None
+def revoke_active_devices(db: Session, patient_id: int, when: datetime) -> int:
+    """Remove the association of every active device of the patient; returns how many."""
+    result = db.execute(
+        update(Device)
+        .where(Device.patient_id == patient_id, Device.revoked_at.is_(None))
+        .values(revoked_at=when)
+    )
+    return result.rowcount or 0
 
 
-def revoke_device(db: Session, device: Device, when: datetime) -> None:
-    device.revoked_at = when
+def associate_new_device(db: Session, patient_id: int, when: datetime) -> int:
+    """Associate a new device with the patient, revoking the previous one; returns its id."""
+    revoke_active_devices(db, patient_id, when)
+    device = Device(patient_id=patient_id, created_at=when)
+    db.add(device)
+    db.flush()
+    return device.id
 
 
 def insert_cgm_reading(

@@ -4688,6 +4688,12 @@ metadata:
 data:
   # Nasconde la versione di NGINX negli header e nelle pagine di errore.
   server-tokens: "false"
+  # Two NGINX workers, as many as the CPUs of the limit below: with "auto" NGINX starts one per CPU
+  # of the node (16), which compete for the CPU of the container and are throttled under load.
+  worker-processes: "2"
+  # Connections to the upstream pods are reused (up to 32 idle per worker and upstream): without it
+  # every proxied request, and every identity check, opens a new TLS connection to a pod.
+  keepalive: "32"
 ---
 # Source: nginx-ingress/templates/controller-leader-election-configmap.yaml
 apiVersion: v1
@@ -5015,12 +5021,15 @@ spec:
             port: readiness-port
           periodSeconds: 1
           initialDelaySeconds: 0
+        # The gateway terminates TLS for every request, calls the IAM for every identity check and
+        # opens TLS towards the pods: in the stress test 500m was reached and throttled at the target
+        # load with the devices, so the limit is 2 CPUs (the control-plane node has room for it).
         resources:
           limits:
-            cpu: 500m
+            cpu: "2"
             memory: 512Mi
           requests:
-            cpu: 100m
+            cpu: 250m
             memory: 128Mi
         securityContext:
           allowPrivilegeEscalation: false

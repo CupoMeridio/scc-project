@@ -28,6 +28,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from common import MMOL_TO_MGDL  # noqa: E402
 from common.dataset_split import ohio_csv_path, replay_rows  # noqa: E402
+from common.token_times import token_times  # noqa: E402
 from saas_app.clinical import map_prediction_to_outcome  # noqa: E402
 
 
@@ -416,77 +417,100 @@ def _read_error_body(err: urllib.error.HTTPError) -> str:
 
 
 def _print_ingest_error(status_code: int, detail: str, ingest_url: str) -> None:
-    """Explain the HTTP error and, for 401/403, how to fix it (N1)."""
+    """Explain the HTTP error and, for 401, how to fix it."""
     print(f"[!] HTTP ERROR {status_code} from {ingest_url}: {detail}", file=sys.stderr)
     if status_code == 401:
-        print("    Device key missing, wrong or revoked (X-Device-Key header).", file=sys.stderr)
-        print("    Regenerate the key with: python -m saas_app.device_cli create --patient <CODE>", file=sys.stderr)
-    elif status_code == 403:
-        print("    Device not associated with an active patient with consent.", file=sys.stderr)
+        print("    Device token missing, invalid or expired (Authorization: Bearer header).", file=sys.stderr)
+        print("    Issue a new one with: make device-token PATIENT=<CODE>", file=sys.stderr)
     elif status_code == 429:
         print("    Send limit exceeded (per address in the gateway or per device): increase --delay.", file=sys.stderr)
 
 
+# Readings of the last hour carried by every transmission (5-minute step, both ends included).
+TRANSMISSION_SAMPLES = 13
+
+
+def _post_json(url: str, body: Optional[dict], token: str, context, timeout: float) -> Tuple[int, str]:
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body or {}).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "CGM-Sensor-Simulator/1.0",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, context=context, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as err:
+        return err.code, _read_error_body(err)
+
+
+def _renewed_token(renew_url: str, token: str, context, timeout: float) -> str:
+    """Renew the device token after half of its validity, as a real device does."""
+    iat, exp = token_times(token)
+    if time.time() < iat + (exp - iat) / 2:
+        return token
+    status_code, text = _post_json(renew_url, None, token, context, timeout)
+    if status_code == 200:
+        print("[✓] Device token renewed.")
+        return str(json.loads(text)["device_token"])
+    print(f"[!] Device token renewal refused (HTTP {status_code}): {text}", file=sys.stderr)
+    return token
+
+
 def _ingest_records(
     ingest_url: str,
-    patient_code: str,
     records: List[Dict[str, Any]],
-    device_key: str,
+    device_token: str,
     delay: float,
     insecure: bool,
     timeout: float = 5.0,
 ) -> int:
     """
-    Send the samples to /api/cgm/ingest with the X-Device-Key header (N1).
-    Returns 0 if all samples are accepted, otherwise a non-zero code.
+    Send the samples to /api/cgm/ingest with the device token, like a real CGM device:
+    one transmission per reading, each carrying the readings of the last hour (the ones
+    already stored are ignored by the worker). Returns 0 if every transmission is accepted.
     """
     context = ssl._create_unverified_context() if insecure else ssl.create_default_context()
     if not ingest_url.startswith("https"):
         context = None
+    renew_url = ingest_url.replace("/api/cgm/ingest", "/api/auth/device/renew")
     # Anchored backwards from the last 5-minute slot <= now UTC:
     # avoids future timestamps across midnight and keeps the readings fresh.
     now_utc = datetime.now(timezone.utc)
     end_anchor = now_utc.replace(minute=(now_utc.minute // 5) * 5, second=0, microsecond=0)
     base_time = end_anchor - timedelta(minutes=5 * max(0, len(records) - 1))
+    samples = [{
+        "glucose_mmol": rec["current_glucose"],
+        "insulin_u": rec["current_insulin"],
+        # The simulated insulin pump also sends I(t+1..t+6) of the same CSV row.
+        "insulin_next_u": rec["next_insulin"],
+        "cho_rate": rec["current_cho"],
+        "recorded_at": (base_time + timedelta(minutes=5 * idx)).isoformat(),
+    } for idx, rec in enumerate(records)]
     ok = 0
-    for idx, rec in enumerate(records):
-        recorded_at = (base_time + timedelta(minutes=5 * idx)).isoformat()
-        body = json.dumps({
-            "patient_code": patient_code,
-            "glucose_mmol": rec["current_glucose"],
-            "insulin_u": rec["current_insulin"],
-            # The simulated insulin pump also sends I(t+1..t+6) of the same CSV row.
-            "insulin_next_u": rec["next_insulin"],
-            "cho_rate": rec["current_cho"],
-            "recorded_at": recorded_at,
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            ingest_url,
-            data=body,
-            headers={
-                "Content-Type": "application/json",
-                "X-Device-Key": device_key,
-                "User-Agent": "CGM-Sensor-Simulator/1.0",
-                "Accept": "application/json",
-            },
-            method="POST",
-        )
+    for idx in range(len(samples)):
+        window = samples[max(0, idx + 1 - TRANSMISSION_SAMPLES): idx + 1]
         try:
-            with urllib.request.urlopen(req, context=context, timeout=timeout) as resp:
-                # 202 Accepted is the correct response of the asynchronous path
-                # CGM queue -> Ingestion Worker -> PostgreSQL.
-                if resp.status in (200, 201, 202):
-                    ok += 1
-        except urllib.error.HTTPError as err:
-            _print_ingest_error(err.code, _read_error_body(err), ingest_url)
-            return 1
+            device_token = _renewed_token(renew_url, device_token, context, timeout)
+            status_code, text = _post_json(ingest_url, {"samples": window}, device_token, context, timeout)
         except urllib.error.URLError as err:
             print(f"[!] Network ERROR towards {ingest_url}: {err.reason}", file=sys.stderr)
             print("    The gateway is not reachable: check the cluster and use --endpoint https://localhost.", file=sys.stderr)
             return 1
+        # 202 Accepted is the correct response of the asynchronous path
+        # CGM queue -> Ingestion Worker -> PostgreSQL.
+        if status_code not in (200, 201, 202):
+            _print_ingest_error(status_code, text, ingest_url)
+            return 1
+        ok += 1
         if delay > 0:
             time.sleep(delay)
-    print(f"[✓] Ingestion completed on {ingest_url}: {ok}/{len(records)} samples recorded.")
+    print(f"[✓] Ingestion completed on {ingest_url}: {ok}/{len(samples)} samples recorded.")
     return 0
 
 
@@ -561,10 +585,11 @@ def main() -> None:
         help="Send the CGM samples to the SaaS endpoint /api/cgm/ingest instead of /predict"
     )
     parser.add_argument(
-        "--device-key",
+        "--device-token",
         type=str,
-        default="",
-        help="Per-device key sent as the X-Device-Key header to /api/cgm/ingest (N1)"
+        default=os.getenv("CGM_DEVICE_TOKEN", ""),
+        help="Device token issued by the IAM, sent as Authorization: Bearer to /api/cgm/ingest "
+             "(default: the CGM_DEVICE_TOKEN environment variable)"
     )
 
     args = parser.parse_args()
@@ -577,9 +602,9 @@ def main() -> None:
 
     if args.ingest:
         ingest_url = _build_ingest_url(args.endpoint)
-        if not args.device_key:
-            print("[!] ERROR: --ingest requires --device-key (per-device keys, N1).", file=sys.stderr)
-            print(f"    Get it with: python -m saas_app.device_cli create --patient {args.patient}", file=sys.stderr)
+        if not args.device_token:
+            print("[!] ERROR: --ingest requires --device-token (or CGM_DEVICE_TOKEN).", file=sys.stderr)
+            print(f"    Issue it with: make device-token PATIENT={args.patient}", file=sys.stderr)
             sys.exit(2)
         try:
             csv_file = args.csv or ohio_csv_path(args.data_dir, args.patient, args.split)
@@ -587,7 +612,7 @@ def main() -> None:
             print(f"[!] ERROR: {exc}", file=sys.stderr)
             sys.exit(1)
         records = load_patient_records(csv_file, max_steps=args.steps)
-        sys.exit(_ingest_records(ingest_url, args.patient, records, args.device_key, args.delay, args.insecure))
+        sys.exit(_ingest_records(ingest_url, records, args.device_token, args.delay, args.insecure))
 
     simulate_cgm_stream(
         patient_id=args.patient,

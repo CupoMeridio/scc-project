@@ -220,7 +220,7 @@ def test_no_recent_data_uses_null_and_is_excluded_from_stats(saas_env):
 def test_p9_ground_truth_backfill_and_optional_mae(saas_env):
     """P9: the worker fills actual_glucose_30m_mmol at +30 min; without pairs MAE and bias are null."""
     app, SessionLocal, _, _ = saas_env
-    from saas_app.schemas import CgmIngestRequest
+    from saas_app.schemas import CgmSample
     from saas_app.services.ingestion_service import persist_sample
 
     manager = login_client(app, "manager", "TestManager-2026!")
@@ -277,12 +277,10 @@ def test_p9_ground_truth_backfill_and_optional_mae(saas_env):
         patient = saas_repo.get_patient_by_code(db, "901")
         persist_sample(
             db,
-            CgmIngestRequest(
-                patient_code="901", glucose_mmol=6.0, insulin_next_u=[0.0] * 6,
-                recorded_at=datetime.now(timezone.utc),
-            ),
-            patient,
+            CgmSample(glucose_mmol=6.0, insulin_next_u=[0.0] * 6, recorded_at=datetime.now(timezone.utc)),
+            patient.id,
         )
+        db.commit()
         refreshed = db.execute(
             select(MealPrediction).where(MealPrediction.patient_id == patient.id)
         ).scalar_one()
@@ -424,13 +422,13 @@ def test_meal_over_model_carb_range_is_refused_without_prediction(saas_env):
 
 def test_cgm_ingest_requires_insulin_profile(saas_env):
     """The device must send I(t+1..t+6): without the profile the reading is rejected."""
-    app, _, _, device_keys = saas_env
+    app, _, _, device_tokens = saas_env
     client = TestClient(app)
-    headers = {"X-Device-Key": device_keys["patient_591"]}
-    base = {"patient_code": "591", "glucose_mmol": 6.8, "insulin_u": 1.0, "cho_rate": 0.0}
-    assert client.post("/api/cgm/ingest", json=base, headers=headers).status_code == 422
+    headers = {"Authorization": f"Bearer {device_tokens['patient_591']}"}
+    base = {"glucose_mmol": 6.8, "insulin_u": 1.0, "cho_rate": 0.0, "recorded_at": datetime.now(timezone.utc).isoformat()}
+    assert client.post("/api/cgm/ingest", json={"samples": [base]}, headers=headers).status_code == 422
     short = dict(base, insulin_next_u=[1.0] * 5)
-    assert client.post("/api/cgm/ingest", json=short, headers=headers).status_code == 422
+    assert client.post("/api/cgm/ingest", json={"samples": [short]}, headers=headers).status_code == 422
 
 _OHIO_540_ROW_800_CHO = [0.0, 0.62877905, 1.1097912, 1.4690808, 1.7286124, 1.9068688, 2.019367]
 
@@ -530,6 +528,7 @@ def test_seed_demo_meals_use_real_model_predictions(tmp_path, monkeypatch):
     with SessionLocal() as db:
         seed_database(
             db,
+            staff_must_change_password=False,
             patient_pw="TestPatient-2026!",
             doctor_pw="TestDoctor-2026!",
             manager_pw="TestManager-2026!",
@@ -570,6 +569,7 @@ def test_seed_without_ml_service_creates_no_meals(tmp_path, monkeypatch):
     with SessionLocal() as db:
         seed_database(
             db,
+            staff_must_change_password=False,
             patient_pw="TestPatient-2026!",
             doctor_pw="TestDoctor-2026!",
             manager_pw="TestManager-2026!",
@@ -712,3 +712,21 @@ def test_doctor_detail_reports_deviations_and_trends(saas_env):
     codes = {t["code"] for t in trends["detected_trends"]}
     assert {"RECURRING_UNDERESTIMATION", "FREQUENT_ABOVE_DIET"} <= codes
     assert "NONE" not in codes
+
+
+def test_demo_staff_change_the_printed_password_at_first_login(tmp_path):
+    """make seed-demo prints the staff passwords once: doctors and manager must change them."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from saas_app.db import Base
+    from saas_app.models import User
+    from saas_app.seed import _create_staff
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'staff.db'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        staff = _create_staff(db, "hash-d", "hash-m", must_change=True)
+        users = db.query(User).all()
+        assert staff and len(users) == 3
+        assert all(u.must_change_password for u in users)

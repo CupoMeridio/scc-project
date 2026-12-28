@@ -1,4 +1,4 @@
-"""EdDSA (Ed25519) signed tokens: access, known browser, login halfway between password and TOTP."""
+"""EdDSA (Ed25519) signed tokens: access, known browser, login halfway between password and TOTP, CGM device."""
 
 import threading
 import uuid
@@ -117,3 +117,30 @@ def create_access_token(user: User, session_id: Optional[str] = None) -> Tuple[s
         claims["sid"] = session_id
     token, expires_at = _sign_token(claims, timedelta(minutes=saas_settings.JWT_EXPIRE_MINUTES))
     return token, jti, expires_at
+
+
+def create_device_token(device_id: int, patient_id: int, patient_code: str) -> Tuple[str, datetime]:
+    """Token of a CGM device: it names the device and its patient and expires after DEVICE_TOKEN_HOURS."""
+    claims = {
+        "typ": "device",
+        "sub": str(device_id),
+        "pid": patient_id,
+        "pcd": patient_code,
+        "jti": uuid.uuid4().hex,
+    }
+    return _sign_token(claims, timedelta(hours=saas_settings.DEVICE_TOKEN_HOURS))
+
+
+def bearer_token(authorization: Optional[str]) -> Optional[str]:
+    """Token of an `Authorization: Bearer <token>` header (how the CGM devices send theirs)."""
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization[7:].strip() or None
+    return None
+
+
+def read_device_token(raw: Optional[str]) -> Optional[dict]:
+    """Claims of a valid device token (signature, expiry and type); None otherwise."""
+    payload = _decode_typed_token(raw, "device")
+    if payload is None or not str(payload.get("sub", "")).isdigit() or not isinstance(payload.get("pid"), int):
+        return None
+    return payload

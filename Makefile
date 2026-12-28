@@ -3,7 +3,7 @@
 
 # .PHONY: tells Make that the listed names are NOT files on disk but targets to always run.
 # Without .PHONY, a directory with the same name as a target would stop it from running.
-.PHONY: help env env-cpu-minimal env-cpu-train train retrain model-versions model-reports model-show model-promote model-rollback test test-pg build scan cluster-up cluster-start cluster-stop deploy reset verify-netpol verify-db-roles verify-cluster-security verify-backup seed-demo test-endpoint simulate-cgm simulate-cgm-ingest stress-test cluster-down logs clean
+.PHONY: help env env-cpu-minimal env-cpu-train train retrain model-versions model-reports model-show model-promote model-rollback test test-pg build scan cluster-up cluster-start cluster-stop deploy reset verify-netpol verify-db-roles verify-cluster-security verify-backup seed-demo test-endpoint simulate-cgm device-token simulate-cgm-ingest stress-test stress-test-full fault-tests cluster-down logs clean
 
 # VARIABLES:
 # ?= means "assign this value if the variable has not already been defined externally".
@@ -53,8 +53,11 @@ help:
 	@echo "  make seed-demo        - (OPT-IN) Loads demo data with random passwords and prints them"
 	@echo "  make test-endpoint    - Sends test curl requests (/health and /predict)"
 	@echo "  make simulate-cgm     - Simulates the continuous CGM sensor stream from the dataset"
-	@echo "  make simulate-cgm-ingest - CGM ingestion towards the cluster (port-forward + device key)"
-	@echo "  make stress-test      - Runs the wrk stress test with automatic SLA validation (Step G)"
+	@echo "  make device-token     - Device token of a patient issued by the IAM (PATIENT=591)"
+	@echo "  make simulate-cgm-ingest - CGM ingestion towards the cluster through the gateway, with the device token"
+	@echo "  make stress-test      - wrk stress test of the prediction service alone (capacity of the model)"
+	@echo "  make stress-test-full - wrk stress test of the complete path: 1,000 test patients + device simulator (Step G)"
+	@echo "  make fault-tests      - Fault tests with wrk in parallel: recovery times vs SLA (CASES=pg-primary,queue for some)"
 	@echo "  make logs             - Shows the aggregated logs of the application pods"
 	@echo "  make clean            - Removes Python caches, temporary files and test logs"
 	@echo "  make cluster-down     - Destroys the KinD cluster, freeing the computer's resources"
@@ -202,17 +205,7 @@ seed-demo:
 	kubectl delete job diabetes-saas-demo -n data --ignore-not-found >/dev/null 2>&1 || true; \
 	sed 's/:1\.0\.0/:$(IMAGE_TAG)/g' k8s/seed-demo-job.yaml | kubectl apply -f - >/dev/null; \
 	kubectl wait --for=condition=complete job/diabetes-saas-demo -n data --timeout=180s >/dev/null; \
-	DEVICE_ARGS=$$(kubectl logs job/diabetes-saas-demo -n data 2>/dev/null | sed -n 's/.*DEVICE_KEY \([^ ]*\) \([^ ]*\).*/--from-literal=\1=\2/p'); \
-	if [ -n "$$DEVICE_ARGS" ]; then \
-	  kubectl delete secret device-keys -n data --ignore-not-found >/dev/null 2>&1 || true; \
-	  kubectl create secret generic device-keys -n data $$DEVICE_ARGS >/dev/null; \
-	  echo "[✓] Secret device-keys created with $$(echo "$$DEVICE_ARGS" | wc -l) device keys (N1)."; \
-	else \
-	  echo "[!] No device key in the Job logs (DB already populated?):"; \
-	  echo "    the existing keys cannot be recovered (the DB keeps only the SHA-256 hash)."; \
-	  echo "    Regenerate one with 'python3 -m saas_app.device_cli create --patient <CODE>' run with the"; \
-	  echo "    saas_migrator role (MIGRATOR_DATABASE_URL of the migrator-secrets Secret, like the seed Job)."; \
-	fi; \
+	echo "[✓] Demo patients created, each with a CGM device: its token is issued by the IAM (make device-token)."; \
 	echo "[✓] Demo credentials just generated (they are not in the repository):"; \
 	echo "  patients: $$DEMO_PATIENT_PASSWORD"; \
 	echo "  doctors:  $$DEMO_DOCTOR_PASSWORD"; \
@@ -237,23 +230,39 @@ test-endpoint:
 simulate-cgm:
 	$(PYTHON) scripts/simulate_cgm_patient.py --local --patient $(PATIENT) --steps 15 --delay 0.3
 
-# 9b. CGM INGESTION TOWARDS THE CLUSTER (internal endpoint: the port-forward is needed):
-# Reads the device key from the `device-keys` Secret created by the seed Job (N1)
-# and sends the samples through the gateway, like a real device (/api/cgm/ingest).
+# 9b. CGM DEVICE TOKEN: issued by the IAM (the only holder of the signing key) inside one of its pods,
+# for the device associated with the patient. It is valid for 24 hours and the device renews it.
+device-token:
+	@kubectl exec -n identity deploy/diabetes-iam-api -- python -m saas_app.device_cli token --patient $(PATIENT) \
+	  | sed -n 's/^DEVICE_TOKEN $(PATIENT) //p'
+
+# 9c. CGM INGESTION TOWARDS THE CLUSTER: gets a token for the patient's device from the IAM and
+# sends the samples through the gateway, like a real device (/api/cgm/ingest).
 simulate-cgm-ingest:
-	@KEY=$$(kubectl get secret device-keys -n data -o jsonpath='{.data.patient_$(PATIENT)}' 2>/dev/null | base64 -d); \
-	if [ -z "$$KEY" ]; then \
-	  echo "[-] Key of patient $(PATIENT) missing from the device-keys Secret."; \
-	  echo "    Run 'make seed-demo' first and check with: kubectl get secret device-keys -n data"; \
+	@TOKEN=$$(kubectl exec -n identity deploy/diabetes-iam-api -- python -m saas_app.device_cli token --patient $(PATIENT) \
+	  | sed -n 's/^DEVICE_TOKEN $(PATIENT) //p'); \
+	if [ -z "$$TOKEN" ]; then \
+	  echo "[-] The IAM did not issue a token for the device of patient $(PATIENT)."; \
+	  echo "    Check that the patient exists (make seed-demo) and that the IAM is running."; \
 	  exit 1; \
 	fi; \
 	$(PYTHON) scripts/simulate_cgm_patient.py --ingest --endpoint https://localhost --insecure \
-	  --patient $(PATIENT) --steps 10 --delay 0.3 --device-key "$$KEY"
+	  --patient $(PATIENT) --steps 10 --delay 0.3 --device-token "$$TOKEN"
 
 # 10. STRESS TEST WITH WRK:
 # Runs the stress test against the internal ML service (not publicly exposed)
 stress-test:
-	./scripts/run_stress_test.sh internal 30s 4 100
+	./scripts/run_stress_test.sh internal 60s 4 100
+
+# Complete path of a meal declaration, as the SLA defines it (k8s_sla.tex): 1,000 test patients logged
+# in, one cookie after the other, per-user limits active, device simulator at 10,000 transmissions/min.
+stress-test-full:
+	./scripts/run_stress_test.sh fullpath 60s 4 200
+
+# Fault tests (k8s_sla.tex): pods, PostgreSQL primary and standby, identity store, queue, model
+# repository, a worker node and a rolling update, each with wrk and the device simulator running.
+fault-tests:
+	$(PYTHON) scripts/run_fault_tests.py $(if $(CASES),--cases $(CASES))
 
 # 10b. IN-CLUSTER RETRAINING (Champion/Challenger Training Zone):
 retrain:
@@ -365,7 +374,9 @@ cluster-start:
 	  kubectl wait --for=condition=Available -n app deployment/diabetes-redis-queue deployment/diabetes-forecasting-api deployment/diabetes-patient-api deployment/diabetes-doctor-api deployment/diabetes-manager-api deployment/diabetes-ingestion-worker --timeout=180s; \
 	  kubectl wait --for=condition=Available -n dmz deployment/diabetes-ingest-api deployment/diabetes-frontend --timeout=180s; \
 	  kubectl wait --for=condition=Available -n monitoring deployment/diabetes-sla-monitor --timeout=180s; \
-	  echo "[✓] Cluster '\''$(CLUSTER_NAME)'\'' started and ready (all services Ready)."'
+	  TOKEN=$$(kubectl exec -n identity deploy/diabetes-iam-api -- python -m saas_app.device_cli token --patient SLA-MONITOR | sed -n "s/^DEVICE_TOKEN SLA-MONITOR //p"); \
+	  kubectl create secret generic sla-device-token -n monitoring --from-literal=token="$$TOKEN" --dry-run=client -o yaml | kubectl apply -f - >/dev/null; \
+	  echo "[✓] Cluster '\''$(CLUSTER_NAME)'\'' started and ready (all services Ready, SLA monitor device token renewed)."'
 
 # Stops the KinD node containers without deleting data, PVCs or secrets (disables automatic restart at boot).
 cluster-stop:

@@ -65,11 +65,10 @@ spec:
                 secretKeyRef:
                   name: sla-monitor-secrets
                   key: SLA_PATIENT_PASSWORD
-            - name: SLA_DEVICE_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: sla-monitor-secrets
-                  key: SLA_DEVICE_KEY
+            # Token of the simulated device, issued by the IAM at deploy time. It is read from
+            # a mounted Secret, which the kubelet keeps up to date, and renewed in memory.
+            - name: SLA_DEVICE_TOKEN_FILE
+              value: "/etc/sla-device/token"
             - name: ALERT_WEBHOOK_URL
               valueFrom:
                 secretKeyRef:
@@ -99,6 +98,9 @@ spec:
             - name: internal-ca
               mountPath: /etc/internal-ca
               readOnly: true
+            - name: sla-device-token
+              mountPath: /etc/sla-device
+              readOnly: true
           resources:
             requests:
               cpu: "50m"
@@ -109,6 +111,12 @@ spec:
       volumes:
         - name: tmp-volume
           emptyDir: {}
+        # Optional: the deploy creates it once the IAM is running, then restarts the monitor.
+        - name: sla-device-token
+          secret:
+            secretName: sla-device-token
+            optional: true
+            defaultMode: 0440
         - name: pg-ca
           secret:
             secretName: diabetes-pg-ca

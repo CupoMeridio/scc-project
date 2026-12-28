@@ -23,7 +23,6 @@ PG_IAM=$(kubectl get secret -n "$NAMESPACE" pg-role-iam -o jsonpath='{.data.pass
 PG_PAT=$(kubectl get secret -n "$NAMESPACE" pg-role-patient -o jsonpath='{.data.password}' | base64 -d)
 PG_DOC=$(kubectl get secret -n "$NAMESPACE" pg-role-doctor -o jsonpath='{.data.password}' | base64 -d)
 PG_MGR=$(kubectl get secret -n "$NAMESPACE" pg-role-manager -o jsonpath='{.data.password}' | base64 -d)
-PG_ING=$(kubectl get secret -n "$NAMESPACE" pg-role-ingest -o jsonpath='{.data.password}' | base64 -d)
 PG_WRK=$(kubectl get secret -n "$NAMESPACE" pg-role-worker -o jsonpath='{.data.password}' | base64 -d)
 PG_TRN=$(kubectl get secret -n "$NAMESPACE" pg-role-trainer -o jsonpath='{.data.password}' | base64 -d)
 PG_AGG=$(kubectl get secret -n "$NAMESPACE" pg-role-aggregator -o jsonpath='{.data.password}' | base64 -d)
@@ -94,15 +93,18 @@ expect_deny saas_patient "$PG_PAT" "SELECT count(*) FROM devices;"
 expect_deny saas_patient "$PG_PAT" "UPDATE patients SET diet_carb_limit_g = 1 WHERE false;"
 expect_deny saas_patient "$PG_PAT" "UPDATE meals_predictions SET flag_reviewed_at = now() WHERE false;"
 
-# The saas_clinical role must not exist (CloudNativePG, ensure: absent).
-ROLE_GONE=$(kubectl exec -n "$NAMESPACE" "$PG_PRIMARY" -c postgres -- \
-  psql -U postgres -d diabetes_saas -Atc "SELECT count(*) FROM pg_roles WHERE rolname='saas_clinical';" 2>/dev/null || echo "?")
-if [ "$ROLE_GONE" = "0" ]; then
-  say "[OK]   saas_clinical absent"
-else
-  say "[FAIL] saas_clinical still present (count=${ROLE_GONE})"
-  exit 1
-fi
+# saas_clinical (former single service) and saas_ingest (the ingestion endpoint reaches no database)
+# must not exist (CloudNativePG, ensure: absent).
+for GONE_ROLE in saas_clinical saas_ingest; do
+  ROLE_GONE=$(kubectl exec -n "$NAMESPACE" "$PG_PRIMARY" -c postgres -- \
+    psql -U postgres -d diabetes_saas -Atc "SELECT count(*) FROM pg_roles WHERE rolname='${GONE_ROLE}';" 2>/dev/null || echo "?")
+  if [ "$ROLE_GONE" = "0" ]; then
+    say "[OK]   ${GONE_ROLE} absent"
+  else
+    say "[FAIL] ${GONE_ROLE} still present (count=${ROLE_GONE})"
+    exit 1
+  fi
+done
 
 expect_ok saas_iam "$PG_IAM" "SELECT count(*) FROM users;"
 expect_ok saas_iam "$PG_IAM" "SELECT count(token_hash) FROM refresh_tokens;"
@@ -112,13 +114,10 @@ expect_deny saas_iam "$PG_IAM" "SELECT full_name FROM patients LIMIT 1;"
 expect_deny saas_iam "$PG_IAM" "SELECT email FROM patients LIMIT 1;"
 expect_deny saas_iam "$PG_IAM" "SELECT count(*) FROM cgm_readings;"
 
-expect_ok saas_ingest "$PG_ING" "SELECT count(*) FROM devices;"
-expect_ok saas_ingest "$PG_ING" "SELECT count(patient_code) FROM patients;"
-expect_deny saas_ingest "$PG_ING" "SELECT full_name FROM patients LIMIT 1;"
-expect_deny saas_ingest "$PG_ING" "SELECT email FROM patients LIMIT 1;"
-expect_deny saas_ingest "$PG_ING" "SELECT diet_carb_limit_g FROM patients LIMIT 1;"
-expect_deny saas_ingest "$PG_ING" "SELECT count(*) FROM users;"
-expect_deny saas_ingest "$PG_ING" "SELECT count(*) FROM cgm_readings;"
+# The IAM associates, revokes and reads the devices (issue and renewal of the device tokens).
+expect_ok saas_iam "$PG_IAM" "SELECT count(revoked_at) FROM devices;"
+expect_ok saas_iam "$PG_IAM" "UPDATE devices SET revoked_at = revoked_at WHERE false;"
+expect_deny saas_iam "$PG_IAM" "DELETE FROM devices WHERE false;"
 
 expect_ok saas_worker "$PG_WRK" "SELECT count(*) FROM cgm_readings;"
 expect_ok saas_worker "$PG_WRK" "SELECT count(patient_code) FROM patients;"
@@ -126,7 +125,10 @@ expect_deny saas_worker "$PG_WRK" "SELECT full_name FROM patients LIMIT 1;"
 expect_deny saas_worker "$PG_WRK" "SELECT email FROM patients LIMIT 1;"
 expect_deny saas_worker "$PG_WRK" "SELECT carbs_g FROM meals_predictions LIMIT 1;"
 expect_deny saas_worker "$PG_WRK" "SELECT count(*) FROM users;"
-expect_deny saas_worker "$PG_WRK" "SELECT count(*) FROM devices;"
+# The worker reads only the association between device and patient.
+expect_ok saas_worker "$PG_WRK" "SELECT count(*) FROM devices WHERE revoked_at IS NULL;"
+expect_deny saas_worker "$PG_WRK" "SELECT count(created_at) FROM devices;"
+expect_deny saas_worker "$PG_WRK" "UPDATE devices SET revoked_at = now() WHERE false;"
 expect_ok saas_worker "$PG_WRK" "SELECT count(*) FROM patients WHERE consent_given_at IS NOT NULL AND consent_withdrawn_at IS NULL;"
 expect_deny saas_worker "$PG_WRK" "SELECT count(expires_at) FROM refresh_tokens;"
 expect_deny saas_worker "$PG_WRK" "DELETE FROM revoked_tokens WHERE expires_at < now() - interval '100 years';"

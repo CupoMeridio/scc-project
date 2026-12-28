@@ -1,8 +1,8 @@
 # ==============================================================================
 # FILE: scripts/simulate_cgm_ingest.ps1
 # PURPOSE: Windows counterpart of the 'make simulate-cgm-ingest' target.
-#        Reads the device key from the Kubernetes Secret 'device-keys'
-#        (created by the seed Job, N1) and sends the samples through the gateway,
+#        Gets a token for the patient's CGM device from the IAM (inside one of its pods,
+#        the only holder of the signing key) and sends the samples through the gateway,
 #        like a real device (https://localhost/api/cgm/ingest).
 # ==============================================================================
 
@@ -25,17 +25,18 @@ Write-Host "==========================================================" -Foregro
 Write-Host " CGM INGESTION TOWARDS THE CLUSTER (patient $Patient) " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
-# 1. Read the device key from the 'device-keys' Secret (one entry per patient).
-$keyB64 = kubectl get secret device-keys -n data -o "jsonpath={.data.patient_$Patient}" 2>$null
-if ([string]::IsNullOrWhiteSpace($keyB64)) {
-    Write-Host "[-] Key of patient $Patient missing from the device-keys Secret." -ForegroundColor Red
-    Write-Host "    Run 'make seed-demo' (or the seed Job) first and check with: kubectl get secret device-keys -n data" -ForegroundColor Yellow
+# 1. Token of the patient's device, issued by the IAM.
+$tokenLine = kubectl exec -n identity deploy/diabetes-iam-api -- python -m saas_app.device_cli token --patient $Patient 2>$null |
+    Where-Object { $_ -like "DEVICE_TOKEN $Patient *" } | Select-Object -First 1
+if (-not $tokenLine) {
+    Write-Host "[-] The IAM did not issue a token for the device of patient $Patient." -ForegroundColor Red
+    Write-Host "    Check that the patient exists (make seed-demo) and that the IAM is running." -ForegroundColor Yellow
     exit 1
 }
-$deviceKey = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($keyB64))
+$deviceToken = $tokenLine.Substring("DEVICE_TOKEN $Patient ".Length).Trim()
 
 # 2. Send the samples through the gateway (self-signed demo certificate: --insecure).
 & $Python (Join-Path $ProjectRoot "scripts/simulate_cgm_patient.py") `
     --ingest --endpoint "https://localhost" --insecure `
-    --patient $Patient --steps $Steps --delay $Delay --device-key $deviceKey
+    --patient $Patient --steps $Steps --delay $Delay --device-token $deviceToken
 exit $LASTEXITCODE

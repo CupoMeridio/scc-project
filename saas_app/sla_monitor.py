@@ -5,8 +5,9 @@ PURPOSE: SLA monitor (Deployment, one replica): polling agent on the forecast pa
 - every 30 seconds the test patient declares a meal (without carbohydrates) through the gateway: the complete
   path (gateway, IAM, patient service, prediction service, PostgreSQL), the one the
   response time objective refers to;
-- every 5 minutes its simulated device sends, again through the gateway, the samples of the last
-  hour (those already present are ignored), so the patient always has recent readings;
+- every 5 minutes its simulated device sends, again through the gateway and with its device token,
+  one transmission with the samples of the last hour (those already present are ignored), so the
+  patient always has recent readings. Like a real device it renews the token before the expiry;
 - every 10 minutes it reads from the Model Repository the status of the latest quality check of the
   Champion.
 Each check is a row of sla_measures (role saas_sla: insert only). When a value
@@ -21,13 +22,14 @@ import signal
 import ssl
 import time
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Deque, Dict, List, Optional
 
 import httpx
 from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
+from common.token_times import token_times
 from saas_app.config import configure_logging, saas_settings
 from saas_app.db import SessionLocal
 from saas_app.models import SlaMeasure, utc_now
@@ -81,19 +83,56 @@ class AlertState:
         self._active[key] = active
 
 
+class DeviceToken:
+    """Token of the simulated device, renewed through the gateway after half of its validity.
+
+    The first token is issued by the IAM at deploy time and read from a mounted Secret, which the
+    kubelet keeps up to date: after a restart the monitor starts again from that file.
+    """
+
+    def __init__(self, post: Callable[..., httpx.Response], token_file: str = "", initial: str = ""):
+        self._post = post
+        self._token_file = token_file
+        self.token = initial or self._read_file()
+
+    def _read_file(self) -> str:
+        if not self._token_file:
+            return ""
+        try:
+            with open(self._token_file, encoding="utf-8") as fh:
+                return fh.read().strip()
+        except OSError as exc:
+            logger.error("Device token file unreadable: %s", exc)
+            return ""
+
+    def current(self) -> str:
+        now = datetime.now(timezone.utc).timestamp()
+        iat, exp = token_times(self.token)
+        if exp <= now:
+            # Expired in memory: the Secret may hold a newer token issued by a deploy.
+            self.token = self._read_file()
+            iat, exp = token_times(self.token)
+        if self.token and now >= iat + (exp - iat) / 2:
+            resp = self._post("/api/auth/device/renew", headers={"Authorization": f"Bearer {self.token}"})
+            if resp.status_code == 200:
+                self.token = str(resp.json()["device_token"])
+            else:
+                logger.error("Device token renewal refused (HTTP %s).", resp.status_code)
+        return self.token
+
+
 class SlaMonitor:
     def __init__(self, gateway: httpx.Client, model_repo: httpx.Client, record: Callable[[SlaMeasure], None],
-                 notify: Callable[[str, str], None], username: str, password: str, device_key: str,
-                 patient_code: str, sni_hostname: Optional[str] = None):
+                 notify: Callable[[str, str], None], username: str, password: str,
+                 device_token_file: str = "", device_token: str = "", sni_hostname: Optional[str] = None):
         self.gateway = gateway
         self.model_repo = model_repo
         self.record = record
         self.alerts = AlertState(notify)
         self.username = username
         self.password = password
-        self.device_key = device_key
-        self.patient_code = patient_code
         self._extensions = {"sni_hostname": sni_hostname} if sni_hostname else {}
+        self.device_token = DeviceToken(self._post, token_file=device_token_file, initial=device_token)
         self._latencies: Deque[float] = deque(maxlen=LATENCY_WINDOW)
         self._failures = {"forecast": 0, "ingest": 0}
         self._last_report_run: Optional[str] = None
@@ -151,28 +190,27 @@ class SlaMonitor:
     # --- simulated device ingestion ---------------------------------------------------
     def check_ingest(self) -> SlaMeasure:
         started = time.perf_counter()
-        codes: List[int] = []
+        status_code: Optional[int] = None
         detail = ""
+        samples = sample_slots(utc_now())
         try:
-            for slot in sample_slots(utc_now()):
-                resp = self._post("/api/cgm/ingest", headers={"X-Device-Key": self.device_key}, json={
-                    "patient_code": self.patient_code,
-                    "glucose_mmol": synthetic_glucose(slot),
-                    "insulin_u": 0.0,
-                    "insulin_next_u": [0.0] * 6,
-                    "cho_rate": 0.0,
-                    "recorded_at": slot.isoformat(),
-                })
-                codes.append(resp.status_code)
-                if resp.status_code not in (200, 201, 202):
-                    detail = resp.text[:120]
-                    break
-            ok = bool(codes) and all(c in (200, 201, 202) for c in codes)
+            resp = self._post("/api/cgm/ingest", headers={"Authorization": f"Bearer {self.device_token.current()}"},
+                              json={"samples": [{
+                                  "glucose_mmol": synthetic_glucose(slot),
+                                  "insulin_u": 0.0,
+                                  "insulin_next_u": [0.0] * 6,
+                                  "cho_rate": 0.0,
+                                  "recorded_at": slot.isoformat(),
+                              } for slot in samples]})
+            status_code = resp.status_code
+            ok = resp.status_code in (200, 201, 202)
+            if not ok:
+                detail = resp.text[:120]
         except Exception as exc:
             ok, detail = False, f"{type(exc).__name__}: {exc}"[:200]
-        measure = SlaMeasure(measured_at=utc_now(), kind="ingest", ok=ok, status_code=codes[-1] if codes else None,
+        measure = SlaMeasure(measured_at=utc_now(), kind="ingest", ok=ok, status_code=status_code,
                              latency_ms=round((time.perf_counter() - started) * 1000.0, 1),
-                             detail=(detail or f"{len(codes)} samples")[:200])
+                             detail=(detail or f"{len(samples)} samples")[:200])
         self.record(measure)
         self._failures["ingest"] = 0 if ok else self._failures["ingest"] + 1
         self.alerts.update("ingest_failing", self._failures["ingest"] >= CONSECUTIVE_FAILURES_ALERT,
@@ -250,9 +288,9 @@ def main() -> int:
     configure_logging()
     saas_settings.validate_security_secrets(require_jwt=False)
     password = os.getenv("SLA_PATIENT_PASSWORD", "")
-    device_key = os.getenv("SLA_DEVICE_KEY", "")
-    if not password or not device_key:
-        logger.error("[FAIL-CLOSED] SLA_PATIENT_PASSWORD or SLA_DEVICE_KEY missing.")
+    token_file = os.getenv("SLA_DEVICE_TOKEN_FILE", "/etc/sla-device/token")
+    if not password:
+        logger.error("[FAIL-CLOSED] SLA_PATIENT_PASSWORD missing.")
         return 1
     gateway_ca = os.getenv("GATEWAY_CA_CERT_PATH", "")
     gateway_verify = ssl.create_default_context(cafile=gateway_ca) if gateway_ca else True
@@ -265,9 +303,11 @@ def main() -> int:
     monitor = SlaMonitor(
         gateway, model_repo, MeasureStore(SessionLocal),
         make_notifier(os.getenv("ALERT_WEBHOOK_URL", "")),
-        username=os.getenv("SLA_PATIENT_USERNAME", "sla-monitor"), password=password, device_key=device_key,
-        patient_code=os.getenv("SLA_PATIENT_CODE", "SLA-MONITOR"), sni_hostname=sni,
+        username=os.getenv("SLA_PATIENT_USERNAME", "sla-monitor"), password=password,
+        device_token_file=token_file, sni_hostname=sni,
     )
+    if not monitor.device_token.token:
+        logger.error("Device token missing in %s: the ingestion checks will fail.", token_file)
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
 

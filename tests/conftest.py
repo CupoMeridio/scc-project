@@ -17,7 +17,8 @@ os.environ.setdefault("ML_ENV", "test")
 from app.main import app as ml_app
 from common.keygen import generate_ed25519_pair
 from saas_app import db as saas_db
-from saas_app.auth import reset_rate_limiters
+from saas_app import repositories as saas_repo
+from saas_app.auth import issue_for_active_device, reset_rate_limiters
 from saas_app.config import saas_settings
 from saas_app.main import app as saas_app
 from saas_app.seed import seed_database
@@ -36,6 +37,9 @@ def saas_env(tmp_path, monkeypatch: pytest.MonkeyPatch):
     from saas_app import main as saas_main
 
     monkeypatch.setattr(saas_main, "SessionLocal", test_session_local)
+    from saas_app.routers import ingestion as ingestion_router
+
+    monkeypatch.setattr(ingestion_router, "SessionLocal", test_session_local)
     priv_pem, pub_pem = generate_ed25519_pair()
     monkeypatch.setattr(saas_settings, "SAAS_ENV", "test")
     monkeypatch.setattr(saas_settings, "COOKIE_SECURE", False)
@@ -56,13 +60,20 @@ def saas_env(tmp_path, monkeypatch: pytest.MonkeyPatch):
     alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_file}")
     alembic_command.upgrade(alembic_cfg, "head")
     with test_session_local() as session:
-        device_keys = seed_database(
+        patient_codes = seed_database(
             session,
+            staff_must_change_password=False,
             force_minimal=True,
             patient_pw="TestPatient-2026!",
             doctor_pw="TestDoctor-2026!",
             manager_pw="TestManager-2026!",
         )
+        # Device tokens issued by the IAM for the seeded devices, keyed as "patient_<code>".
+        device_tokens = {}
+        for code in patient_codes:
+            patient = saas_repo.get_patient_ref_by_code(session, code)
+            device_tokens[f"patient_{code}"] = issue_for_active_device(session, patient)[1]
+        session.commit()
 
     with TestClient(ml_app) as ml_tc:
         def fake_call_ml_predict(patient_code: str, glucose_history, exogenous_inputs):
@@ -87,4 +98,4 @@ def saas_env(tmp_path, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(manager_service, "collect_ml_pod_metrics", fake_collect_metrics)
         monkeypatch.setattr(doctor_service, "SessionLocal", test_session_local)
 
-        yield saas_app, test_session_local, monkeypatch, device_keys
+        yield saas_app, test_session_local, monkeypatch, device_tokens

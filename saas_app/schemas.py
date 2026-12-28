@@ -255,9 +255,19 @@ class RegisterPatientRequest(BaseModel):
 
 
 class RegisterPatientResponse(DoctorPatientItem):
-    """Registration outcome: includes the temporary password shown only once."""
+    """Registration outcome: temporary password and token of the CGM device, shown only once."""
 
     temporary_password: str
+    device_token: str
+    device_token_expires_at: datetime
+
+
+class DeviceReplacedResponse(BaseModel):
+    """Token of the new CGM device of a patient, shown only once."""
+
+    patient_id: int
+    device_token: str
+    device_token_expires_at: datetime
 
 
 class UpdateDietRequest(BaseModel):
@@ -332,8 +342,16 @@ class ManagerDashboardResponse(BaseModel):
     sla_monitor: Optional[SlaMonitorSummary] = None
 
 
-class CgmIngestRequest(BaseModel):
-    patient_code: Optional[str] = Field(default=None, min_length=1, max_length=32)
+class DeviceTokenResponse(BaseModel):
+    device_token: str
+    expires_at: datetime
+
+
+# Readings of the last hour carried by every transmission (one every 5 minutes, both ends included).
+CGM_TRANSMISSION_MAX_SAMPLES = 13
+
+
+class CgmSample(BaseModel):
     glucose_mmol: float = Field(..., ge=1.0, le=35.0)
     insulin_u: float = Field(default=0.0, ge=0.0, le=100.0)
     # Insulin profile of the next 30 minutes, I(t+1..t+6), computed by the patient's
@@ -341,7 +359,9 @@ class CgmIngestRequest(BaseModel):
     # the values come from the same OhioT1DM CSV row as G(t).
     insulin_next_u: List[float] = Field(..., min_length=6, max_length=6)
     cho_rate: float = Field(default=0.0, ge=0.0, le=15.0)
-    recorded_at: Optional[datetime] = None
+    # Time of the reading: with the patient, it identifies the sample, so a reading sent
+    # again in a later transmission is not stored twice.
+    recorded_at: datetime
 
     @field_validator("insulin_next_u")
     @classmethod
@@ -352,15 +372,23 @@ class CgmIngestRequest(BaseModel):
 
     @field_validator("recorded_at")
     @classmethod
-    def normalize_utc(cls, dt: Optional[datetime]) -> Optional[datetime]:
-        if dt is None:
-            return None
+    def normalize_utc(cls, dt: datetime) -> datetime:
         if dt.tzinfo is None:
             return dt.replace(tzinfo=timezone.utc)
         return dt.astimezone(timezone.utc)
 
 
+class CgmIngestRequest(BaseModel):
+    """One transmission of a device: its readings of the last hour, the newest included.
+
+    The readings lost while the device could not transmit are stored with the next
+    transmission, and those already stored are ignored.
+    """
+
+    samples: List[CgmSample] = Field(..., min_length=1, max_length=CGM_TRANSMISSION_MAX_SAMPLES)
+
+
 class CgmIngestResponse(BaseModel):
     status: str
     patient_code: str
-    recorded_at: datetime
+    samples: int

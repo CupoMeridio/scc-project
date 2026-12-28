@@ -15,6 +15,7 @@ def test_consent_withdrawal_stops_ingestion_and_retention_erases_everything(saas
     """Consent: mandatory at registration; after the withdrawal no new data and complete deletion."""
     from saas_app import queue_client as qc
     from saas_app import retention, worker
+    from saas_app.auth import read_device_token
     from saas_app.models import Intervention, RefreshToken, RevokedToken
 
     app, SessionLocal, _, _ = saas_env
@@ -33,10 +34,15 @@ def test_consent_withdrawal_stops_ingestion_and_retention_erases_everything(saas
     patient.post("/api/auth/change-password",
                  json={"old_password": reg.json()["temporary_password"], "new_password": "Consent-2026!"})
 
+    device = read_device_token(reg.json()["device_token"])
+
     def sample(minutes_ago: int, glucose: float) -> str:
         ts = (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat()
-        return qc.encode_event({"patient_code": "777", "recorded_at": ts, "glucose_mmol": glucose,
-                                "insulin_u": 0.0, "insulin_next_u": [0.0] * 6, "cho_rate": 0.0})
+        return qc.encode_event({
+            "device_id": int(device["sub"]), "patient_id": device["pid"], "patient_code": "777",
+            "samples": [{"recorded_at": ts, "glucose_mmol": glucose, "insulin_u": 0.0,
+                         "insulin_next_u": [0.0] * 6, "cho_rate": 0.0}],
+        })
 
     worker.process_raw_message(sample(10, 6.1))
     with SessionLocal() as db:
@@ -99,7 +105,7 @@ def test_retention_keeps_test_account_data_only_two_days(saas_env):
     now = datetime.now(timezone.utc)
     old = now - timedelta(days=3)
     with SessionLocal() as db:
-        ensure_sla_monitor_accounts(db, "SlaMonitor-Pw-2026!", "device-key-1")
+        ensure_sla_monitor_accounts(db, "SlaMonitor-Pw-2026!")
         test_patient = db.query(Patient).filter(Patient.patient_code == "SLA-MONITOR").one()
         real_patient = db.query(Patient).filter(Patient.patient_code != "SLA-MONITOR").first()
         for patient in (test_patient, real_patient):

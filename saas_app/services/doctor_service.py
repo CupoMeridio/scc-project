@@ -14,9 +14,11 @@ from saas_app import repositories as repo
 from saas_app.auth import (
     Principal,
     add_audit_event,
+    associate_device,
     generate_temporary_password,
     hash_password,
     request_id_of,
+    revoke_devices,
 )
 from saas_app.clinical import range_cutoff
 from saas_app.config import saas_settings
@@ -25,11 +27,14 @@ from saas_app.iam_client import (
     activate_patient_account_via_iam,
     new_provision_key,
     provision_patient_account_via_iam,
+    replace_device_via_iam,
+    revoke_device_via_iam,
 )
 from saas_app.models import Intervention, MealPrediction, Patient, User
 from saas_app.schemas import (
     CgmPoint,
     CreateInterventionRequest,
+    DeviceReplacedResponse,
     DeviationItem,
     DoctorPatientDetailResponse,
     DoctorPatientItem,
@@ -228,6 +233,10 @@ def review_flags(
     return ReviewFlagsResponse(reviewed=reviewed, pending_flags_count=pending)
 
 
+def _use_iam_service() -> bool:
+    return bool(saas_settings.IAM_INTERNAL_URL and saas_settings.SERVICE_MODE not in ("all", "iam"))
+
+
 def register_patient(
     db: Session,
     current_user: Principal,
@@ -237,7 +246,7 @@ def register_patient(
     request_id = request_id_of(request)
     # Two-step creation in the clinical zone (V1):
     # 1) pending provisioning on the IAM (zero clinical PII); 2) clinical DB commit; 3) activation on the IAM.
-    use_iam_service = bool(saas_settings.IAM_INTERNAL_URL and saas_settings.SERVICE_MODE not in ("all", "iam"))
+    use_iam_service = _use_iam_service()
     provision_key = new_provision_key()
     if use_iam_service:
         new_user_id, temporary_password = provision_patient_account_via_iam(payload.username, provision_key)
@@ -288,8 +297,14 @@ def register_patient(
             detail="Username, email or patient code already registered.",
         ) from exc
 
+    # The IAM associates the patient's CGM device and issues its first token.
     if use_iam_service:
-        activate_patient_account_via_iam(new_user_id, provision_key)
+        device_token, device_expires_at = activate_patient_account_via_iam(new_user_id, provision_key)
+    else:
+        _, device_token, device_expires_at = associate_device(
+            db, repo.PatientRef(id=new_patient.id, patient_code=new_patient.patient_code)
+        )
+        db.commit()
 
     return RegisterPatientResponse(
         patient_id=new_patient.id,
@@ -302,6 +317,8 @@ def register_patient(
         status_color="green",
         status_summary="New patient registered (waiting for CGM readings)",
         temporary_password=temporary_password,
+        device_token=device_token,
+        device_token_expires_at=device_expires_at,
     )
 
 
@@ -343,6 +360,29 @@ def withdraw_consent(db: Session, current_user: Principal, patient_id: int, requ
         add_audit_event(db, current_user, "DOCTOR_RECORD_CONSENT_WITHDRAWAL", request_id, patient.id)
         db.commit()
     return {"status": "consent_withdrawn", "withdrawn_at": patient.consent_withdrawn_at.isoformat()}
+
+
+def replace_device(db: Session, current_user: Principal, patient_id: int, request: Request) -> DeviceReplacedResponse:
+    """Lost or replaced device: the IAM revokes the old one and associates a new one with its token."""
+    request_id = request_id_of(request)
+    patient = _require_assigned_patient(db, current_user, patient_id, request_id)
+    if _use_iam_service():
+        token, expires_at = replace_device_via_iam(patient.id)
+    else:
+        _, token, expires_at = associate_device(db, repo.PatientRef(id=patient.id, patient_code=patient.patient_code))
+    add_audit_event(db, current_user, "DOCTOR_REPLACE_DEVICE", request_id, patient.id)
+    db.commit()
+    return DeviceReplacedResponse(patient_id=patient.id, device_token=token, device_token_expires_at=expires_at)
+
+
+def revoke_device(db: Session, current_user: Principal, patient_id: int, request: Request) -> dict:
+    """Lost device: its association is removed, so its samples are discarded from now on."""
+    request_id = request_id_of(request)
+    patient = _require_assigned_patient(db, current_user, patient_id, request_id)
+    revoked = revoke_device_via_iam(patient.id) if _use_iam_service() else revoke_devices(db, patient.id)
+    add_audit_event(db, current_user, "DOCTOR_REVOKE_DEVICE", request_id, patient.id)
+    db.commit()
+    return {"status": "device_revoked", "revoked": revoked}
 
 
 def create_intervention(

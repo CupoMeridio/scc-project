@@ -1,10 +1,18 @@
 """SLA monitor: measures, session renewal and alerts, with a simulated gateway and repository."""
 
+import base64
 import json
+import time
 
 import httpx
 
 from saas_app import sla_monitor as sm
+
+
+def _token(iat: float, exp: float) -> str:
+    """Unsigned JWT-shaped token: the monitor reads iat/exp only to decide when to renew."""
+    claims = base64.urlsafe_b64encode(json.dumps({"iat": iat, "exp": exp}).encode()).decode().rstrip("=")
+    return f"header.{claims}.signature"
 
 
 class Gateway:
@@ -16,6 +24,8 @@ class Gateway:
         self.meals = []
         self.logins = 0
         self.refreshes = 0
+        self.renewals = 0
+        self.device_token = _token(time.time(), time.time() + 86400)
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -32,9 +42,14 @@ class Gateway:
                 return httpx.Response(200, json={"outcome_code": "PROCEED_REGULAR"})
             return httpx.Response(code, json={"detail": "error"})
         if path == "/api/cgm/ingest":
-            assert request.headers["X-Device-Key"] == "device-key"
+            assert request.headers["Authorization"] == f"Bearer {self.device_token}"
             self.ingested.append(json.loads(request.content))
             return httpx.Response(202, json={"status": "queued"})
+        if path == "/api/auth/device/renew":
+            assert request.headers["Authorization"] == f"Bearer {self.device_token}"
+            self.renewals += 1
+            self.device_token = _token(time.time(), time.time() + 86400)
+            return httpx.Response(200, json={"device_token": self.device_token, "expires_at": "x"})
         return httpx.Response(404)
 
 
@@ -49,7 +64,7 @@ def _monitor(report=None):
         httpx.Client(base_url="https://gateway", transport=httpx.MockTransport(gw.handler)),
         httpx.Client(base_url="https://repo", transport=httpx.MockTransport(repo_handler)),
         measures.append, lambda key, msg: alerts.append(key),
-        username="sla-monitor", password="pw", device_key="device-key", patient_code="SLA-MONITOR",
+        username="sla-monitor", password="pw", device_token=gw.device_token,
     )
     return monitor, gw, measures, alerts
 
@@ -65,10 +80,17 @@ def test_forecast_and_ingest_measures_and_session_renewal():
     gw.meal_codes = [401]
     assert monitor.check_forecast().ok and gw.refreshes == 1
 
+    # One transmission with the readings of the last hour.
     ingest = monitor.check_ingest()
-    assert ingest.ok and len(gw.ingested) == sm.HISTORY_SAMPLES
-    times = [s["recorded_at"] for s in gw.ingested]
+    assert ingest.ok and len(gw.ingested) == 1
+    times = [s["recorded_at"] for s in gw.ingested[0]["samples"]]
     assert times == sorted(times) and len(set(times)) == sm.HISTORY_SAMPLES
+    assert gw.renewals == 0
+
+    # After half of its validity the device token is renewed before the transmission.
+    now = time.time()
+    gw.device_token = monitor.device_token.token = _token(now - 3600 * 13, now + 3600 * 11)
+    assert monitor.check_ingest().ok and gw.renewals == 1
     assert alerts == []
 
 
