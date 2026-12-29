@@ -50,19 +50,16 @@ Data aggiornamento: 8 dicembre 2026
 | Load balancer ridondato | Un solo controller Ingress NGINX su KinD | Non realizzabile su KinD | In KinD il controller è legato alle porte del nodo di controllo; in produzione si usano più repliche dietro un load balancer esterno |
 | Accesso degli amministratori ai dati | Ruoli applicativi separati e backup cifrati con chiave fuori dal cluster; Secret cifrati in etcd (secretbox, chiave in un file sul nodo di controllo) e audit log dell'API server che registra letture dei Secret, `exec`/`port-forward` e modifiche ai carichi (livello Metadata, senza contenuto). Chi ha accesso amministrativo al cluster (`kubectl exec`, superuser PostgreSQL) può però leggere i dati, e un amministratore del cluster potrebbe alterare il log sul nodo | Limite dichiarato | Il PDF elenca «nessun accesso diretto degli amministratori» tra le contromisure; nella demo a utente singolo su KinD non è garantibile |
 | Multi-tenancy (più centri diabetologici) | Un solo centro: nessuna entità tenant nel modello dati | Limite dichiarato | Il dimensionamento per 50.000 clienti è architetturale; l'isolamento tra centri non è implementato |
-| SLA monitor completo | `/metrics` ML + test ripetuti su servizio ML (3 run fisse + HPA 3→6) e percorso completo Ingress→servizio paziente→ML→PG (`POST /api/patient/meals`) | Parziale | Manca alerting automatico esterno; prove `wrk` complete in `evidence/audit_reports/` (`103.24 RPS`, p99 `883.76 ms` end-to-end; `1674.59 RPS` media ML) |
+| SLA monitor completo | `/metrics` ML + test ripetuti su servizio ML (3 run fisse + HPA 3→6) e percorso completo Ingress→servizio paziente→ML→PG (`POST /api/patient/meals`) | Parziale | Manca alerting automatico esterno; stress test e test di guasto in `evidence/test_report.md` (percorso completo su SSD: `88.19 RPS`, p99 `73.3 ms`; servizio ML da solo: `1371-1592 RPS`) |
 | Test browser | Verifica end-to-end via curl/TestClient eseguita (`V1` con `IAM=0`, cambio password, cookie `__Host-scc_session`) | Da verificare | Rendering HTML/JS/Chart.js e flusso interattivo da aprire nel browser |
 
-## Evidenza SLA e spiegazione varianze (V2)
+## Evidenza SLA (V2)
 
-- **Benchmark interno ML (`diabetes-forecasting-service`, TLS interno 443, repliche fisse 3/3):**
-  - 3 run consecutive `20s`, `-t4 -c100`: `1628.17 RPS` (`p99 346.28 ms`), `1706.20 RPS` (`p99 96.52 ms`), `1689.40 RPS` (`p99 96.50 ms`) → **media `1674.59 RPS`**, `0.00%` errori.
-- **Scaling HPA osservato su ML (`min=3`, `max=6`):**
-  - Run `90s`, `-t4 -c150`: `1691.40 RPS`, `p99 149.65 ms`, `0.00%` errori; `diabetes-forecasting-hpa` scala da `3` a **`6` repliche** sotto picco CPU (`461%/70%` → `77%/70%` → `251%/70%`).
-- **Percorso completo via Ingress (`POST https://localhost/api/patient/meals` con cookie HttpOnly, EdDSA, Redis TLS `mget`, ML HTTPS, PostgreSQL HA `verify-full`):**
-  - Prima dell'ottimizzazione (`500m` CPU limit su `diabetes-pg`, 1 worker su `clinical`, PEM Ed25519 parsato ad ogni richiesta): saturazione CPU su `diabetes-pg-1` a `47.18 RPS` (`p99 1.89s`).
-  - Dopo cache chiavi Ed25519 + `mget` Redis + `--workers 2` su `diabetes-clinical-api` + `1500m` CPU limit su `diabetes-pg`: **`103.24 RPS`** (obiettivo `>= 83.33`), **`p99 883.76 ms`** (`<= 1000 ms`), **`0.00%` errori** (`<= 0.50%`), con `diabetes-clinical-api` a `4` repliche.
-- **Spiegazione differenza `~212 RPS` vs `~1674 RPS` nei vecchi report:** `~212 RPS` misurava il singolo tunnel SPDY di `kubectl port-forward` verso 1 solo pod con overhead client/port-forward locale, mentre `~1674 RPS` misura `wrk` in-cluster bilanciato da `kube-proxy` sulle 3 repliche.
+Le misure aggiornate sono in `evidence/test_report.md`, che confronta l'ambiente di riferimento (Windows, SSD NVMe) con Debian (disco rigido):
+
+- **Servizio di previsione da solo** (wrk nel cluster, 3 repliche): `1371.04 RPS`, p99 `393 ms` (Windows); `1591.99 RPS`, p99 `111 ms` (Debian); `0.00%` errori.
+- **Percorso completo** (`POST https://localhost/api/patient/meals`, 1.000 pazienti di prova, limiti per utente attivi, sensori a 10.000 trasmissioni/min): `88.19 RPS`, p99 `73.3 ms`, `0.00%` errori su SSD (tutti i criteri superati); `87.78 RPS`, p99 `1375.6 ms` sul disco rigido, dove solo la p99 non è rispettata.
+- **Test di guasto** (10 casi con carico in parallelo): interruzione massima `82.4 s` e media `9.1 s` su SSD, `119.4 s` e `21.0 s` sul disco rigido (SLA: `30 min` e `3 min`).
 
 ## Scelte divergenti deliberate dal PDF
 

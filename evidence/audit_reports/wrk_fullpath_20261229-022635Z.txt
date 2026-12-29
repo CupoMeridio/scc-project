@@ -1,0 +1,162 @@
+=== wrk Stress Test Report: complete path ===
+Date (UTC): 2026-12-29T02:28:32Z
+Path: https://localhost/api/patient/meals (gateway TLS + rate limit + IAM check, patient service, prediction service, PostgreSQL)
+wrk: -t4 -c200, warm-up 120 s, measured run 60 s, target 88.0 meals/s
+Test patients: 1000 logged in, one cookie after the other (scripts/test_meals.lua), 5.6 meals per patient per minute (per-user limit 6/min active)
+Device simulator in parallel: 10000 transmissions/min of 13 samples from 1000 devices (per-device limit 60/min active)
+Rate limit exception (every request comes from this computer): api-rate-limit {'burst': 50, 'key': '${binary_remote_addr}', 'rate': '10r/s', 'rejectCode': 429, 'zoneSize': '10m'} -> {'rate': '1000r/s', 'burst': 1000}; api-conn-limit {'connections': 20, 'dryRun': False, 'key': '${binary_remote_addr}', 'logLevel': 'error', 'rejectCode': 429, 'scale': False, 'zoneSize': '10m'} -> {'connections': 1000}; login-rate-limit {'burst': 20, 'key': '${binary_remote_addr}', 'rate': '20r/m', 'rejectCode': 429, 'zoneSize': '10m'} -> {'rate': '6000r/m', 'burst': 1000}; login-conn-limit {'connections': 5, 'dryRun': False, 'key': '${binary_remote_addr}', 'logLevel': 'error', 'rejectCode': 429, 'scale': False, 'zoneSize': '10m'} -> {'connections': 100}; IAM login limit per address off
+IAM check at the gateway: active
+--- Deployments and autoscaler (pre-run) ---
+NAME                        READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS    IMAGES                                                                                   SELECTOR
+diabetes-doctor-api         2/2     2            2           13h   doctor-api    diabetes-saas-api:1.0.0                                                                  app=diabetes-doctor-api
+diabetes-forecasting-api    6/6     6            6           13h   api           diabetes-api:1.0.0                                                                       app=diabetes-forecasting-api
+diabetes-ingestion-worker   2/2     2            2           13h   worker        diabetes-saas-api:1.0.0                                                                  app=diabetes-ingestion-worker
+diabetes-manager-api        2/2     2            2           13h   manager-api   diabetes-saas-api:1.0.0                                                                  app=diabetes-manager-api
+diabetes-patient-api        2/2     2            2           13h   patient-api   diabetes-saas-api:1.0.0                                                                  app=diabetes-patient-api
+diabetes-redis-queue        1/1     1            1           13h   redis         redis:8-alpine@sha256:2bde1a2433be5f310d1be735ac9024348caee9e03de84e20f17bc324d8c04177   app=diabetes-redis-queue
+NAMESPACE   NAME                       REFERENCE                             TARGETS         MINPODS   MAXPODS   REPLICAS   AGE
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 4%/70%     3         6         6          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 4%/70%     2         4         2          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 533%/70%   2         4         4          13h
+--- Warm-up step (not measured), 30 s at 22.0 req/s: 21.97 req/s, meals {'forecasts': 661, 'no_recent_data': 0, 'rate_limited': 0, 'other_errors': 0}, latency {'mean': 258.4, 'p50': 203.2, 'p95': 646.6, 'p99': 784.7} ---
+--- Warm-up step (not measured), 30 s at 44.0 req/s: 43.9 req/s, meals {'forecasts': 1321, 'no_recent_data': 0, 'rate_limited': 0, 'other_errors': 0}, latency {'mean': 284.0, 'p50': 227.4, 'p95': 698.0, 'p99': 934.5} ---
+--- Warm-up step (not measured), 30 s at 66.0 req/s: 65.74 req/s, meals {'forecasts': 1978, 'no_recent_data': 0, 'rate_limited': 0, 'other_errors': 0}, latency {'mean': 245.3, 'p50': 203.5, 'p95': 518.0, 'p99': 729.2} ---
+--- Warm-up step (not measured), 30 s at 88.0 req/s: 86.71 req/s, meals {'forecasts': 2608, 'no_recent_data': 0, 'rate_limited': 0, 'other_errors': 0}, latency {'mean': 442.8, 'p50': 252.0, 'p95': 1389.1, 'p99': 2097.7} ---
+--- Measured run: 60 s at 88.0 req/s ---
+Running 1m test @ https://localhost/api/patient/meals
+  4 threads and 200 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   283.02ms  261.07ms   2.73s    86.81%
+    Req/Sec    24.77     17.53   140.00     83.94%
+  Latency Distribution
+     50%  176.77ms
+     75%  314.91ms
+     90%  628.66ms
+     99%    1.38s 
+  5275 requests in 1.00m, 4.38MB read
+Requests/sec:     87.78
+Transfer/sec:     74.72KB
+MEALS forecasts=5275 no_recent_data=0 rate_limited=0 other_errors=0
+LATENCY_MS mean=283.0 p50=176.8 p95=827.2 p99=1375.6
+
+--- Device simulator during the test ---
+[fleet] 32627 transmissions in 195.8 s (9999.7/min), accepted 32627, statuses {'202': 32627}, p99 40.6 ms
+
+{
+  "started_at": "2026-12-29T02:28:33.216916+00:00",
+  "devices": 1000,
+  "series": "OhioT1DM replay",
+  "target_per_min": 10000.0,
+  "elapsed_s": 195.8,
+  "sent": 32627,
+  "accepted": 32627,
+  "achieved_per_min": 9999.7,
+  "status": {
+    "202": 32627
+  },
+  "error_percent": 0.0,
+  "latency_ms": {
+    "mean": 5.3,
+    "p50": 3.3,
+    "p95": 11.2,
+    "p99": 40.6
+  }
+}
+--- Autoscaler timeline (kubectl get hpa -w) ---
+NAMESPACE   NAME                       REFERENCE                             TARGETS         MINPODS   MAXPODS   REPLICAS   AGE
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 4%/70%     3         6         6          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 4%/70%     2         4         2          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 533%/70%   2         4         4          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 609%/70%   2         4         4          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 9%/70%     2         4         2          13h
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 3%/70%     3         6         6          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 465%/70%   2         4         4          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 66%/70%    2         4         2          13h
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 9%/70%     3         6         6          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 247%/70%   2         4         4          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 80%/70%    2         4         2          13h
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 10%/70%    3         6         6          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 109%/70%   2         4         4          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 117%/70%   2         4         3          13h
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 15%/70%    3         6         6          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 127%/70%   2         4         4          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 122%/70%   2         4         4          13h
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 18%/70%    3         6         6          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 162%/70%   2         4         4          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 121%/70%   2         4         4          13h
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 21%/70%    3         6         6          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 161%/70%   2         4         4          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 108%/70%   2         4         4          13h
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 23%/70%    3         6         6          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 261%/70%   2         4         4          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 151%/70%   2         4         4          13h
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 30%/70%    3         6         6          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 291%/70%   2         4         4          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 182%/70%   2         4         4          13h
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 34%/70%    3         6         6          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 248%/70%   2         4         4          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 165%/70%   2         4         4          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 233%/70%   2         4         4          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 154%/70%   2         4         4          13h
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 33%/70%    3         6         6          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 238%/70%   2         4         4          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 151%/70%   2         4         4          13h
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 32%/70%    3         6         6          13h
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 232%/70%   2         4         4          13h
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 142%/70%   2         4         4          13h
+
+--- Pods and resources (post-run) ---
+NAME                                         READY   STATUS    RESTARTS      AGE     IP            NODE                  NOMINATED NODE   READINESS GATES
+diabetes-doctor-api-74f6df9f6c-g6jl2         1/1     Running   0             13m     10.244.1.17   scc-cluster-worker2   <none>           <none>
+diabetes-doctor-api-74f6df9f6c-rc22q         1/1     Running   0             12m     10.244.2.22   scc-cluster-worker    <none>           <none>
+diabetes-forecasting-api-6799747545-2d2sz    1/1     Running   0             5m56s   10.244.2.31   scc-cluster-worker    <none>           <none>
+diabetes-forecasting-api-6799747545-j6grb    1/1     Running   0             13m     10.244.2.18   scc-cluster-worker    <none>           <none>
+diabetes-forecasting-api-6799747545-qx9s7    1/1     Running   0             5m57s   10.244.2.30   scc-cluster-worker    <none>           <none>
+diabetes-forecasting-api-6799747545-rv9rj    1/1     Running   0             13m     10.244.1.23   scc-cluster-worker2   <none>           <none>
+diabetes-forecasting-api-6799747545-s4f8r    1/1     Running   0             5m56s   10.244.1.37   scc-cluster-worker2   <none>           <none>
+diabetes-forecasting-api-6799747545-xnjgw    1/1     Running   0             12m     10.244.1.25   scc-cluster-worker2   <none>           <none>
+diabetes-ingestion-worker-6d64dff65f-jk7w2   1/1     Running   0             13m     10.244.2.20   scc-cluster-worker    <none>           <none>
+diabetes-ingestion-worker-6d64dff65f-jzdt6   1/1     Running   0             12m     10.244.1.24   scc-cluster-worker2   <none>           <none>
+diabetes-manager-api-b75bbb76f-5npwb         1/1     Running   0             12m     10.244.2.23   scc-cluster-worker    <none>           <none>
+diabetes-manager-api-b75bbb76f-g52xf         1/1     Running   0             13m     10.244.1.18   scc-cluster-worker2   <none>           <none>
+diabetes-patient-api-777d88c547-2fkj6        1/1     Running   0             2m41s   10.244.1.41   scc-cluster-worker2   <none>           <none>
+diabetes-patient-api-777d88c547-2nvgm        1/1     Running   0             2m26s   10.244.2.34   scc-cluster-worker    <none>           <none>
+diabetes-patient-api-777d88c547-6j8qf        1/1     Running   0             13m     10.244.1.22   scc-cluster-worker2   <none>           <none>
+diabetes-patient-api-777d88c547-c2547        1/1     Running   0             13m     10.244.2.19   scc-cluster-worker    <none>           <none>
+diabetes-redis-queue-ddbc44975-7fd8z         1/1     Running   1 (33m ago)   9h      10.244.2.9    scc-cluster-worker    <none>           <none>
+NAME                                         CPU(cores)   MEMORY(bytes)   
+diabetes-doctor-api-74f6df9f6c-g6jl2         5m           221Mi           
+diabetes-doctor-api-74f6df9f6c-rc22q         4m           221Mi           
+diabetes-forecasting-api-6799747545-2d2sz    68m          62Mi            
+diabetes-forecasting-api-6799747545-j6grb    4m           65Mi            
+diabetes-forecasting-api-6799747545-qx9s7    46m          62Mi            
+diabetes-forecasting-api-6799747545-rv9rj    46m          68Mi            
+diabetes-forecasting-api-6799747545-s4f8r    26m          61Mi            
+diabetes-forecasting-api-6799747545-xnjgw    3m           66Mi            
+diabetes-ingestion-worker-6d64dff65f-jk7w2   267m         75Mi            
+diabetes-ingestion-worker-6d64dff65f-jzdt6   270m         75Mi            
+diabetes-manager-api-b75bbb76f-5npwb         3m           94Mi            
+diabetes-manager-api-b75bbb76f-g52xf         3m           94Mi            
+diabetes-patient-api-777d88c547-2fkj6        270m         239Mi           
+diabetes-patient-api-777d88c547-2nvgm        297m         242Mi           
+diabetes-patient-api-777d88c547-6j8qf        294m         242Mi           
+diabetes-patient-api-777d88c547-c2547        282m         242Mi           
+diabetes-redis-queue-ddbc44975-7fd8z         42m          64Mi
+NAME                                  CPU(cores)   MEMORY(bytes)   
+diabetes-model-repo-666f7c657-pcdrb   2m           51Mi            
+diabetes-pg-1                         401m         396Mi           
+diabetes-pg-2                         13m          154Mi
+NAME                        CPU(cores)   CPU(%)   MEMORY(bytes)   MEMORY(%)   
+scc-cluster-control-plane   486m         3%       1664Mi          10%         
+scc-cluster-worker          1768m        11%      2560Mi          16%         
+scc-cluster-worker2         1933m        12%      2744Mi          17%
+
+=== SLA validation (k8s_sla.tex, acceptance criteria) ===
+ 1. Throughput       87.78 req/s  (objective >= 83.33 req/s (5,000/min)) ... PASS
+ 2. p99 latency      1375.6 ms (p95 827.2, mean 283.0)  (objective <= 1000 ms) ... FAIL
+ 3. Error rate       0.00 % (0 connections closed by the gateway at its reloads, not counted)  (objective <= 0.50 %) ... PASS
+ 4. Per-user limits  0 meals refused with 429  (objective 0 (load below 6/min per patient)) ... PASS
+ 5. Real forecasts   0 meals without recent readings  (objective 0 (every request reaches the model)) ... PASS
+ 6. Device load      9999.7/min, errors 0.0 %, p99 40.6 ms  (objective >= 95 % of 10000/min, errors <= 0.50 %) ... PASS
+OUTCOME: at least one acceptance criterion is not met.
+The ingestion worker keeps storing the queued transmissions after the test (kubectl logs -n app deploy/diabetes-ingestion-worker --tail=5).
