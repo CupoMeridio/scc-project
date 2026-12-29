@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Second factor — T1D Diabetes Monitoring System</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div class="login-shell">
+    <div class="card login-card">
+      <h2>Second factor (TOTP)</h2>
+      <p id="mfaIntro" class="muted"></p>
+
+      <!-- Enrolment: the QR code is shown only once, then the first code confirms it. -->
+      <div id="enrollSection" class="hidden">
+        <button id="startEnrollBtn" type="button" class="btn btn-primary btn-block">Generate the QR code</button>
+        <div id="qrBox" class="hidden">
+          <p class="muted">Scan the QR code with an authenticator app (for example FreeOTP or Aegis). It is shown only once.</p>
+          <img id="qrImage" alt="QR code for the authenticator app" width="220" height="220" />
+          <p class="muted">If you cannot scan it, enter this key by hand: <code id="manualSecret"></code></p>
+          <form id="activateForm">
+            <div class="form-row">
+              <label for="activateCode">Code shown by the app</label>
+              <input id="activateCode" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="123456" />
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">Activate</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Second factor active: patients can turn it off with password and code. -->
+      <div id="activeSection" class="hidden">
+        <div class="banner banner-green">The second factor is active.</div>
+        <form id="disableForm" class="hidden">
+          <div class="form-row">
+            <label for="disablePassword">Password</label>
+            <input id="disablePassword" type="password" autocomplete="current-password" required />
+          </div>
+          <div class="form-row">
+            <label for="disableCode">App code</label>
+            <input id="disableCode" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="123456" />
+          </div>
+          <button type="submit" class="btn btn-outline btn-block">Turn off the second factor</button>
+        </form>
+      </div>
+
+      <div id="mfaError" class="banner banner-red hidden"></div>
+      <p><a id="homeLink" href="/index.html" class="hidden">Back to your area</a></p>
+    </div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/mfa.js"></script>
+</body>
+</html>

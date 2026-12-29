@@ -1,0 +1,107 @@
+# FILE: k8s/ingestion-worker-deployment.yaml
+# PURPOSE: Dedicated asynchronous workers that drain the TLS Redis CGM queue into PostgreSQL HA (2 replicas).
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: diabetes-ingestion-worker
+  namespace: app
+  labels:
+    app: diabetes-ingestion-worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: diabetes-ingestion-worker
+  template:
+    metadata:
+      labels:
+        app: diabetes-ingestion-worker
+    spec:
+      automountServiceAccountToken: false
+      # Replicas spread over the two workers (at most one of difference): each service has a
+      # replica on each worker. A failed node receives a taint and leaves the count
+      # (nodeTaintsPolicy: Honor), so the lost replicas are recreated on the other one.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          matchLabelKeys:
+            - pod-template-hash
+          labelSelector:
+            matchLabels:
+              app: diabetes-ingestion-worker
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: diabetes-saas-api:1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["python3", "-m", "saas_app.worker"]
+          env:
+            - name: SAAS_ENV
+              value: "production"
+            - name: REDIS_CA_CERT_PATH
+              value: "/etc/internal-ca/ca.crt"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: worker-secrets
+                  key: DATABASE_URL
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: worker-secrets
+                  key: REDIS_URL
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp-volume
+              mountPath: /tmp
+            - name: internal-ca
+              mountPath: /etc/internal-ca
+              readOnly: true
+            - name: pg-ca
+              mountPath: /etc/pg-ca
+              readOnly: true
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "96Mi"
+            limits:
+              cpu: "300m"
+              memory: "192Mi"
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "test -f /tmp/cgm-worker-alive && find /tmp/cgm-worker-alive -mmin -2 | grep -q ."]
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "test -f /tmp/cgm-worker-alive && find /tmp/cgm-worker-alive -mmin -5 | grep -q ."]
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            failureThreshold: 3
+      volumes:
+        - name: tmp-volume
+          emptyDir: {}
+        - name: internal-ca
+          configMap:
+            name: internal-ca
+        - name: pg-ca
+          secret:
+            secretName: diabetes-pg-ca
+            items:
+              - key: ca.crt
+                path: ca.crt

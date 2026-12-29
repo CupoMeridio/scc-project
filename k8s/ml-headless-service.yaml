@@ -1,0 +1,19 @@
+# FILE: k8s/ml-headless-service.yaml
+# PURPOSE: Headless Service that lets the Center Manager collect /metrics from all the ML pods.
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: diabetes-forecasting-headless
+  namespace: app
+  labels:
+    app: diabetes-forecasting-api
+spec:
+  clusterIP: None
+  selector:
+    app: diabetes-forecasting-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      protocol: TCP

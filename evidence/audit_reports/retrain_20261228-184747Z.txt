@@ -1,0 +1,56 @@
+=== Model Retrain & Champion/Challenger Report (V3/V4) ===
+Date (UTC): 2026-12-28T18:50:01Z
+Command: kubectl create job -n training --from=cronjob/diabetes-model-trainer diabetes-model-trainer-manual
+--- ML Deployment After Job ---
+NAME                       READY   UP-TO-DATE   AVAILABLE   AGE     CONTAINERS   IMAGES               SELECTOR
+diabetes-forecasting-api   3/3     3            3           5m47s   api          diabetes-api:1.0.0   app=diabetes-forecasting-api
+--- Trainer Job Logs ---
+2026-12-28 18:47:50,628 [WARNING] training-zone: In-service quality of Champion 1.0.0: ALERT (forecasts=92, RMSE=1.1857, accuracy=0.6087) band accuracy 60.9% more than 5 points below the manifest (74.4%)
+2026-12-28 18:47:50,867 [INFO] training-zone: Training Zone (trained_until=2020-01-01T00:00:00+00:00, simulated demo data if >2020): read 14908 rows -> windows train=6952, val=1868, test=4658 (total=13478)
+2026-12-28 18:47:51,473 [INFO] training-zone: Current Champion (1.0.0): RMSE=1.0204 mmol/L | MAE=0.7246 | RiskAcc=71.64%
+2026-12-28 18:47:51,638 [INFO] training-zone: Champion rebuilt from ONNX in PyTorch (max diff 3.6e-07).
+/home/appuser/.local/lib/python3.14/site-packages/torch/onnx/_internal/torchscript_exporter/symbolic_opset9.py:4496: UserWarning: Exporting a model to ONNX with a batch_size other than 1, with a variable length with LSTM can cause an error when running the ONNX model with a different batch size. Make sure to save the model with a batch size of 1, or define the initial states (h0/c0) as inputs of the model. 
+  return _generic_rnn(
+2026-12-28 18:49:54,003 [INFO] training-zone: Candidate Challenger (1.0.1): RMSE=1.0202 mmol/L | MAE=0.7129 | RiskAcc=72.69%
+2026-12-28 18:49:54,029 [INFO] training-zone: Bootstrap 95% CI (n=4658): ΔRMSE=0.0001 [-0.0079, 0.0071] mmol/L | ΔAcc=0.0105 [0.0047, 0.0174]
+2026-12-28 18:49:54,029 [INFO] training-zone: Hypoglycemia detected (n=234): Champion 26.1% | Challenger 46.2% (maximum loss 2 points)
+2026-12-28 18:49:54,134 [INFO] httpx: HTTP Request: PUT https://diabetes-model-repo.data.svc/models/publish "HTTP/1.1 200 OK"
+2026-12-28 18:49:54,135 [INFO] training-zone: [!] Challenger PUBLISHED, gate NOT passed (95% CI, point thresholds or hypoglycemia): it stays pending and is promoted only with explicit confirmation by the administrator ({'status': 'published', 'model_version': '1.0.1', 'active_version': '1.0.0'}).
+2026-12-28 18:49:54,144 [INFO] httpx: HTTP Request: PUT https://diabetes-model-repo.data.svc/reports "HTTP/1.1 200 OK"
+2026-12-28 18:49:54,149 [INFO] training-zone: Retraining job outcome: published_gate_failed
+--- Published version (gate outcome) ---
+{
+  "model_version": "1.0.1",
+  "created_at": "2026-12-28T18:49:54.002293+00:00",
+  "trained_until": "2026-12-28T18:45:00+00:00",
+  "test_metrics": {
+    "test_rmse_mmol_l": 1.0202,
+    "test_rmse_mg_dl": 18.38,
+    "test_mae_mmol_l": 0.7129,
+    "test_risk_class_accuracy": 0.7269,
+    "baseline_persistence_rmse_mmol_l": 1.3612,
+    "baseline_persistence_accuracy": 0.6451
+  },
+  "promotion_gate": {
+    "passed": false,
+    "champion_version": "1.0.0",
+    "criteria": {
+      "min_rmse_improvement_ci_lo": 0.005,
+      "max_acc_regression_ci_lo": 0.01,
+      "max_hypo_sensitivity_drop": 0.02,
+      "min_hypo_windows": 30
+    },
+    "results": {
+      "n_test": 4658.0,
+      "rmse_gain": 0.0001,
+      "rmse_gain_ci_lo": -0.0079,
+      "rmse_gain_ci_hi": 0.0071,
+      "acc_diff": 0.0105,
+      "acc_diff_ci_lo": 0.0047,
+      "acc_diff_ci_hi": 0.0174,
+      "hypo_windows": 234.0,
+      "hypo_sensitivity_champion": 0.2607,
+      "hypo_sensitivity_challenger": 0.4615
+    }
+  }
+}

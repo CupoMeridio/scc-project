@@ -1,0 +1,106 @@
+[
+  {
+    "deleted": "diabetes-iam-api-66954cf54d-66snc",
+    "node": "scc-cluster-worker",
+    "component_recovery_s": 6.1,
+    "case": "iam-pod",
+    "title": "Deletion of an IAM pod",
+    "fault_at_utc": "2026-12-28T21:32:45.154126+00:00",
+    "probe": {
+      "requests": 103,
+      "failures": 0,
+      "error_percent": 0.0,
+      "no_recent_data": 0,
+      "first_failure_after_fault_s": null,
+      "service_downtime_s": 0.0,
+      "statuses": {
+        "200": 103
+      }
+    },
+    "wrk": {
+      "requests": 1534,
+      "non_2xx": 0,
+      "socket_errors": 135,
+      "socket_connect": 1,
+      "socket_timeout": 0,
+      "socket_read_write": 134,
+      "rps": 30.06,
+      "meals": {
+        "forecasts": 1534,
+        "no_recent_data": 0,
+        "rate_limited": 0,
+        "other_errors": 0
+      },
+      "latency_ms": {
+        "mean": 26.7,
+        "p50": 24.0,
+        "p95": 37.1,
+        "p99": 98.3
+      },
+      "total": 1535,
+      "error_percent": 0.065
+    },
+    "fleet": {
+      "sent": 853,
+      "accepted": 853,
+      "achieved_per_min": 1000.1,
+      "error_percent": 0.0,
+      "status": {
+        "202": 853
+      }
+    },
+    "within_sla_max": true
+  },
+  {
+    "deleted": "diabetes-model-repo-6c486c65d6-gbc6t",
+    "node": "scc-cluster-worker2",
+    "component_recovery_s": 7.3,
+    "case": "model-repo",
+    "title": "Deletion of the model repository pod",
+    "fault_at_utc": "2026-12-28T21:35:50.175237+00:00",
+    "probe": {
+      "requests": 105,
+      "failures": 0,
+      "error_percent": 0.0,
+      "no_recent_data": 0,
+      "first_failure_after_fault_s": null,
+      "service_downtime_s": 0.0,
+      "statuses": {
+        "200": 105
+      }
+    },
+    "wrk": {
+      "requests": 1567,
+      "non_2xx": 0,
+      "socket_errors": 0,
+      "socket_connect": 0,
+      "socket_timeout": 0,
+      "socket_read_write": 0,
+      "rps": 30.02,
+      "meals": {
+        "forecasts": 1567,
+        "no_recent_data": 0,
+        "rate_limited": 0,
+        "other_errors": 0
+      },
+      "latency_ms": {
+        "mean": 25.1,
+        "p50": 23.3,
+        "p95": 32.6,
+        "p99": 71.5
+      },
+      "total": 1567,
+      "error_percent": 0.0
+    },
+    "fleet": {
+      "sent": 870,
+      "accepted": 870,
+      "achieved_per_min": 1000.1,
+      "error_percent": 0.0,
+      "status": {
+        "202": 870
+      }
+    },
+    "within_sla_max": true
+  }
+]

@@ -1,0 +1,10 @@
+=== Asymmetric Encrypted Backup & Restore Verification (V3 / V6) ===
+Date (UTC): 2026-12-14T17:40:45Z
+Command: ./scripts/verify_backup.sh
+[OK] Chiave privata assente dal cluster (solo BACKUP_PUBLIC_KEY_B64 in pg-backup-public).
+[✓] Backup cifrato autenticato scritto: /backups/diabetes_saas_20261214T174053Z.dump.enc
+[OK] Estratto /backups/diabetes_saas_20261214T174053Z.dump.enc (327027 bytes).
+[OK] Manomissione backup cifrato rifiutata (InvalidTag).
+Source row counts up to the dump (users|patients|cgm|meals|audit): 17|13|14925|123|39
+Restored row counts               (users|patients|cgm|meals|audit): 17|13|14925|123|39
+[✓] Backup cifrato decifrato, autenticato e ripristinato con 100% parità righe. Report: docs/audit_reports/backup_restore_20261214-174045Z.txt

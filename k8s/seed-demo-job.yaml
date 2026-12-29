@@ -1,0 +1,145 @@
+# FILE: k8s/seed-demo-job.yaml
+# PURPOSE: OPT-IN one-shot Job loading the OhioT1DM demo data from a mounted volume.
+
+# The dataset is mounted read-only on each KinD node (k8s/kind-config.yaml). The
+# restricted level of the Pod Security Standards forbids hostPath volumes in pods: the administrator
+# creates a static PersistentVolume on that path and the job uses it through a claim.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: ohiot1dm-dataset
+  labels:
+    dataset: ohiot1dm
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadOnlyMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: data
+    name: ohiot1dm-dataset
+  hostPath:
+    path: /mnt/ohiot1dm
+    type: Directory
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ohiot1dm-dataset
+  namespace: data
+spec:
+  accessModes:
+    - ReadOnlyMany
+  storageClassName: ""
+  volumeName: ohiot1dm-dataset
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: diabetes-saas-demo
+  namespace: data
+  labels:
+    app: diabetes-saas-seed
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: diabetes-saas-seed
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seed-demo
+          image: diabetes-saas-api:1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["python3", "-m", "saas_app.seed_cli"]
+          env:
+            - name: SAAS_ENV
+              value: "production"
+            - name: RUN_DEMO_SEED
+              value: "true"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: migrator-secrets
+                  key: MIGRATOR_DATABASE_URL
+            - name: TRAINING_PSEUDO_SALT
+              valueFrom:
+                secretKeyRef:
+                  name: migrator-secrets
+                  key: TRAINING_PSEUDO_SALT
+            - name: DEMO_PATIENT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: demo-credentials
+                  key: DEMO_PATIENT_PASSWORD
+            - name: DEMO_DOCTOR_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: demo-credentials
+                  key: DEMO_DOCTOR_PASSWORD
+            - name: DEMO_MANAGER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: demo-credentials
+                  key: DEMO_MANAGER_PASSWORD
+            - name: DATASET_DIR
+              value: "/mnt/ohiot1dm"
+            # The forecasts of the demo meals come from the real model (point 3): same URL and
+            # same internal CA as the patient service. If the ML service does not answer, the seed
+            # creates accounts and readings but no meals.
+            - name: ML_SERVICE_URL
+              value: "https://diabetes-forecasting-service.app.svc"
+            - name: ML_CA_CERT_PATH
+              value: "/etc/internal-ca/ca.crt"
+          volumeMounts:
+            - name: ohiot1dm-dataset
+              mountPath: /mnt/ohiot1dm
+              readOnly: true
+            - name: pg-ca
+              mountPath: /etc/pg-ca
+              readOnly: true
+            - name: internal-ca
+              mountPath: /etc/internal-ca
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "384Mi"
+      volumes:
+        - name: ohiot1dm-dataset
+          persistentVolumeClaim:
+            claimName: ohiot1dm-dataset
+            readOnly: true
+        - name: internal-ca
+          configMap:
+            name: internal-ca
+        - name: pg-ca
+          secret:
+            secretName: diabetes-pg-ca
+            items:
+              - key: ca.crt
+                path: ca.crt

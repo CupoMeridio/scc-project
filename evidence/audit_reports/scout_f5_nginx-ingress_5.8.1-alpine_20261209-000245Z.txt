@@ -1,0 +1,108 @@
+=== Docker Scout — F5 NGINX Ingress Controller 5.8.1-alpine ===
+Date (UTC): 2026-12-09T00:02:45Z
+Image: nginx/nginx-ingress:5.8.1-alpine
+
+--- docker scout quickview ---
+    ✓ SBOM of image already cached, 561 packages indexed
+    ...Evaluating policies
+    ✓ Policy evaluation completed
+
+ Target     │  nginx/nginx-ingress:5.8.1-alpine                                                │    0C     3H     0M     1L     5?  
+   digest   │  f4b38b9ffa78                                                                    │                                    
+ Base image │  gcr.io/f5-gcs-7899-ptg-ingrss-ctlr/release/nginx-ic/nginx-ingress:5.8.1-alpine  │                                    
+
+Policy status  FAILED  (4/7 policies met)
+Health score  C  (56%)
+
+ Status │                     Policy                     │           Results           
+────────┼────────────────────────────────────────────────┼─────────────────────────────
+ ✓      │ Default non-root user                          │                             
+ !      │ Copyleft licensed packages found               │    36 packages              
+ !      │ Fixable critical or high vulnerabilities found │    0C     2H     0M     0L  
+ ✓      │ No high-profile vulnerabilities                │    0C     0H     0M     0L  
+ ✓      │ No outdated base images                        │                             
+ ✓      │ No unapproved base images                      │    0 deviations             
+ !      │ Required supply chain attestations missing     │    1 deviation              
+
+What's next:
+    View policy violations → docker scout policy nginx/nginx-ingress:5.8.1-alpine
+    View vulnerabilities → docker scout cves nginx/nginx-ingress:5.8.1-alpine
+    Compare with the latest in the registry → docker scout compare --to-latest nginx/nginx-ingress:5.8.1-alpine
+
+
+--- docker scout cves --only-severity critical,high ---
+    ✓ SBOM of image already cached, 561 packages indexed
+    ✗ Detected 3 vulnerable packages with a total of 3 vulnerabilities
+
+
+## Overview
+
+                   │                                  Analyzed Image                                  
+───────────────────┼──────────────────────────────────────────────────────────────────────────────────
+ Target            │  nginx/nginx-ingress:5.8.1-alpine                                                
+   digest          │  f4b38b9ffa78                                                                    
+   platform        │ linux/amd64                                                                      
+   provenance      │ https://github.com/nginx/kubernetes-ingress                                      
+                   │  https://github.com/nginx/kubernetes-ingress/blob/fbae610359bfb9a5c15bb083b32c6c3bbcfa23b8                                        
+   vulnerabilities │    0C     3H     0M     0L                                                       
+   size            │ 97 MB                                                                            
+   packages        │ 561                                                                              
+                   │                                                                                  
+ Base image        │  gcr.io/f5-gcs-7899-ptg-ingrss-ctlr/release/nginx-ic/nginx-ingress:5.8.1-alpine  
+                   │  3396b325971f                                                                    
+
+
+## Packages and Vulnerabilities
+
+   0C     1H     0M     0L  musl 1.2.6-r3
+pkg:apk/alpine/musl@1.2.6-r3?arch=x86_64&os_name=alpine&os_version=3.24
+
+https://github.com/nginx/kubernetes-ingress/blob/fbae610359bfb9a5c15bb083b32c6c3bbcfa23b8/Dockerfile#L105-L105
+FROM ${IMAGE_NAME} AS patched
+
+    ✗ HIGH CVE-2026-107891 — Alpine
+      Advisory: CVE-2026-107891
+      https://scout.docker.com/v/CVE-2026-107891?s=alpine&n=musl&ns=alpine&t=apk&osn=alpine&osv=3.24&vr=%3C1.2.6-r6
+      Affected range : <1.2.6-r6 
+      Fixed version  : 1.2.6-r6  
+    
+
+   0C     1H     0M     0L  protobuf 31.1-r1
+pkg:apk/alpine/protobuf@31.1-r1?arch=x86_64&os_name=alpine&os_version=3.24
+
+https://github.com/nginx/kubernetes-ingress/blob/fbae610359bfb9a5c15bb083b32c6c3bbcfa23b8/Dockerfile#L105-L105
+FROM ${IMAGE_NAME} AS patched
+
+    ✗ HIGH CVE-2026-0994 — Alpine
+      Advisory: CVE-2026-0994
+      https://scout.docker.com/v/CVE-2026-0994?s=alpine&n=protobuf&ns=alpine&t=apk&osn=alpine&osv=3.24&vr=%3C%3D31.1-r1
+      Affected range : <=31.1-r1 
+      Fixed version  : not fixed 
+    
+
+   0C     1H     0M     0L  busybox 1.37.0-r32
+pkg:apk/alpine/busybox@1.37.0-r32?arch=x86_64&os_name=alpine&os_version=3.24
+
+https://github.com/nginx/kubernetes-ingress/blob/fbae610359bfb9a5c15bb083b32c6c3bbcfa23b8/Dockerfile#L113-L115
+RUN --mount=type=bind,from=nginx-files,src=patch-os.sh,target=/usr/local/bin/patch-os.sh \
+	if [ -f /etc/apk/repositories ]; then sed -i -e '/nginx.com/d' /etc/apk/repositories; fi \
+	&& patch-os.sh
+
+    ✗ HIGH CVE-2026-140044 — Alpine
+      Advisory: CVE-2026-140044
+      https://scout.docker.com/v/CVE-2026-140044?s=alpine&n=busybox&ns=alpine&t=apk&osn=alpine&osv=3.24&vr=%3C1.38.0-r9
+      Affected range : <1.38.0-r9 
+      Fixed version  : 1.38.0-r9  
+    
+
+
+3 vulnerabilities found in 3 packages
+  CRITICAL  0 
+  HIGH      3 
+  MEDIUM    0 
+  LOW       0 
+
+
+What's next:
+    View base image update recommendations → docker scout recommendations nginx/nginx-ingress:5.8.1-alpine
+

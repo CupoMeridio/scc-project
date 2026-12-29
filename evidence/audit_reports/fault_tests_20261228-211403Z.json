@@ -1,0 +1,119 @@
+[
+  {
+    "stopped_node": "scc-cluster-worker2",
+    "queue_node": "scc-cluster-worker",
+    "model_repo_node": "scc-cluster-worker2",
+    "pg_primary_before": "diabetes-pg-1",
+    "identity_store_elsewhere_after_s": 82.4,
+    "queue_ready_after_s": 0.0,
+    "component_recovery_s": 82.5,
+    "node_ready_again_after_s": 2.2,
+    "pg_both_ready_after_restart_s": 44.5,
+    "pg_primary_after": "diabetes-pg-1",
+    "case": "worker-node",
+    "title": "Stop of the worker node with the identity store",
+    "fault_at_utc": "2026-12-28T21:07:28.733452+00:00",
+    "probe": {
+      "requests": 357,
+      "failures": 24,
+      "error_percent": 6.723,
+      "no_recent_data": 0,
+      "first_failure_after_fault_s": 0.5,
+      "service_downtime_s": 82.4,
+      "statuses": {
+        "200": 333,
+        "503": 23,
+        "socket:TimeoutError": 1
+      }
+    },
+    "wrk": {
+      "requests": 3890,
+      "non_2xx": 1204,
+      "socket_errors": 245,
+      "socket_connect": 0,
+      "socket_timeout": 60,
+      "socket_read_write": 185,
+      "rps": 21.86,
+      "meals": {
+        "forecasts": 2686,
+        "no_recent_data": 0,
+        "rate_limited": 0,
+        "other_errors": 1204
+      },
+      "latency_ms": {
+        "mean": 293.3,
+        "p50": 26.2,
+        "p95": 1012.9,
+        "p99": 1023.6
+      },
+      "total": 3950,
+      "error_percent": 32.0
+    },
+    "fleet": {
+      "sent": 2967,
+      "accepted": 2967,
+      "achieved_per_min": 1000.0,
+      "error_percent": 0.0,
+      "status": {
+        "202": 2967
+      }
+    },
+    "within_sla_max": true
+  },
+  {
+    "deleted": "diabetes-redis-identity-64477bdd6f-qqtzr",
+    "node": "scc-cluster-worker",
+    "component_recovery_s": 8.0,
+    "revoked_session_before_fault": 401,
+    "revoked_session_after_restart": 401,
+    "check_passed": true,
+    "case": "identity-store",
+    "title": "Deletion of the identity store pod",
+    "fault_at_utc": "2026-12-28T21:12:44.036587+00:00",
+    "probe": {
+      "requests": 134,
+      "failures": 4,
+      "error_percent": 2.985,
+      "no_recent_data": 0,
+      "first_failure_after_fault_s": 2.5,
+      "service_downtime_s": 7.6,
+      "statuses": {
+        "200": 130,
+        "503": 4
+      }
+    },
+    "wrk": {
+      "requests": 2068,
+      "non_2xx": 236,
+      "socket_errors": 118,
+      "socket_connect": 0,
+      "socket_timeout": 0,
+      "socket_read_write": 118,
+      "rps": 30.04,
+      "meals": {
+        "forecasts": 1832,
+        "no_recent_data": 0,
+        "rate_limited": 0,
+        "other_errors": 236
+      },
+      "latency_ms": {
+        "mean": 132.8,
+        "p50": 23.2,
+        "p95": 1007.7,
+        "p99": 1017.3
+      },
+      "total": 2068,
+      "error_percent": 11.412
+    },
+    "fleet": {
+      "sent": 1137,
+      "accepted": 1137,
+      "achieved_per_min": 984.3,
+      "error_percent": 0.0,
+      "status": {
+        "202": 1137
+      }
+    },
+    "within_sla_max": true
+  }
+]

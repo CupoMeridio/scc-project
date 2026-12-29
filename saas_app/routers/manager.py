@@ -1,0 +1,23 @@
+"""
+FILE: saas_app/routers/manager.py
+PURPOSE: Thin HTTP router for the Center Manager.
+"""
+
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy.orm import Session
+
+from saas_app.auth import Principal, require_roles
+from saas_app.db import get_db
+from saas_app.schemas import ManagerDashboardResponse
+from saas_app.services import manager_service
+
+router = APIRouter(prefix="/api/manager", tags=["Center Manager Service"])
+
+
+@router.get("/dashboard", response_model=ManagerDashboardResponse)
+def get_manager_dashboard(
+    request: Request,
+    current_user: Principal = Depends(require_roles("manager")),
+    db: Session = Depends(get_db),
+) -> ManagerDashboardResponse:
+    return manager_service.get_dashboard(db, current_user, request)

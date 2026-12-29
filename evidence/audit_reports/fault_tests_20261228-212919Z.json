@@ -1,0 +1,106 @@
+[
+  {
+    "deleted": "diabetes-forecasting-api-7cc6f9c66b-4rf44",
+    "node": "scc-cluster-worker",
+    "component_recovery_s": 6.1,
+    "case": "ml-pod",
+    "title": "Deletion of a prediction service pod",
+    "fault_at_utc": "2026-12-28T21:25:12.715276+00:00",
+    "probe": {
+      "requests": 103,
+      "failures": 0,
+      "error_percent": 0.0,
+      "no_recent_data": 0,
+      "first_failure_after_fault_s": null,
+      "service_downtime_s": 0.0,
+      "statuses": {
+        "200": 103
+      }
+    },
+    "wrk": {
+      "requests": 1533,
+      "non_2xx": 0,
+      "socket_errors": 0,
+      "socket_connect": 0,
+      "socket_timeout": 0,
+      "socket_read_write": 0,
+      "rps": 30.04,
+      "meals": {
+        "forecasts": 1533,
+        "no_recent_data": 0,
+        "rate_limited": 0,
+        "other_errors": 0
+      },
+      "latency_ms": {
+        "mean": 24.9,
+        "p50": 23.1,
+        "p95": 30.5,
+        "p99": 75.1
+      },
+      "total": 1533,
+      "error_percent": 0.0
+    },
+    "fleet": {
+      "sent": 853,
+      "accepted": 853,
+      "achieved_per_min": 1000.1,
+      "error_percent": 0.0,
+      "status": {
+        "202": 853
+      }
+    },
+    "within_sla_max": true
+  },
+  {
+    "deleted": "diabetes-patient-api-75f74db4f8-j4zrv",
+    "node": "scc-cluster-worker2",
+    "component_recovery_s": 6.1,
+    "case": "patient-pod",
+    "title": "Deletion of a patient service pod",
+    "fault_at_utc": "2026-12-28T21:28:17.215220+00:00",
+    "probe": {
+      "requests": 103,
+      "failures": 0,
+      "error_percent": 0.0,
+      "no_recent_data": 0,
+      "first_failure_after_fault_s": null,
+      "service_downtime_s": 0.0,
+      "statuses": {
+        "200": 103
+      }
+    },
+    "wrk": {
+      "requests": 1535,
+      "non_2xx": 0,
+      "socket_errors": 127,
+      "socket_connect": 1,
+      "socket_timeout": 0,
+      "socket_read_write": 126,
+      "rps": 30.04,
+      "meals": {
+        "forecasts": 1535,
+        "no_recent_data": 0,
+        "rate_limited": 0,
+        "other_errors": 0
+      },
+      "latency_ms": {
+        "mean": 27.4,
+        "p50": 25.6,
+        "p95": 34.6,
+        "p99": 85.3
+      },
+      "total": 1536,
+      "error_percent": 0.065
+    },
+    "fleet": {
+      "sent": 853,
+      "accepted": 853,
+      "achieved_per_min": 1000.0,
+      "error_percent": 0.0,
+      "status": {
+        "202": 853
+      }
+    },
+    "within_sla_max": true
+  }
+]

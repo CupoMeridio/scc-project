@@ -1,0 +1,33 @@
+"""Audit log of accesses to clinical data, written in the request transaction."""
+
+from typing import Optional
+
+from fastapi import Request
+from sqlalchemy.orm import Session
+
+from saas_app.auth.principal import Principal
+from saas_app.models import AuditLog
+
+
+def request_id_of(request: Request) -> str:
+    """Request id assigned by the middleware, reported in the audit log."""
+    return getattr(request.state, "request_id", "unknown")
+
+
+def add_audit_event(
+    db: Session,
+    user: Principal,
+    action: str,
+    request_id: str,
+    target_patient_id: Optional[int] = None,
+) -> None:
+    """Add an AuditLog to the active transaction without separate commits."""
+    db.add(
+        AuditLog(
+            actor_user_id=user.id,
+            actor_role=user.role,
+            action=action,
+            target_patient_id=target_patient_id,
+            request_id=request_id,
+        )
+    )

@@ -1,0 +1,10 @@
+=== Asymmetric Encrypted Backup & Restore Verification (V3 / V6) ===
+Date (UTC): 2026-12-28T18:51:43Z
+Command: ./scripts/verify_backup.sh
+[OK] Private key absent from the cluster (only BACKUP_PUBLIC_KEY_B64 in pg-backup-public).
+[✓] Authenticated encrypted backup written: /backups/diabetes_saas_20261228T185146Z.dump.enc
+[OK] Extracted /backups/diabetes_saas_20261228T185146Z.dump.enc (324558 bytes).
+[OK] Tampered encrypted backup rejected (InvalidTag).
+Source row counts up to the dump (users|patients|cgm|meals|audit): 17|13|14922|106|16
+Restored row counts               (users|patients|cgm|meals|audit): 17|13|14922|106|16
+[✓] Encrypted backup decrypted, authenticated and restored with 100% row parity. Report: evidence/audit_reports/backup_restore_20261228-185143Z.txt

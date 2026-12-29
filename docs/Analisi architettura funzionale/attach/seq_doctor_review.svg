@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1257" viewBox="0 0 1400 1257"><rect width="100%" height="100%" fill="white"/>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 L3,5 z" fill="#333"/></marker></defs>
+<line x1="120.0" y1="70" x2="120.0" y2="1252" stroke="#6b9bea" stroke-width="2" stroke-dasharray="7,6"/>
+<rect x="7.0" y="7" width="226" height="62" rx="8" fill="#f2f6fe" stroke="#6b9bea" stroke-width="2"/>
+<text x="120.0" y="43" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222">Doctor</text>
+<line x1="506.6666666666667" y1="70" x2="506.6666666666667" y2="1252" stroke="#6b9bea" stroke-width="2" stroke-dasharray="7,6"/>
+<rect x="393.6666666666667" y="7" width="226" height="62" rx="8" fill="#f2f6fe" stroke="#6b9bea" stroke-width="2"/>
+<text x="506.6666666666667" y="43" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222">Access control</text>
+<line x1="893.3333333333334" y1="70" x2="893.3333333333334" y2="1252" stroke="#6b9bea" stroke-width="2" stroke-dasharray="7,6"/>
+<rect x="780.3333333333334" y="7" width="226" height="62" rx="8" fill="#f2f6fe" stroke="#6b9bea" stroke-width="2"/>
+<text x="893.3333333333334" y="43" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222">Doctor service</text>
+<line x1="1280.0" y1="70" x2="1280.0" y2="1252" stroke="#6b9bea" stroke-width="2" stroke-dasharray="7,6"/>
+<rect x="1167.0" y="7" width="226" height="62" rx="8" fill="#f2f6fe" stroke="#6b9bea" stroke-width="2"/>
+<text x="1280.0" y="43" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222">Data archive</text>
+<rect x="15.0" y="986" width="1325.0" height="216" fill="none" stroke="#888" stroke-width="1.5" stroke-dasharray="3,3"/>
+<rect x="15.0" y="986" width="43" height="22" fill="#f4f4f4" stroke="#888" stroke-width="1.2"/>
+<text x="23.0" y="1002" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#444">opt</text>
+<text x="313.33333333333337" y="113" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Opens the periodic review</text>
+<line x1="120.0" y1="125" x2="502.6666666666667" y2="125" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="546.6666666666667" y="185" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222">Verifies identity and role</text>
+<path d="M506.6666666666667,175 L534.6666666666667,175 L534.6666666666667,199 L511.6666666666667,199" fill="none" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="700.0" y="237" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Requests the patient table</text>
+<line x1="506.6666666666667" y1="249" x2="889.3333333333334" y2="249" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="1086.6666666666667" y="299" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Reads the assigned patients</text>
+<line x1="893.3333333333334" y1="311" x2="1276.0" y2="311" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="1086.6666666666667" y="361" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">List with flags</text>
+<line x1="1280.0" y1="373" x2="897.3333333333334" y2="373" stroke="#333" stroke-width="2" stroke-dasharray="9,6" marker-end="url(#a)"/>
+<text x="700.0" y="423" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Table of assigned patients</text>
+<line x1="893.3333333333334" y1="435" x2="510.6666666666667" y2="435" stroke="#333" stroke-width="2" stroke-dasharray="9,6" marker-end="url(#a)"/>
+<text x="313.33333333333337" y="485" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Shows the table</text>
+<line x1="506.6666666666667" y1="497" x2="124.0" y2="497" stroke="#333" stroke-width="2" stroke-dasharray="9,6" marker-end="url(#a)"/>
+<text x="313.33333333333337" y="547" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Selects a patient</text>
+<line x1="120.0" y1="559" x2="502.6666666666667" y2="559" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="700.0" y="609" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Requests the trend</text>
+<line x1="506.6666666666667" y1="621" x2="889.3333333333334" y2="621" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="933.3333333333334" y="681" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222">Checks that the patient is assigned</text>
+<path d="M893.3333333333334,671 L921.3333333333334,671 L921.3333333333334,695 L898.3333333333334,695" fill="none" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="1086.6666666666667" y="733" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Reads measurements,</text>
+<text x="1086.6666666666667" y="751" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">predictions and carbs</text>
+<line x1="893.3333333333334" y1="763" x2="1276.0" y2="763" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="1086.6666666666667" y="813" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Patient history</text>
+<line x1="1280.0" y1="825" x2="897.3333333333334" y2="825" stroke="#333" stroke-width="2" stroke-dasharray="9,6" marker-end="url(#a)"/>
+<text x="700.0" y="875" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Predicted versus measured and trend</text>
+<line x1="893.3333333333334" y1="887" x2="510.6666666666667" y2="887" stroke="#333" stroke-width="2" stroke-dasharray="9,6" marker-end="url(#a)"/>
+<text x="313.33333333333337" y="937" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Shows the chart</text>
+<line x1="506.6666666666667" y1="949" x2="124.0" y2="949" stroke="#333" stroke-width="2" stroke-dasharray="9,6" marker-end="url(#a)"/>
+<text x="72.0" y="1006" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#444">[An intervention is needed]</text>
+<text x="313.33333333333337" y="1029" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Records the intervention</text>
+<line x1="120.0" y1="1041" x2="502.6666666666667" y2="1041" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="700.0" y="1091" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Sends the intervention</text>
+<line x1="506.6666666666667" y1="1103" x2="889.3333333333334" y2="1103" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="1086.6666666666667" y="1153" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Stores the intervention</text>
+<line x1="893.3333333333334" y1="1165" x2="1276.0" y2="1165" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+</svg>

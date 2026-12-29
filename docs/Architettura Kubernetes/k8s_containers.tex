@@ -1,0 +1,104 @@
+% =====================================================================
+%  k8s_containers.tex
+% =====================================================================
+\chapter{Containers}
+\label{ch:containers}
+
+\section{Images}
+
+The services of the cloud architecture are packaged in four images
+(\cref{tab:images}). The application services written in Python share one
+image, and a start-up parameter chooses which service a container runs. A
+single image keeps the dependencies aligned and needs to be scanned and
+patched once, while each service still runs in its own pods, with its own
+network rules, credentials and resources.
+
+\begin{table}[H]
+\centering
+\small
+\rowcolors{2}{white}{softgrey}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.4cm} Y >{\raggedright\arraybackslash}p{3.6cm}}
+\toprule
+\rowcolor{accent}
+\tablehead{Image} & \tablehead{Services} & \tablehead{Base image} \\
+\midrule
+Prediction image  & prediction service (ONNX Runtime)
+                  & minimal Python image \\
+Application image & IAM, patient service, doctor service, manager service,
+                    ingestion endpoint, ingestion worker, model repository,
+                    SLA monitor, retention job, aggregation job, loading
+                    of the initial data
+                    (one service per container, chosen at start-up)
+                  & minimal Python image \\
+Training image    & weekly training job (PyTorch)
+                  & minimal Python image \\
+Front-end image   & static pages of the web front-end
+                  & unprivileged NGINX \\
+\bottomrule
+\end{tabularx}
+\caption{Images of the service.}
+\label{tab:images}
+\end{table}
+
+The prediction and training images are separate because they are the only
+ones that need ONNX Runtime and PyTorch, which is large and never used while
+serving. The cluster also runs third-party images (NGINX Ingress Controller,
+PostgreSQL and its operator, Redis, metrics server), pinned to an exact
+version and checked with the same scan; the backup job uses the PostgreSQL
+image, which already contains the tools to dump the database.
+
+\Cref{sec:containers-nodes} shows how many containers are started from each
+image and on which node each of them runs.
+
+\section{How the images are built}
+
+The hardened images of the cloud architecture are obtained with the following
+rules, applied to every image:
+
+\begin{itemize}
+    \item \textbf{Base image pinned by digest}: the base image is referenced
+          by its SHA-256 digest, not only by its tag, so that a build always
+          starts from the same bytes even if the tag is moved.
+    \item \textbf{Multi-stage build}: the dependencies are installed in a
+          first stage, and only the result is copied into the final image,
+          without compilers, caches or build tools.
+    \item \textbf{Dependencies pinned by hash}: the Python packages are
+          installed from a lock file that fixes the hash of each package, so
+          a package whose content differs from the one reviewed is refused.
+    \item \textbf{No package manager at run time}: the package manager is
+          removed from the final image. The services do not need it, it is a
+          frequent source of vulnerabilities, and without it an attacker who
+          enters a container cannot install new tools.
+    \item \textbf{Unprivileged user}: every image runs as a user without
+          privileges and listens on ports above 1024.
+    \item \textbf{Health check}: each service exposes a liveness and a
+          readiness endpoint, used by Kubernetes to restart a stuck container
+          and to send traffic only to ready ones.
+\end{itemize}
+
+\section{Running on Docker Desktop}
+
+Each image can be started on its own with \texttt{docker run}, which is how
+the prediction service is first tested: the container answers a forecast
+request on its local port without any other component. The whole application
+then runs on the Kubernetes cluster of \cref{ch:cluster}, whose nodes are
+themselves containers of Docker Desktop. Images are built locally and loaded
+directly into the nodes, so no image is pulled from an external registry at
+deployment time.
+
+\section{Vulnerability scan with Docker Scout}
+
+Every image, including the third-party ones, is scanned with \textbf{Docker
+Scout} before each release. A \textbf{critical} or \textbf{high}
+vulnerability with an available fix blocks the release until the image is
+patched; one without a fix is accepted only if documented, with the reason
+why it remains and its impact on the service; medium and low ones are fixed
+when a patch exists.
+
+A vulnerability is removed according to its origin: a package the service
+does not use is deleted from the final image; a package of the operating
+system or a library is updated by rebuilding with the security updates or
+changing the lock file; a third-party image is moved to the release with the
+fix, or the vulnerability is documented until that release exists. The
+reports before and after the patches are kept with the release and included
+in the test report of the project (\cref{ch:sla}).

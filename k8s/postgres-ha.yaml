@@ -1,0 +1,119 @@
+# FILE: k8s/postgres-ha.yaml
+# PURPOSE: HA Data Zone — replicated PostgreSQL 18 cluster (1 primary + 1 standby with automatic failover) through CloudNativePG.
+#        The 6 minimal application roles are managed declaratively with `managed.roles`:
+#        saas_migrator does NOT have CREATEROLE (V8).
+
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: diabetes-pg
+  namespace: data
+  labels:
+    zone: data
+spec:
+  instances: 2
+  # PostgreSQL 18 image, pinned by the digest of the multi-arch index (same policy as the
+  # base images: a tag can be re-pointed, a digest cannot).
+  # Major 18 is supported by the CloudNativePG 1.30 operator (15-18) and by PostgreSQL until
+  # November 2030; 19 exists but needs operator 1.31, still an RC.
+  # 18.7 is the minor version named in the CNPG 1.30.2 release notes for the CVE fixes. It is pinned
+  # in the minimal variant on Debian 13 (trixie): bullseye is out of LTS and 18.7-minimal-bullseye
+  # does not exist.
+  # "minimal" variant instead of the plain tag: the plain tag brings Python and Barman Cloud,
+  # which are not used here (backups are the pg_dump CronJob). On Docker Scout minimal-trixie
+  # shows 0 CRITICAL / 0 HIGH (minimal-bookworm has 54 HIGH). The minimal variant has the
+  # same PostgreSQL binaries, including pg_basebackup/pg_rewind for the replicas.
+  # The instance manager does not come from the image but from the operator's bootstrap-controller
+  # initContainer, so the minimal variant is fully supported.
+  # WARNING: the pg_dump/pg_restore clients must be >= the server major version.
+  # Digest: docker buildx imagetools inspect ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie@sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9
+  primaryUpdateStrategy: unsupervised
+  stopDelay: 15
+  switchoverDelay: 15
+  # "Preferred" synchronous replication: with the standby up each commit waits for its confirmation
+  # (no data lost at failover); if the standby is missing, the primary keeps accepting
+  # writes instead of blocking them, and becomes synchronous again when the standby returns.
+  postgresql:
+    # Connection budget: the sum of (processes x (pool + overflow)) of all services at the
+    # maximum HPA replicas, plus the jobs, stays at least 30 below max_connections (reserve for
+    # the operator, the replica and the superuser). Checked by tests/test_zone_architecture.py.
+    parameters:
+      max_connections: "200"
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
+  bootstrap:
+    initdb:
+      database: diabetes_saas
+      owner: saas_migrator
+      secret:
+        name: saas-pg-auth
+  managed:
+    roles:
+      - name: saas_iam
+        login: true
+        ensure: present
+        passwordSecret:
+          name: pg-role-iam
+      - name: saas_patient
+        login: true
+        ensure: present
+        passwordSecret:
+          name: pg-role-patient
+      - name: saas_doctor
+        login: true
+        ensure: present
+        passwordSecret:
+          name: pg-role-doctor
+      # saas_clinical must not exist: CloudNativePG drops it as soon as migration 009 has
+      # revoked all its permissions.
+      - name: saas_clinical
+        ensure: absent
+      - name: saas_manager
+        login: true
+        ensure: present
+        passwordSecret:
+          name: pg-role-manager
+      # saas_ingest must not exist: the ingestion endpoint checks only the device token and
+      # reaches no database. CloudNativePG drops it once migration 010 has revoked its permissions.
+      - name: saas_ingest
+        ensure: absent
+      - name: saas_worker
+        login: true
+        ensure: present
+        passwordSecret:
+          name: pg-role-worker
+      - name: saas_trainer
+        login: true
+        ensure: present
+        passwordSecret:
+          name: pg-role-trainer
+      - name: saas_aggregator
+        login: true
+        ensure: present
+        passwordSecret:
+          name: pg-role-aggregator
+      - name: saas_retention
+        login: true
+        ensure: present
+        passwordSecret:
+          name: pg-role-retention
+      - name: saas_sla
+        login: true
+        ensure: present
+        passwordSecret:
+          name: pg-role-sla
+  storage:
+    size: 1Gi
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+  resources:
+    requests:
+      cpu: "200m"
+      memory: "256Mi"
+    limits:
+      cpu: "1500m"
+      memory: "768Mi"

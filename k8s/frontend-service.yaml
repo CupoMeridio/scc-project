@@ -1,0 +1,19 @@
+# FILE: k8s/frontend-service.yaml
+# PURPOSE: Internal ClusterIP for the static Web UI.
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: diabetes-frontend-service
+  namespace: dmz
+  labels:
+    app: diabetes-frontend
+spec:
+  type: ClusterIP
+  selector:
+    app: diabetes-frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      protocol: TCP

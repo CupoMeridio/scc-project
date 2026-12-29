@@ -1,0 +1,63 @@
+=== wrk Stress Test Report ===
+Date (UTC): 2026-12-14T17:42:09Z
+Command: wrk -t4 -c100 -d30s -s ./scripts/test_predict.lua --latency https://diabetes-forecasting-service/predict
+Target mode: internal
+Rate limit: limiti reali attivi.
+--- Deployments & Replicas (Pre-Run) ---
+NAME                       READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS    IMAGES                    SELECTOR
+diabetes-forecasting-api   3/3     3            3           19m   api           diabetes-api:1.0.0        app=diabetes-forecasting-api
+diabetes-patient-api       2/2     2            2           19m   patient-api   diabetes-saas-api:1.0.0   app=diabetes-patient-api
+--- HPA State (Pre-Run) ---
+NAMESPACE   NAME                       REFERENCE                             TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 6%/70%    3         6         3          18m
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 4%/70%    2         4         2          18m
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 10%/70%   2         4         2          18m
+--- Pod Images & Resources ---
+diabetes-forecasting-api-5d87b89899-26tv5	diabetes-api:1.0.0	req={"cpu":"100m","memory":"128Mi"}	lim={"cpu":"500m","memory":"256Mi"}	status=Running
+diabetes-forecasting-api-5d87b89899-pzqdt	diabetes-api:1.0.0	req={"cpu":"100m","memory":"128Mi"}	lim={"cpu":"500m","memory":"256Mi"}	status=Running
+diabetes-forecasting-api-5d87b89899-sgjqx	diabetes-api:1.0.0	req={"cpu":"100m","memory":"128Mi"}	lim={"cpu":"500m","memory":"256Mi"}	status=Running
+diabetes-patient-api-5b9f454c44-jmjf7	diabetes-saas-api:1.0.0	req={"cpu":"200m","memory":"192Mi"}	lim={"cpu":"1","memory":"512Mi"}	status=Running
+diabetes-patient-api-5b9f454c44-sgtqr	diabetes-saas-api:1.0.0	req={"cpu":"200m","memory":"192Mi"}	lim={"cpu":"1","memory":"512Mi"}	status=Running
+--- Raw wrk Output ---
+Running 30s test @ https://diabetes-forecasting-service/predict
+  4 threads and 100 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency    68.08ms   27.98ms 193.70ms   69.60%
+    Req/Sec   368.53     59.79   515.00     70.15%
+  Latency Distribution
+     50%   81.43ms
+     75%   89.50ms
+     90%   95.14ms
+     99%  112.54ms
+  43961 requests in 30.06s, 32.75MB read
+Requests/sec:   1462.44
+Transfer/sec:      1.09MB
+pod "wrk-bench" deleted from app namespace
+--- HPA Timeline (kubectl get hpa -w) ---
+NAME                       REFERENCE                             TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 6%/70%   3         6         3          18m
+diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 4%/70%   2         4         2          18m
+diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 5%/70%   3         6         3          18m
+diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 5%/70%   2         4         2          18m
+diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 6%/70%   3         6         3          18m
+diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 4%/70%   2         4         2          18m
+diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 85%/70%   3         6         3          19m
+diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 3%/70%    2         4         2          19m
+--- HPA & Pod State (Post-Run) ---
+NAMESPACE   NAME                       REFERENCE                             TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+app         diabetes-forecasting-hpa   Deployment/diabetes-forecasting-api   cpu: 85%/70%   3         6         3          19m
+app         diabetes-patient-hpa       Deployment/diabetes-patient-api       cpu: 3%/70%    2         4         2          19m
+identity    diabetes-iam-hpa           Deployment/diabetes-iam-api           cpu: 11%/70%   2         4         2          19m
+NAME                                         CPU(cores)   MEMORY(bytes)   
+diabetes-doctor-api-74d75cb865-brxhx         5m           222Mi           
+diabetes-doctor-api-74d75cb865-cxc4k         6m           220Mi           
+diabetes-forecasting-api-5d87b89899-26tv5    500m         68Mi            
+diabetes-forecasting-api-5d87b89899-pzqdt    433m         68Mi            
+diabetes-forecasting-api-5d87b89899-sgjqx    500m         69Mi            
+diabetes-ingestion-worker-59fc9484d7-2ww89   4m           75Mi            
+diabetes-ingestion-worker-59fc9484d7-zk5gf   4m           75Mi            
+diabetes-manager-api-774858f754-4z8dg        3m           94Mi            
+diabetes-manager-api-774858f754-6k2pb        3m           94Mi            
+diabetes-patient-api-5b9f454c44-jmjf7        7m           223Mi           
+diabetes-patient-api-5b9f454c44-sgtqr        5m           223Mi           
+diabetes-redis-queue-7fc964f7c6-xv958        15m          5Mi             

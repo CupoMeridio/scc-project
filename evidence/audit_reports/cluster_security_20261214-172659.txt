@@ -1,0 +1,37 @@
+=== Verifica sicurezza del cluster | 2026-12-14T17:26:59Z | scc-cluster ===
+
+[+] 1. Secret cifrati in etcd (provider secretbox)
+    [OK] 45 Secret nei namespace del progetto, tutti cifrati (k8s:enc:secretbox:v1:key1).
+    chiavi etcd che contengono 'encryption': 0 (la chiave sta in un file del nodo, non in etcd)
+
+[+] 2. Audit log dell'API server
+    lettura registrata: user=kubernetes-admin verb=get data/secrets/pg-role-iam level=Metadata
+    [OK] la lettura del Secret data/pg-role-iam è nel log, senza contenuto (livello Metadata).
+    [OK] la modifica del namespace monitoring è nel log (verbo patch, senza contenuto).
+
+[+] 3. Pod Security restricted
+    [OK] dmz: enforce=restricted, pod privilegiato rifiutato.
+    [OK] identity: enforce=restricted, pod privilegiato rifiutato.
+    [OK] app: enforce=restricted, pod privilegiato rifiutato.
+    [OK] data: enforce=restricted, pod privilegiato rifiutato.
+    [OK] training: enforce=restricted, pod privilegiato rifiutato.
+    [OK] monitoring: enforce=restricted, pod privilegiato rifiutato.
+
+[+] 4. Token del service account non montato
+    [OK] dmz: nessun pod del progetto con il token montato.
+    [OK] identity: nessun pod del progetto con il token montato.
+    [OK] app: nessun pod del progetto con il token montato.
+    [OK] data: nessun pod del progetto con il token montato.
+    [OK] training: nessun pod del progetto con il token montato.
+    [OK] monitoring: nessun pod del progetto con il token montato.
+    eccezione dichiarata: 2 istanze PostgreSQL (token dato dall'operatore CloudNativePG).
+
+[+] 5. Quote di risorse
+    [OK] dmz: zone-quota (1/3 cpu, 640Mi/2Gi, pod 4/12).
+    [OK] identity: zone-quota (950m/3 cpu, 704Mi/2Gi, pod 3/10).
+    [OK] app: zone-quota (6950m/18 cpu, 3904Mi/10Gi, pod 12/40).
+    [OK] data: zone-quota (3250m/9 cpu, 1792Mi/6Gi, pod 3/20).
+    [OK] training: zone-quota (0/2 cpu, 0/3Gi, pod 0/4).
+    [OK] monitoring: zone-quota (200m/1 cpu, 192Mi/1Gi, pod 1/6).
+
+[✓] Sicurezza del cluster verificata. Report: docs/audit_reports/cluster_security_20261214-172659.txt

@@ -1,0 +1,133 @@
+# ==============================================================================
+# SLA monitor (monitoring zone): one replica, polling agent on the forecast path.
+# It declares a meal every 30 s through the gateway with the test patient, sends the samples
+# of the simulated device every 5 minutes and reads the status of the Champion quality
+# check; it writes the measures to sla_measures (role saas_sla: INSERT only).
+# Alerts: an [ALERT] line in the log and an optional webhook (ALERT_WEBHOOK_URL in the Secret).
+# ==============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: diabetes-sla-monitor
+  namespace: monitoring
+  labels:
+    app: diabetes-sla-monitor
+    zone: monitoring
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: diabetes-sla-monitor
+  template:
+    metadata:
+      labels:
+        app: diabetes-sla-monitor
+        zone: monitoring
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sla-monitor
+          image: diabetes-saas-api:1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["python3", "-m", "saas_app.sla_monitor"]
+          env:
+            - name: SAAS_ENV
+              value: "production"
+            - name: LOG_LEVEL
+              value: "INFO"
+            # The gateway seen from inside: same name (SNI and Host) and same certificate as the browsers.
+            - name: GATEWAY_URL
+              value: "https://nginx-ingress-controller.nginx-ingress.svc"
+            - name: GATEWAY_HOST
+              value: "localhost"
+            - name: GATEWAY_CA_CERT_PATH
+              value: "/etc/gateway-ca/tls.crt"
+            - name: MODEL_REPO_URL
+              value: "https://diabetes-model-repo.data.svc"
+            - name: MODEL_CA_CERT_PATH
+              value: "/etc/internal-ca/ca.crt"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: sla-monitor-secrets
+                  key: DATABASE_URL
+            - name: SLA_PATIENT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sla-monitor-secrets
+                  key: SLA_PATIENT_PASSWORD
+            # Token of the simulated device, issued by the IAM at deploy time. It is read from
+            # a mounted Secret, which the kubelet keeps up to date, and renewed in memory.
+            - name: SLA_DEVICE_TOKEN_FILE
+              value: "/etc/sla-device/token"
+            - name: ALERT_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: sla-monitor-secrets
+                  key: ALERT_WEBHOOK_URL
+                  optional: true
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /tmp/sla-monitor-alive) )) -lt 120"]
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp-volume
+              mountPath: /tmp
+            - name: pg-ca
+              mountPath: /etc/pg-ca
+              readOnly: true
+            - name: gateway-ca
+              mountPath: /etc/gateway-ca
+              readOnly: true
+            - name: internal-ca
+              mountPath: /etc/internal-ca
+              readOnly: true
+            - name: sla-device-token
+              mountPath: /etc/sla-device
+              readOnly: true
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "96Mi"
+            limits:
+              cpu: "200m"
+              memory: "192Mi"
+      volumes:
+        - name: tmp-volume
+          emptyDir: {}
+        # Optional: the deploy creates it once the IAM is running, then restarts the monitor.
+        - name: sla-device-token
+          secret:
+            secretName: sla-device-token
+            optional: true
+            defaultMode: 0440
+        - name: pg-ca
+          secret:
+            secretName: diabetes-pg-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+        # Only the public certificate of the gateway (copied by the deploy into a ConfigMap of the
+        # monitoring namespace): the key stays in the dmz namespace.
+        - name: gateway-ca
+          configMap:
+            name: gateway-ca
+        - name: internal-ca
+          configMap:
+            name: internal-ca

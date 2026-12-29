@@ -1,0 +1,42 @@
+# FILE: k8s/control-plane/audit-policy.yaml
+# PURPOSE: API server audit log policy (mounted on the control-plane node by
+#        scripts/create_cluster.sh). It records who read or changed a Secret, who opened
+#        a shell in a pod or forwarded one of its ports, and every change to the workloads and to the
+#        cluster configuration: user, time, object. Metadata level everywhere: the body
+#        of requests and responses is not written, so the log holds no secrets.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages:
+  - RequestReceived
+rules:
+  # Secrets: reads and changes (not the continuous watches of the controllers, which do not mean
+  # a new access). Never the content.
+  - level: Metadata
+    verbs: ["get", "list", "create", "update", "patch", "delete", "deletecollection"]
+    resources:
+      - group: ""
+        resources: ["secrets"]
+  # Direct access to pods: shell, attach, port-forward, proxy. These are the ways an
+  # administrator could reach the health data bypassing the service APIs.
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: ["pods/exec", "pods/attach", "pods/portforward", "pods/proxy", "services/proxy"]
+  # Changes to workloads, network, permissions and resources of the project components.
+  - level: Metadata
+    verbs: ["create", "update", "patch", "delete", "deletecollection"]
+    resources:
+      - group: ""
+        resources: ["pods", "services", "configmaps", "serviceaccounts", "namespaces",
+                    "persistentvolumes", "persistentvolumeclaims", "resourcequotas", "limitranges"]
+      - group: "apps"
+      - group: "batch"
+      - group: "autoscaling"
+      - group: "policy"
+      - group: "networking.k8s.io"
+      - group: "rbac.authorization.k8s.io"
+      - group: "admissionregistration.k8s.io"
+      - group: "k8s.nginx.org"
+      - group: "postgresql.cnpg.io"
+  # Everything else (routine reads, node heartbeats, leases) is not recorded.
+  - level: None

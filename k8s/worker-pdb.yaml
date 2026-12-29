@@ -1,0 +1,15 @@
+# FILE: k8s/worker-pdb.yaml
+# PURPOSE: keeps at least 1 Ingestion Worker up during cluster drain/upgrade.
+
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: diabetes-ingestion-worker-pdb
+  namespace: app
+  labels:
+    app: diabetes-ingestion-worker
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: diabetes-ingestion-worker

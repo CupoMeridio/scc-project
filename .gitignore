@@ -1,14 +1,15 @@
 # ==============================================================================
 # FILE: .gitignore
-# RUOLO: Esclusione dal tracciamento Git di file temporanei, archivi binari pesanti,
-#        chiavi crittografiche, cache di compilazione e file di sistema operativo.
+# PURPOSE: Keeps temporary files, heavy binary archives, cryptographic keys,
+#        build caches and operating system files out of Git tracking.
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
-# 1. FILE COMPOSTI & ARCHIVI COMPRESSI (Prevenzione duplicazione binaria)
+# 1. COMPOUND FILES & COMPRESSED ARCHIVES (avoids binary duplication)
 # ------------------------------------------------------------------------------
-# Il dataset OhioT1DM e gia estratto e versionato in chiaro in Diabetes/GlucoseClassification/
-# I file zip o tar compressi non devono essere duplicati nel repository (risparmio ~10MB).
+# The OhioT1DM dataset is NOT versioned (data use agreement, no redistribution
+# in the public repository). See section 6: Diabetes/GlucoseClassification/ is ignored.
+# Zip or tar archives must not be duplicated in the repository either.
 *.zip
 *.tar
 *.tar.gz
@@ -19,10 +20,10 @@
 *.xz
 
 # ------------------------------------------------------------------------------
-# 2. CHIAVI CRITTOGRAFICHE, CERTIFICATI E SEGRETI (HIPAA & GDPR Art. 32)
+# 2. CRYPTOGRAPHIC KEYS, CERTIFICATES AND SECRETS (HIPAA & GDPR Art. 32)
 # ------------------------------------------------------------------------------
-# Le chiavi private e i certificati TLS sono generati dinamicamente a runtime
-# durante il deployment locale e non devono MAI essere versionati nel repository Git.
+# Private keys and TLS certificates are generated dynamically at runtime
+# during the local deployment and must NEVER be versioned in the Git repository.
 *.key
 *.crt
 *.pem
@@ -35,7 +36,7 @@ k8s/tls-secret.yaml
 !.env.example
 
 # ------------------------------------------------------------------------------
-# 3. BYTECODE PYTHON & CACHE DI COMPILAZIONE
+# 3. PYTHON BYTECODE & BUILD CACHES
 # ------------------------------------------------------------------------------
 __pycache__/
 *.py[cod]
@@ -78,19 +79,23 @@ htmlcov/
 .mypy_cache/
 
 # ------------------------------------------------------------------------------
-# 6. JUPYTER NOTEBOOKS & ANALISI DATI
+# 6. JUPYTER NOTEBOOKS & DATA ANALYSIS
 # ------------------------------------------------------------------------------
 .ipynb_checkpoints/
 */.ipynb_checkpoints/*
 
-# Output esplorativi del dataset: NON servono né al training né al serving.
-# I 24 CSV <patient>-ws-{training,testing}(t+30).csv restano versionati.
+# The OhioT1DM dataset is not redistributed in the public repository.
+# The 24 CSVs and the per-patient subfolders stay out of git and are mounted as a volume.
+Diabetes/GlucoseClassification/
+Diabetes/*.csv
+# Exploratory outputs of the dataset: needed neither for training nor for serving.
 Diabetes/**/*.png
 Diabetes/**/*_classes.txt
 Diabetes/ohio_analysis/
 Diabetes/*.ipynb
+Diabetes/main.py
 
-# Checkpoint PyTorch: riproducibile con `make train`; non serve a runtime.
+# PyTorch checkpoint: reproducible with `make train`; not needed at runtime.
 model/*.pt
 
 # ------------------------------------------------------------------------------
@@ -105,6 +110,12 @@ _tmp*
 *~
 *.pid
 
+# SQLite databases generated locally by the tests and by startup without DATABASE_URL
+*.db
+*.sqlite
+*.sqlite3
+saas_local.db
+
 # ------------------------------------------------------------------------------
 # 8. CONFIGURAZIONI IDE & EDITORI
 # ------------------------------------------------------------------------------
@@ -112,7 +123,7 @@ _tmp*
 .vscode/
 
 # ------------------------------------------------------------------------------
-# 9. FILE DI SISTEMA OPERATIVO (Windows / macOS)
+# 9. OPERATING SYSTEM FILES (Windows / macOS)
 # ------------------------------------------------------------------------------
 .DS_Store
 ._*
@@ -124,7 +135,7 @@ Thumbs.db
 [Dd]esktop.ini
 
 # ------------------------------------------------------------------------------
-# 10. FILE AUSILIARI DI COMPILAZIONE LATEX
+# 10. LATEX BUILD AUXILIARY FILES
 # ------------------------------------------------------------------------------
 *.aux
 *.out
@@ -136,9 +147,17 @@ Thumbs.db
 *.fdb_latexmk
 
 # ------------------------------------------------------------------------------
-# 11. NOTE DI SVILUPPO INTERNE (Non facenti parte dell'elaborato d'esame)
+# 11. INTERNAL DEVELOPMENT NOTES (not part of the exam submission)
 # ------------------------------------------------------------------------------
 docs/mappa_corrispondenza_architettura.md
 docs/feature_spec.md
-docs/audit_reports/
 Diabetes/dataset_description.md
+
+# ------------------------------------------------------------------------------
+# VERIFICATION REPORTS
+# ------------------------------------------------------------------------------
+# The scripts (verify_*, stress test, scan, retrain, promote/rollback) write a report at
+# every run. The repository keeps only those already versioned (latest run per
+# check and the scans cited by evidence/report_sicurezza_immagini.md); to keep
+# a new one: git add -f evidence/audit_reports/<file>.
+evidence/audit_reports/*

@@ -1,0 +1,297 @@
+# FILE: k8s/redis.yaml
+# PURPOSE: Two separate Redis 8 instances, both with mandatory TLS (`port 0`) and without a volume:
+#  - redis-queue: ingestion queue (app zone). The ingestion endpoint can only enqueue,
+#    the worker only consume; no other user. The samples lost in a restart are
+#    sent again by the devices.
+#  - redis-identity: identity store (identity zone): token revocations, failed login
+#    attempts, limit counters. The IAM reads and writes everything; the services read only the
+#    revocations and update only the counters. After a restart it is empty: the IAM reloads the revocations
+#    from PostgreSQL and writes the `revoked:loaded` marker; while it is missing, the services reject
+#    sessions (fail-closed).
+
+# Ingestion queue.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: diabetes-redis-queue
+  namespace: app
+  labels:
+    app: diabetes-redis-queue
+    zone: data
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: diabetes-redis-queue
+  template:
+    metadata:
+      labels:
+        app: diabetes-redis-queue
+        zone: data
+    spec:
+      automountServiceAccountToken: false
+      # No volume: if the node does not answer, the pod is recreated on the other worker after 30 s
+      # (default 300 s), without waiting for a disk tied to the lost node.
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: redis:8-alpine@sha256:2bde1a2433be5f310d1be735ac9024348caee9e03de84e20f17bc324d8c04177
+          command:
+            - sh
+            - -c
+            - |
+              umask 077
+              cat > /data/redis.conf <<EOF
+              port 0
+              tls-port 6379
+              tls-cert-file /etc/redis-tls/tls.crt
+              tls-key-file /etc/redis-tls/tls.key
+              tls-ca-cert-file /etc/internal-ca/ca.crt
+              tls-auth-clients no
+              save ""
+              appendonly no
+              dir /data
+              maxmemory 96mb
+              maxmemory-policy noeviction
+              user default off
+              user queue_ingest on >${REDIS_QUEUE_INGEST_PASSWORD} -@all +ping +rpush ~cgm:ingest:queue
+              user queue_worker on >${REDIS_QUEUE_WORKER_PASSWORD} -@all +ping +brpoplpush +rpush +lrem +lrange +multi +exec ~cgm:ingest:queue*
+              EOF
+              exec redis-server /data/redis.conf
+          env:
+            - name: REDIS_QUEUE_INGEST_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: redis-queue-secrets
+                  key: REDIS_QUEUE_INGEST_PASSWORD
+            - name: REDIS_QUEUE_WORKER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: redis-queue-secrets
+                  key: REDIS_QUEUE_WORKER_PASSWORD
+          ports:
+            - containerPort: 6379
+              name: redis-tls
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: config
+              mountPath: /data
+            - name: redis-tls
+              mountPath: /etc/redis-tls
+              readOnly: true
+            - name: internal-ca
+              mountPath: /etc/internal-ca
+              readOnly: true
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "96Mi"
+            limits:
+              cpu: "250m"
+              memory: "192Mi"
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", 'REDISCLI_AUTH="$REDIS_QUEUE_WORKER_PASSWORD" redis-cli --user queue_worker --tls --cacert /etc/internal-ca/ca.crt -h 127.0.0.1 ping | grep -q PONG']
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", 'REDISCLI_AUTH="$REDIS_QUEUE_WORKER_PASSWORD" redis-cli --user queue_worker --tls --cacert /etc/internal-ca/ca.crt -h 127.0.0.1 ping | grep -q PONG']
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      volumes:
+        # Only the configuration file generated at startup (the passwords are not in the image).
+        - name: config
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: redis-tls
+          secret:
+            secretName: redis-queue-tls
+        - name: internal-ca
+          configMap:
+            name: internal-ca
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-queue
+  namespace: app
+  labels:
+    app: diabetes-redis-queue
+spec:
+  type: ClusterIP
+  selector:
+    app: diabetes-redis-queue
+  ports:
+    - name: redis-tls
+      port: 6379
+      targetPort: 6379
+---
+# Identity store.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: diabetes-redis-identity
+  namespace: identity
+  labels:
+    app: diabetes-redis-identity
+    zone: identity
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: diabetes-redis-identity
+  template:
+    metadata:
+      labels:
+        app: diabetes-redis-identity
+        zone: identity
+    spec:
+      automountServiceAccountToken: false
+      # No volume: if the node does not answer, the pod is recreated on the other worker after 30 s
+      # (default 300 s), without waiting for a disk tied to the lost node.
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: redis:8-alpine@sha256:2bde1a2433be5f310d1be735ac9024348caee9e03de84e20f17bc324d8c04177
+          command:
+            - sh
+            - -c
+            - |
+              umask 077
+              cat > /data/redis.conf <<EOF
+              port 0
+              tls-port 6379
+              tls-cert-file /etc/redis-tls/tls.crt
+              tls-key-file /etc/redis-tls/tls.key
+              tls-ca-cert-file /etc/internal-ca/ca.crt
+              tls-auth-clients no
+              save ""
+              appendonly no
+              dir /data
+              maxmemory 96mb
+              maxmemory-policy noeviction
+              user default on >${REDIS_PASSWORD} ~* &* +@all
+              user revocation_ro on >${REDIS_REVOCATION_PASSWORD} -@all +ping +get +mget ~revoked:*
+              user ratelimit_rw on >${REDIS_RATELIMIT_PASSWORD} -@all +ping +incr +incrby +expire +multi +exec ~ratelimit:*
+              EOF
+              exec redis-server /data/redis.conf
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: redis-secrets
+                  key: REDIS_PASSWORD
+            - name: REDIS_REVOCATION_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: redis-secrets
+                  key: REDIS_REVOCATION_PASSWORD
+            - name: REDIS_RATELIMIT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: redis-secrets
+                  key: REDIS_RATELIMIT_PASSWORD
+          ports:
+            - containerPort: 6379
+              name: redis-tls
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: config
+              mountPath: /data
+            - name: redis-tls
+              mountPath: /etc/redis-tls
+              readOnly: true
+            - name: internal-ca
+              mountPath: /etc/internal-ca
+              readOnly: true
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "96Mi"
+            limits:
+              cpu: "250m"
+              memory: "192Mi"
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --tls --cacert /etc/internal-ca/ca.crt -h 127.0.0.1 ping | grep -q PONG']
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --tls --cacert /etc/internal-ca/ca.crt -h 127.0.0.1 ping | grep -q PONG']
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      volumes:
+        # Only the configuration file generated at startup (the passwords are not in the image).
+        - name: config
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: redis-tls
+          secret:
+            secretName: redis-identity-tls
+        - name: internal-ca
+          configMap:
+            name: internal-ca
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-identity
+  namespace: identity
+  labels:
+    app: diabetes-redis-identity
+spec:
+  type: ClusterIP
+  selector:
+    app: diabetes-redis-identity
+  ports:
+    - name: redis-tls
+      port: 6379
+      targetPort: 6379

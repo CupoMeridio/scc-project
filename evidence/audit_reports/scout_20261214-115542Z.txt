@@ -1,0 +1,876 @@
+=== Docker Scout CVE Report ===
+Date (UTC): 2026-12-14T11:55:42Z
+Images: diabetes-api:1.0.0 diabetes-saas-api:1.0.0 diabetes-frontend:1.0.0 diabetes-trainer:1.0.0
+
+--- docker image inspect diabetes-api:1.0.0 (ID / Created) ---
+sha256:a8136c79d7a10970c11fa5e8236b6e6d2f5d2571bbb2358fb855bb1289b6da57 2026-12-14T12:33:09.863714262+01:00
+--- docker scout quickview diabetes-api:1.0.0 ---
+    ...Storing image for indexing
+    ✓ Image stored for indexing
+    ...Indexing
+    ✓ Indexed 148 packages
+    ✓ Provenance obtained from attestation
+    ...Evaluating policies
+    ✓ Policy evaluation completed
+
+ Target             │  diabetes-api:1.0.0   │    0C     0H     0M    25L  
+   digest           │  a8136c79d7a1         │                             
+ Base image         │  python:3.14.11-slim  │    0C     2H     2M    29L  
+ Updated base image │  python:3.15.3-slim   │    0C     2H     2M    29L  
+                    │                       │                             
+
+Policy status  FAILED  (5/7 policies met)
+Health score  B  (78%)
+
+ Status │                   Policy                    │           Results           
+────────┼─────────────────────────────────────────────┼─────────────────────────────
+ ✓      │ Default non-root user                       │                             
+ !      │ Copyleft licensed packages found            │    345 packages             
+ ✓      │ No fixable critical or high vulnerabilities │    0C     0H     0M     0L  
+ ✓      │ No high-profile vulnerabilities             │    0C     0H     0M     0L  
+ ✓      │ No outdated base images                     │                             
+ ✓      │ No unapproved base images                   │    0 deviations             
+ !      │ Required supply chain attestations missing  │    1 deviation              
+
+What's next:
+    View policy violations → docker scout policy diabetes-api:1.0.0
+    View vulnerabilities → docker scout cves diabetes-api:1.0.0
+    View base image update recommendations → docker scout recommendations diabetes-api:1.0.0
+    Compare with the latest in the registry → docker scout compare --to-latest diabetes-api:1.0.0
+
+--- docker scout cves diabetes-api:1.0.0 ---
+    ...Storing image for indexing
+    ✓ Image stored for indexing
+    ...Indexing
+    ✓ Indexed 148 packages
+    ✓ Provenance obtained from attestation
+    ✗ Detected 11 vulnerable packages with a total of 25 vulnerabilities
+
+
+## Overview
+
+                   │                 Analyzed Image                 
+───────────────────┼────────────────────────────────────────────────
+ Target            │  diabetes-api:1.0.0                            
+   digest          │  a8136c79d7a1                                  
+   platform        │ linux/amd64                                    
+   provenance      │ https://github.com/CupoMeridio/scc-project.git 
+                   │  https://github.com/CupoMeridio/scc-project/blob/44dc12522b2a37406d82874f50af6bd9c8228852      
+   vulnerabilities │    0C     0H     0M    25L                     
+   size            │ 123 MB                                         
+   packages        │ 148                                            
+                   │                                                
+ Base image        │  python:3.14.11-slim                           
+                   │  03d49e06b761                                  
+
+
+## Packages and Vulnerabilities
+
+   0C     0H     0M     7L  glibc 2.41-12+deb13u6
+pkg:deb/debian/glibc@2.41-12%2Bdeb13u6?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2019-9192 — Debian
+      Advisory: CVE-2019-9192
+      https://scout.docker.com/v/CVE-2019-9192?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2019-1010025 — Debian
+      Advisory: CVE-2019-1010025
+      https://scout.docker.com/v/CVE-2019-1010025?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2019-1010024 — Debian
+      Advisory: CVE-2019-1010024
+      https://scout.docker.com/v/CVE-2019-1010024?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2019-1010023 — Debian
+      Advisory: CVE-2019-1010023
+      https://scout.docker.com/v/CVE-2019-1010023?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2019-1010022 — Debian
+      Advisory: CVE-2019-1010022
+      https://scout.docker.com/v/CVE-2019-1010022?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2018-20796 — Debian
+      Advisory: CVE-2018-20796
+      https://scout.docker.com/v/CVE-2018-20796?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2010-4756 — Debian
+      Advisory: CVE-2010-4756
+      https://scout.docker.com/v/CVE-2010-4756?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     4L  coreutils 9.7-3
+pkg:deb/debian/coreutils@9.7-3?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2026-56392 — Debian
+      Advisory: CVE-2026-56392
+      https://scout.docker.com/v/CVE-2026-56392?s=debian&n=coreutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2026-56391 — Debian
+      Advisory: CVE-2026-56391
+      https://scout.docker.com/v/CVE-2026-56391?s=debian&n=coreutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2025-5278 — Debian
+      Advisory: CVE-2025-5278
+      https://scout.docker.com/v/CVE-2025-5278?s=debian&n=coreutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2017-18018 — Debian
+      Advisory: CVE-2017-18018
+      https://scout.docker.com/v/CVE-2017-18018?s=debian&n=coreutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     4L  systemd 257.13-1~deb13u1
+pkg:deb/debian/systemd@257.13-1~deb13u1?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2023-31439 — Debian
+      Advisory: CVE-2023-31439
+      https://scout.docker.com/v/CVE-2023-31439?s=debian&n=systemd&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2023-31438 — Debian
+      Advisory: CVE-2023-31438
+      https://scout.docker.com/v/CVE-2023-31438?s=debian&n=systemd&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2023-31437 — Debian
+      Advisory: CVE-2023-31437
+      https://scout.docker.com/v/CVE-2023-31437?s=debian&n=systemd&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2013-4392 — Debian
+      Advisory: CVE-2013-4392
+      https://scout.docker.com/v/CVE-2013-4392?s=debian&n=systemd&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     2L  sqlite3 3.46.1-7+deb13u2
+pkg:deb/debian/sqlite3@3.46.1-7%2Bdeb13u2?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2025-70873 — Debian
+      Advisory: CVE-2025-70873
+      https://scout.docker.com/v/CVE-2025-70873?s=debian&n=sqlite3&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2021-45346 — Debian
+      Advisory: CVE-2021-45346
+      https://scout.docker.com/v/CVE-2021-45346?s=debian&n=sqlite3&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     2L  dash 0.5.12-12
+pkg:deb/debian/dash@0.5.12-12?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2026-102474 — Debian
+      Advisory: CVE-2026-102474
+      https://scout.docker.com/v/CVE-2026-102474?s=debian&n=dash&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2026-102473 — Debian
+      Advisory: CVE-2026-102473
+      https://scout.docker.com/v/CVE-2026-102473?s=debian&n=dash&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  openssl 3.5.10-1~deb13u1
+pkg:deb/debian/openssl@3.5.10-1~deb13u1?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2010-0928 — Debian
+      Advisory: CVE-2010-0928
+      https://scout.docker.com/v/CVE-2010-0928?s=debian&n=openssl&ns=debian&t=deb&osn=debian&osv=13&vr=%3E%3D3.2.1-3
+      Affected range : >=3.2.1-3 
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  shadow 1:4.17.4-2+deb13u1
+pkg:deb/debian/shadow@1%3A4.17.4-2%2Bdeb13u1?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2007-5686 — Debian
+      Advisory: CVE-2007-5686
+      https://scout.docker.com/v/CVE-2007-5686?s=debian&n=shadow&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  pam 1.7.0-5
+pkg:deb/debian/pam@1.7.0-5?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2026-137898 — Debian
+      Advisory: CVE-2026-137898
+      https://scout.docker.com/v/CVE-2026-137898?s=debian&n=pam&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  apt 3.0.4
+pkg:deb/debian/apt@3.0.4?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2011-3374 — Debian
+      Advisory: CVE-2011-3374
+      https://scout.docker.com/v/CVE-2011-3374?s=debian&n=apt&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  diffutils 1:3.10-4
+pkg:deb/debian/diffutils@1%3A3.10-4?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2026-53910 — Debian
+      Advisory: CVE-2026-53910
+      https://scout.docker.com/v/CVE-2026-53910?s=debian&n=diffutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  util-linux 2.41.5-0+deb13u1
+pkg:deb/debian/util-linux@2.41.5-0%2Bdeb13u1?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2022-0563 — Debian
+      Advisory: CVE-2022-0563
+      https://scout.docker.com/v/CVE-2022-0563?s=debian&n=util-linux&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+
+25 vulnerabilities found in 11 packages
+  CRITICAL  0  
+  HIGH      0  
+  MEDIUM    0  
+  LOW       25 
+
+
+What's next:
+    View base image update recommendations → docker scout recommendations diabetes-api:1.0.0
+
+
+--- docker image inspect diabetes-saas-api:1.0.0 (ID / Created) ---
+sha256:bf8f76061cfd4ef86e785b97433f2efd16109c631fbc5dcda97255af6ca7b4dc 2026-12-14T12:34:54.956710924+01:00
+--- docker scout quickview diabetes-saas-api:1.0.0 ---
+    ...Storing image for indexing
+    ✓ Image stored for indexing
+    ...Indexing
+    ✓ Indexed 158 packages
+    ✓ Provenance obtained from attestation
+    ...Evaluating policies
+    ✓ Policy evaluation completed
+
+ Target             │  diabetes-saas-api:1.0.0  │    0C     0H     0M    25L  
+   digest           │  bf8f76061cfd             │                             
+ Base image         │  python:3.14.11-slim      │    0C     2H     2M    29L  
+ Updated base image │  python:3.15.3-slim       │    0C     2H     2M    29L  
+                    │                           │                             
+
+Policy status  FAILED  (5/7 policies met)
+Health score  B  (78%)
+
+ Status │                   Policy                    │           Results           
+────────┼─────────────────────────────────────────────┼─────────────────────────────
+ ✓      │ Default non-root user                       │                             
+ !      │ Copyleft licensed packages found            │    348 packages             
+ ✓      │ No fixable critical or high vulnerabilities │    0C     0H     0M     0L  
+ ✓      │ No high-profile vulnerabilities             │    0C     0H     0M     0L  
+ ✓      │ No outdated base images                     │                             
+ ✓      │ No unapproved base images                   │    0 deviations             
+ !      │ Required supply chain attestations missing  │    1 deviation              
+
+What's next:
+    View policy violations → docker scout policy diabetes-saas-api:1.0.0
+    View vulnerabilities → docker scout cves diabetes-saas-api:1.0.0
+    View base image update recommendations → docker scout recommendations diabetes-saas-api:1.0.0
+    Compare with the latest in the registry → docker scout compare --to-latest diabetes-saas-api:1.0.0
+
+--- docker scout cves diabetes-saas-api:1.0.0 ---
+    ...Storing image for indexing
+    ✓ Image stored for indexing
+    ...Indexing
+    ✓ Indexed 158 packages
+    ✓ Provenance obtained from attestation
+    ✗ Detected 11 vulnerable packages with a total of 25 vulnerabilities
+
+
+## Overview
+
+                   │                 Analyzed Image                 
+───────────────────┼────────────────────────────────────────────────
+ Target            │  diabetes-saas-api:1.0.0                       
+   digest          │  bf8f76061cfd                                  
+   platform        │ linux/amd64                                    
+   provenance      │ https://github.com/CupoMeridio/scc-project.git 
+                   │  https://github.com/CupoMeridio/scc-project/blob/44dc12522b2a37406d82874f50af6bd9c8228852      
+   vulnerabilities │    0C     0H     0M    25L                     
+   size            │ 90 MB                                          
+   packages        │ 158                                            
+                   │                                                
+ Base image        │  python:3.14.11-slim                           
+                   │  03d49e06b761                                  
+
+
+## Packages and Vulnerabilities
+
+   0C     0H     0M     7L  glibc 2.41-12+deb13u6
+pkg:deb/debian/glibc@2.41-12%2Bdeb13u6?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2019-9192 — Debian
+      Advisory: CVE-2019-9192
+      https://scout.docker.com/v/CVE-2019-9192?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2019-1010025 — Debian
+      Advisory: CVE-2019-1010025
+      https://scout.docker.com/v/CVE-2019-1010025?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2019-1010024 — Debian
+      Advisory: CVE-2019-1010024
+      https://scout.docker.com/v/CVE-2019-1010024?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2019-1010023 — Debian
+      Advisory: CVE-2019-1010023
+      https://scout.docker.com/v/CVE-2019-1010023?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2019-1010022 — Debian
+      Advisory: CVE-2019-1010022
+      https://scout.docker.com/v/CVE-2019-1010022?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2018-20796 — Debian
+      Advisory: CVE-2018-20796
+      https://scout.docker.com/v/CVE-2018-20796?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2010-4756 — Debian
+      Advisory: CVE-2010-4756
+      https://scout.docker.com/v/CVE-2010-4756?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     4L  systemd 257.13-1~deb13u1
+pkg:deb/debian/systemd@257.13-1~deb13u1?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2023-31439 — Debian
+      Advisory: CVE-2023-31439
+      https://scout.docker.com/v/CVE-2023-31439?s=debian&n=systemd&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2023-31438 — Debian
+      Advisory: CVE-2023-31438
+      https://scout.docker.com/v/CVE-2023-31438?s=debian&n=systemd&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2023-31437 — Debian
+      Advisory: CVE-2023-31437
+      https://scout.docker.com/v/CVE-2023-31437?s=debian&n=systemd&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2013-4392 — Debian
+      Advisory: CVE-2013-4392
+      https://scout.docker.com/v/CVE-2013-4392?s=debian&n=systemd&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     4L  coreutils 9.7-3
+pkg:deb/debian/coreutils@9.7-3?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2026-56392 — Debian
+      Advisory: CVE-2026-56392
+      https://scout.docker.com/v/CVE-2026-56392?s=debian&n=coreutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2026-56391 — Debian
+      Advisory: CVE-2026-56391
+      https://scout.docker.com/v/CVE-2026-56391?s=debian&n=coreutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2025-5278 — Debian
+      Advisory: CVE-2025-5278
+      https://scout.docker.com/v/CVE-2025-5278?s=debian&n=coreutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2017-18018 — Debian
+      Advisory: CVE-2017-18018
+      https://scout.docker.com/v/CVE-2017-18018?s=debian&n=coreutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     2L  dash 0.5.12-12
+pkg:deb/debian/dash@0.5.12-12?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2026-102474 — Debian
+      Advisory: CVE-2026-102474
+      https://scout.docker.com/v/CVE-2026-102474?s=debian&n=dash&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2026-102473 — Debian
+      Advisory: CVE-2026-102473
+      https://scout.docker.com/v/CVE-2026-102473?s=debian&n=dash&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     2L  sqlite3 3.46.1-7+deb13u2
+pkg:deb/debian/sqlite3@3.46.1-7%2Bdeb13u2?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2025-70873 — Debian
+      Advisory: CVE-2025-70873
+      https://scout.docker.com/v/CVE-2025-70873?s=debian&n=sqlite3&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2021-45346 — Debian
+      Advisory: CVE-2021-45346
+      https://scout.docker.com/v/CVE-2021-45346?s=debian&n=sqlite3&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  util-linux 2.41.5-0+deb13u1
+pkg:deb/debian/util-linux@2.41.5-0%2Bdeb13u1?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2022-0563 — Debian
+      Advisory: CVE-2022-0563
+      https://scout.docker.com/v/CVE-2022-0563?s=debian&n=util-linux&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  pam 1.7.0-5
+pkg:deb/debian/pam@1.7.0-5?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2026-137898 — Debian
+      Advisory: CVE-2026-137898
+      https://scout.docker.com/v/CVE-2026-137898?s=debian&n=pam&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  openssl 3.5.10-1~deb13u1
+pkg:deb/debian/openssl@3.5.10-1~deb13u1?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2010-0928 — Debian
+      Advisory: CVE-2010-0928
+      https://scout.docker.com/v/CVE-2010-0928?s=debian&n=openssl&ns=debian&t=deb&osn=debian&osv=13&vr=%3E%3D3.2.1-3
+      Affected range : >=3.2.1-3 
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  diffutils 1:3.10-4
+pkg:deb/debian/diffutils@1%3A3.10-4?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2026-53910 — Debian
+      Advisory: CVE-2026-53910
+      https://scout.docker.com/v/CVE-2026-53910?s=debian&n=diffutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  shadow 1:4.17.4-2+deb13u1
+pkg:deb/debian/shadow@1%3A4.17.4-2%2Bdeb13u1?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2007-5686 — Debian
+      Advisory: CVE-2007-5686
+      https://scout.docker.com/v/CVE-2007-5686?s=debian&n=shadow&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  apt 3.0.4
+pkg:deb/debian/apt@3.0.4?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2011-3374 — Debian
+      Advisory: CVE-2011-3374
+      https://scout.docker.com/v/CVE-2011-3374?s=debian&n=apt&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+
+25 vulnerabilities found in 11 packages
+  CRITICAL  0  
+  HIGH      0  
+  MEDIUM    0  
+  LOW       25 
+
+
+What's next:
+    View base image update recommendations → docker scout recommendations diabetes-saas-api:1.0.0
+
+
+--- docker image inspect diabetes-frontend:1.0.0 (ID / Created) ---
+sha256:cff6b6c7d9dab72423fec0655cee4ba16b9937523d0cdba29bd7fcb4641c24c4 2026-12-14T12:35:52.439704991+01:00
+--- docker scout quickview diabetes-frontend:1.0.0 ---
+    ...Storing image for indexing
+    ✓ Image stored for indexing
+    ...Indexing
+    ✓ Indexed 22 packages
+    ✓ Provenance obtained from attestation
+    ...Evaluating policies
+    ✓ Policy evaluation completed
+
+ Target     │  diabetes-frontend:1.0.0  │    0C     0H     0M     0L  
+   digest   │  cff6b6c7d9da             │                             
+ Base image │  alpine:3.25              │    0C     0H     0M     0L  
+
+Policy status  FAILED  (4/7 policies met)
+Health score  C  (61%)
+
+ Status │                   Policy                    │           Results           
+────────┼─────────────────────────────────────────────┼─────────────────────────────
+ ✓      │ Default non-root user                       │                             
+ !      │ Copyleft licensed packages found            │    13 packages              
+ ✓      │ No fixable critical or high vulnerabilities │    0C     0H     0M     0L  
+ ✓      │ No high-profile vulnerabilities             │    0C     0H     0M     0L  
+ ✓      │ No outdated base images                     │                             
+ !      │ Unapproved base images found                │    1 deviation              
+ !      │ Required supply chain attestations missing  │    1 deviation              
+
+What's next:
+    View policy violations → docker scout policy diabetes-frontend:1.0.0
+    Compare with the latest in the registry → docker scout compare --to-latest diabetes-frontend:1.0.0
+
+--- docker scout cves diabetes-frontend:1.0.0 ---
+    ...Storing image for indexing
+    ✓ Image stored for indexing
+    ...Indexing
+    ✓ Indexed 22 packages
+    ✓ Provenance obtained from attestation
+    ✓ No vulnerable package detected
+
+
+## Overview
+
+                   │                 Analyzed Image                 
+───────────────────┼────────────────────────────────────────────────
+ Target            │  diabetes-frontend:1.0.0                       
+   digest          │  cff6b6c7d9da                                  
+   platform        │ linux/amd64                                    
+   provenance      │ https://github.com/CupoMeridio/scc-project.git 
+                   │  https://github.com/CupoMeridio/scc-project/blob/44dc12522b2a37406d82874f50af6bd9c8228852      
+   vulnerabilities │    0C     0H     0M     0L                     
+   size            │ 5.1 MB                                         
+   packages        │ 22                                             
+                   │                                                
+ Base image        │  alpine:3.25                                   
+                   │  694479177966                                  
+
+
+## Packages and Vulnerabilities
+
+  No vulnerable packages detected
+
+
+--- docker image inspect diabetes-trainer:1.0.0 (ID / Created) ---
+sha256:ce29fe586f57fc077661edea5c00b5945cea4f00ee03ddd0c952c618ac0aa291 2026-12-14T12:39:17.985412649+01:00
+--- docker scout quickview diabetes-trainer:1.0.0 ---
+    ...Storing image for indexing
+    ✓ Image stored for indexing
+    ...Indexing
+    ✓ Indexed 170 packages
+    ✓ Provenance obtained from attestation
+    ...Evaluating policies
+    ✓ Policy evaluation completed
+
+ Target             │  diabetes-trainer:1.0.0  │    0C     0H     0M    25L  
+   digest           │  ce29fe586f57            │                             
+ Base image         │  python:3.14.11-slim     │    0C     2H     2M    29L  
+ Updated base image │  python:3.15.3-slim      │    0C     2H     2M    29L  
+                    │                          │                             
+
+Policy status  FAILED  (5/7 policies met)
+Health score  B  (78%)
+
+ Status │                   Policy                    │           Results           
+────────┼─────────────────────────────────────────────┼─────────────────────────────
+ ✓      │ Default non-root user                       │                             
+ !      │ Copyleft licensed packages found            │    348 packages             
+ ✓      │ No fixable critical or high vulnerabilities │    0C     0H     0M     0L  
+ ✓      │ No high-profile vulnerabilities             │    0C     0H     0M     0L  
+ ✓      │ No outdated base images                     │                             
+ ✓      │ No unapproved base images                   │    0 deviations             
+ !      │ Required supply chain attestations missing  │    1 deviation              
+
+What's next:
+    View policy violations → docker scout policy diabetes-trainer:1.0.0
+    View vulnerabilities → docker scout cves diabetes-trainer:1.0.0
+    View base image update recommendations → docker scout recommendations diabetes-trainer:1.0.0
+    Compare with the latest in the registry → docker scout compare --to-latest diabetes-trainer:1.0.0
+
+--- docker scout cves diabetes-trainer:1.0.0 ---
+    ...Storing image for indexing
+    ✓ Image stored for indexing
+    ...Indexing
+    ✓ Indexed 170 packages
+    ✓ Provenance obtained from attestation
+    ✗ Detected 11 vulnerable packages with a total of 25 vulnerabilities
+
+
+## Overview
+
+                   │                 Analyzed Image                 
+───────────────────┼────────────────────────────────────────────────
+ Target            │  diabetes-trainer:1.0.0                        
+   digest          │  ce29fe586f57                                  
+   platform        │ linux/amd64                                    
+   provenance      │ https://github.com/CupoMeridio/scc-project.git 
+                   │  https://github.com/CupoMeridio/scc-project/blob/44dc12522b2a37406d82874f50af6bd9c8228852      
+   vulnerabilities │    0C     0H     0M    25L                     
+   size            │ 410 MB                                         
+   packages        │ 170                                            
+                   │                                                
+ Base image        │  python:3.14.11-slim                           
+                   │  03d49e06b761                                  
+
+
+## Packages and Vulnerabilities
+
+   0C     0H     0M     7L  glibc 2.41-12+deb13u6
+pkg:deb/debian/glibc@2.41-12%2Bdeb13u6?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2019-9192 — Debian
+      Advisory: CVE-2019-9192
+      https://scout.docker.com/v/CVE-2019-9192?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2019-1010025 — Debian
+      Advisory: CVE-2019-1010025
+      https://scout.docker.com/v/CVE-2019-1010025?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2019-1010024 — Debian
+      Advisory: CVE-2019-1010024
+      https://scout.docker.com/v/CVE-2019-1010024?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2019-1010023 — Debian
+      Advisory: CVE-2019-1010023
+      https://scout.docker.com/v/CVE-2019-1010023?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2019-1010022 — Debian
+      Advisory: CVE-2019-1010022
+      https://scout.docker.com/v/CVE-2019-1010022?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2018-20796 — Debian
+      Advisory: CVE-2018-20796
+      https://scout.docker.com/v/CVE-2018-20796?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2010-4756 — Debian
+      Advisory: CVE-2010-4756
+      https://scout.docker.com/v/CVE-2010-4756?s=debian&n=glibc&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     4L  systemd 257.13-1~deb13u1
+pkg:deb/debian/systemd@257.13-1~deb13u1?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2023-31439 — Debian
+      Advisory: CVE-2023-31439
+      https://scout.docker.com/v/CVE-2023-31439?s=debian&n=systemd&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2023-31438 — Debian
+      Advisory: CVE-2023-31438
+      https://scout.docker.com/v/CVE-2023-31438?s=debian&n=systemd&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2023-31437 — Debian
+      Advisory: CVE-2023-31437
+      https://scout.docker.com/v/CVE-2023-31437?s=debian&n=systemd&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2013-4392 — Debian
+      Advisory: CVE-2013-4392
+      https://scout.docker.com/v/CVE-2013-4392?s=debian&n=systemd&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     4L  coreutils 9.7-3
+pkg:deb/debian/coreutils@9.7-3?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2026-56392 — Debian
+      Advisory: CVE-2026-56392
+      https://scout.docker.com/v/CVE-2026-56392?s=debian&n=coreutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2026-56391 — Debian
+      Advisory: CVE-2026-56391
+      https://scout.docker.com/v/CVE-2026-56391?s=debian&n=coreutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2025-5278 — Debian
+      Advisory: CVE-2025-5278
+      https://scout.docker.com/v/CVE-2025-5278?s=debian&n=coreutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2017-18018 — Debian
+      Advisory: CVE-2017-18018
+      https://scout.docker.com/v/CVE-2017-18018?s=debian&n=coreutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     2L  sqlite3 3.46.1-7+deb13u2
+pkg:deb/debian/sqlite3@3.46.1-7%2Bdeb13u2?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2025-70873 — Debian
+      Advisory: CVE-2025-70873
+      https://scout.docker.com/v/CVE-2025-70873?s=debian&n=sqlite3&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2021-45346 — Debian
+      Advisory: CVE-2021-45346
+      https://scout.docker.com/v/CVE-2021-45346?s=debian&n=sqlite3&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     2L  dash 0.5.12-12
+pkg:deb/debian/dash@0.5.12-12?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2026-102474 — Debian
+      Advisory: CVE-2026-102474
+      https://scout.docker.com/v/CVE-2026-102474?s=debian&n=dash&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+    ✗ LOW CVE-2026-102473 — Debian
+      Advisory: CVE-2026-102473
+      https://scout.docker.com/v/CVE-2026-102473?s=debian&n=dash&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  diffutils 1:3.10-4
+pkg:deb/debian/diffutils@1%3A3.10-4?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2026-53910 — Debian
+      Advisory: CVE-2026-53910
+      https://scout.docker.com/v/CVE-2026-53910?s=debian&n=diffutils&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  shadow 1:4.17.4-2+deb13u1
+pkg:deb/debian/shadow@1%3A4.17.4-2%2Bdeb13u1?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2007-5686 — Debian
+      Advisory: CVE-2007-5686
+      https://scout.docker.com/v/CVE-2007-5686?s=debian&n=shadow&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  util-linux 2.41.5-0+deb13u1
+pkg:deb/debian/util-linux@2.41.5-0%2Bdeb13u1?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2022-0563 — Debian
+      Advisory: CVE-2022-0563
+      https://scout.docker.com/v/CVE-2022-0563?s=debian&n=util-linux&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  pam 1.7.0-5
+pkg:deb/debian/pam@1.7.0-5?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2026-137898 — Debian
+      Advisory: CVE-2026-137898
+      https://scout.docker.com/v/CVE-2026-137898?s=debian&n=pam&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  openssl 3.5.10-1~deb13u1
+pkg:deb/debian/openssl@3.5.10-1~deb13u1?arch=amd64&os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2010-0928 — Debian
+      Advisory: CVE-2010-0928
+      https://scout.docker.com/v/CVE-2010-0928?s=debian&n=openssl&ns=debian&t=deb&osn=debian&osv=13&vr=%3E%3D3.2.1-3
+      Affected range : >=3.2.1-3 
+      Fixed version  : not fixed 
+    
+
+   0C     0H     0M     1L  apt 3.0.4
+pkg:deb/debian/apt@3.0.4?os_distro=trixie&os_name=debian&os_version=13
+
+    ✗ LOW CVE-2011-3374 — Debian
+      Advisory: CVE-2011-3374
+      https://scout.docker.com/v/CVE-2011-3374?s=debian&n=apt&ns=debian&t=deb&osn=debian&osv=13&vr=%3E0
+      Affected range : >0        
+      Fixed version  : not fixed 
+    
+
+
+25 vulnerabilities found in 11 packages
+  CRITICAL  0  
+  HIGH      0  
+  MEDIUM    0  
+  LOW       25 
+
+
+What's next:
+    View base image update recommendations → docker scout recommendations diabetes-trainer:1.0.0
+

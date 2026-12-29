@@ -1,0 +1,15 @@
+# FILE: k8s/frontend-pdb.yaml
+# PURPOSE: PodDisruptionBudget for the Web UI frontend (at least 1 of 2 replicas always up).
+
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: diabetes-frontend-pdb
+  namespace: dmz
+  labels:
+    app: diabetes-frontend
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: diabetes-frontend

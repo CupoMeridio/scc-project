@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="729" viewBox="0 0 1400 729"><rect width="100%" height="100%" fill="white"/>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 L3,5 z" fill="#333"/></marker></defs>
+<line x1="120.0" y1="70" x2="120.0" y2="724" stroke="#6b9bea" stroke-width="2" stroke-dasharray="7,6"/>
+<rect x="7.0" y="7" width="226" height="62" rx="8" fill="#f2f6fe" stroke="#6b9bea" stroke-width="2"/>
+<text x="120.0" y="43" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222">Center manager</text>
+<line x1="506.6666666666667" y1="70" x2="506.6666666666667" y2="724" stroke="#6b9bea" stroke-width="2" stroke-dasharray="7,6"/>
+<rect x="393.6666666666667" y="7" width="226" height="62" rx="8" fill="#f2f6fe" stroke="#6b9bea" stroke-width="2"/>
+<text x="506.6666666666667" y="43" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222">Access control</text>
+<line x1="893.3333333333334" y1="70" x2="893.3333333333334" y2="724" stroke="#6b9bea" stroke-width="2" stroke-dasharray="7,6"/>
+<rect x="780.3333333333334" y="7" width="226" height="62" rx="8" fill="#f2f6fe" stroke="#6b9bea" stroke-width="2"/>
+<text x="893.3333333333334" y="43" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222">Manager service</text>
+<line x1="1280.0" y1="70" x2="1280.0" y2="724" stroke="#6b9bea" stroke-width="2" stroke-dasharray="7,6"/>
+<rect x="1167.0" y="7" width="226" height="62" rx="8" fill="#f2f6fe" stroke="#6b9bea" stroke-width="2"/>
+<text x="1280.0" y="43" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222">Data archive</text>
+<text x="313.33333333333337" y="113" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Logs in</text>
+<line x1="120.0" y1="125" x2="502.6666666666667" y2="125" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="546.6666666666667" y="185" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222">Verifies identity and role</text>
+<path d="M506.6666666666667,175 L534.6666666666667,175 L534.6666666666667,199 L511.6666666666667,199" fill="none" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="313.33333333333337" y="237" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Opens the service dashboard</text>
+<line x1="120.0" y1="249" x2="502.6666666666667" y2="249" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="700.0" y="299" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Requests the statistics</text>
+<line x1="506.6666666666667" y1="311" x2="889.3333333333334" y2="311" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="1086.6666666666667" y="361" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Reads counts and aggregated metrics</text>
+<line x1="893.3333333333334" y1="373" x2="1276.0" y2="373" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="1086.6666666666667" y="423" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Interventions by cause, accuracy,</text>
+<text x="1086.6666666666667" y="441" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">average regularity, timing and availability</text>
+<line x1="1280.0" y1="453" x2="897.3333333333334" y2="453" stroke="#333" stroke-width="2" stroke-dasharray="9,6" marker-end="url(#a)"/>
+<text x="933.3333333333334" y="513" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222">Aggregates by period and</text>
+<text x="933.3333333333334" y="531" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222">by patient behavior</text>
+<path d="M893.3333333333334,503 L921.3333333333334,503 L921.3333333333334,527 L898.3333333333334,527" fill="none" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+<text x="700.0" y="583" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Aggregated statistics</text>
+<line x1="893.3333333333334" y1="595" x2="510.6666666666667" y2="595" stroke="#333" stroke-width="2" stroke-dasharray="9,6" marker-end="url(#a)"/>
+<text x="313.33333333333337" y="645" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#222" stroke="white" stroke-width="7" paint-order="stroke">Shows the dashboard</text>
+<line x1="506.6666666666667" y1="657" x2="124.0" y2="657" stroke="#333" stroke-width="2" stroke-dasharray="9,6" marker-end="url(#a)"/>
+</svg>

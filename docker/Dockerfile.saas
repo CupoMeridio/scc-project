@@ -1,0 +1,66 @@
+# FILE: docker/Dockerfile.saas
+# PURPOSE: Single image of the SaaS data plane. It serves the SaaS API, the Ingestion Worker
+#        and the migration/seed Job: the last two differ only in the start
+#        command, overridden with `command` in their Kubernetes manifests (P7).
+#        Zero clinical datasets in the runtime image.
+
+# Base image pinned by digest (the BASE is immutable). The system patches applied by the
+#   'RUN apt-get upgrade' below change only if the layer is not taken from the cache:
+#   that needs `make build DOCKER_BUILD_FLAGS=--no-cache` (see docker/Dockerfile).
+#   The output of: docker buildx imagetools inspect python:3.14.11-slim
+#   is archived in evidence/audit_reports/base_images_digests.txt.
+FROM python:3.14.11-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS builder
+WORKDIR /build
+COPY requirements-saas.lock .
+# --require-hashes: pip installs a package only if its sha256 matches the one
+# pinned in the lock, as a defence against supply-chain tampering. No `pip install --upgrade pip`:
+# the pip version is the one of the base image, already deterministic.
+RUN pip install --no-cache-dir --require-hashes --user -r requirements-saas.lock
+
+FROM python:3.14.11-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS runner
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/home/appuser/.local/bin:$PATH" \
+    PORT=8001 \
+    HOST=0.0.0.0
+
+WORKDIR /app
+
+RUN addgroup --system --gid 10001 appgroup && \
+    adduser --system --uid 10001 --ingroup appgroup --home /home/appuser appuser
+
+# pip is not needed at runtime and brings vulnerable copies of msgpack, urllib3 and setuptools
+# (6 HIGH CVEs from Docker Scout); apt-get upgrade applies the Debian security patches
+# (e.g. OpenSSL) not yet included in the base image: see docker/Dockerfile.
+# REMOVAL OF apt, perl-base AND tar: Docker Scout reports a HIGH CVE in perl-base
+# (CVE-2026-148636) and a MEDIUM one in tar (CVE-2025-45582) for which Debian has no
+# fix yet. The application does not use them: they are there only because Debian marks them as essential.
+# They are removed after the upgrades, together with apt, which is needed only to install packages;
+# no Debian package can be installed inside the running container.
+RUN apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
+    rm -rf /var/lib/apt/lists/* && \
+    python3 -m pip uninstall -y pip && \
+    rm -rf /usr/local/lib/python3.14/ensurepip/_bundled && \
+    dpkg --purge --force-remove-essential --force-depends apt perl-base tar
+
+COPY --from=builder --chown=appuser:appgroup /root/.local /home/appuser/.local
+# alembic.ini + saas_app (with migrations/) are needed by the migration/seed Job.
+# model/model* provides the baseline weights to the Model Repository when the PVC is empty.
+COPY --chown=appuser:appgroup alembic.ini /app/alembic.ini
+COPY --chown=appuser:appgroup common/ /app/common/
+COPY --chown=appuser:appgroup saas_app/ /app/saas_app/
+# model.onnx.data exists only if the export put the weights in an external file.
+COPY --chown=appuser:appgroup model/model.onnx* model/model_metadata.json /app/baseline_model/
+
+RUN chown -R appuser:appgroup /app
+
+USER 10001:10001
+EXPOSE 8001
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8001/api/health')" || exit 1
+
+# Default command: SaaS API. Worker (`python3 -m saas_app.worker`) and seed Job
+# (`python3 -m saas_app.seed_cli`) override `command` in the manifests.
+CMD ["sh", "-c", "exec uvicorn saas_app.main:app --host ${HOST:-0.0.0.0} --port ${PORT:-8001} --workers 1"]

@@ -1,153 +1,493 @@
 # FILE: k8s/ingress.yaml
-# RUOLO: Gateway d'ingresso NGINX e implementazione delle misure di sicurezza perimetrali.
+# PURPOSE: F5 NGINX Ingress Controller gateway with CRD-native VirtualServer + Policy.
+#
+# NAMESPACE: the VirtualServer, the Policies and the TLS certificate live in the dmz zone with the
+# front-end and the ingestion endpoint. A VirtualServer reaches only the Services of its own
+# namespace: the routes towards the IAM (identity) and towards the patient, doctor and manager
+# services (app) are delegated to VirtualServerRoutes in their namespaces, which use the dmz Policies.
+#
+# CONTROLLER: F5 NGINX Ingress Controller 5.8.1-alpine (0 critical / 3 high CVEs: busybox
+# fixable, musl fixable, protobuf not fixed). Configuration is CRD-native (VirtualServer,
+# Policy), with no annotations and no arbitrary snippets (-enable-snippets=false in the
+# controller Deployment; ConfigMap server-tokens: "false").
+#
+# PER-IP RATE LIMIT (point 10), the first barrier against DoS, also for unauthenticated
+# clients. The SLA is 5000 requests/min (~83/s): an IP gets 10 r/s sustained with
+# bursts up to 50 and 20 connections, enough for a clinic with several users behind
+# the same NAT. The per-user limit is in the application (120/min, 6 meals/min), keyed
+# on the authenticated user rather than on the IP.
+# Requests over the limit receive 429 (explicit rejectCode in every Policy).
+# In KinD all the traffic from the host comes from the same Docker gateway IP: locally
+# the per-IP limit applies to everyone together. The fullpath stress test uses a
+# temporary exception (scripts/run_stress_test.sh), recorded in the report.
+#
+# ROLE-BASED ROUTING (point 11, cloud_mechanisms "Load balancer"): before forwarding a
+# request to /api/patient, /api/doctor or /api/manager, NGINX asks the IAM
+# (externalAuth Policy -> GET /api/auth/verify?role=...) whether the session is valid,
+# the account active and the role the one of the service. 401/403 are returned to the
+# client and the request does not reach the service: a patient never reaches the
+# doctor or manager service.
+#
+# EXTERNAL AUTHENTICATION (Gate 1b decision):
+# The F5 ExternalAuth Policy has no built-in caching, so every protected request causes
+# one subrequest to the IAM: JWT Ed25519 verification (~1ms) + Redis (~1ms), ~5-10ms
+# in-cluster with 2 IAM replicas. JWT revocation takes effect immediately through Redis.
+# The services keep their own local JWT verification.
+# - fail-closed: if the IAM does not answer, NGINX rejects the request (auth_request).
+# - sslEnabled: true (HTTPS towards diabetes-iam-service:443 in the identity namespace).
+# - sslVerify: false (self-signed certificate in KinD; the upstream certificate is not verified).
+#   NOTE: verifying it would need trustedCertSecret + an EgressMTLS Policy.
+# - No authResponseHeaders: the services repeat their own JWT checks.
+# Documented fallback: if the stress test misses p99 <= 1000ms, add ONE controlled
+# location-snippet in the VirtualServer for proxy_cache (structured CRD snippet).
 
-# apiVersion: Versione stabile delle API di rete di Kubernetes per la risorsa Ingress.
-apiVersion: networking.k8s.io/v1
-
-# kind: Ingress -> Regole di instradamento del traffico HTTP/HTTPS dall'esterno del cluster verso i Service interni.
-kind: Ingress
-
+# ---------------------------------------------------------------------------
+# POLICY: rate limit API (10 r/s, burst 50)
+# ---------------------------------------------------------------------------
+apiVersion: k8s.nginx.org/v1
+kind: Policy
 metadata:
-  name: diabetes-forecasting-ingress
-  namespace: default
-  
-  # annotations: Metadati avanzati letti dal controller NGINX per attivare moduli e configurazioni specifiche.
-  # RISPONDE ALLA RICHIESTA DELLA TRACCIA: "Discuss and motivate how to set cluster security measures by using NGINX."
-  annotations:
-    # kubernetes.io/ingress.class: "nginx" -> Retrocompatibilita con versioni legacy di Kubernetes
-    kubernetes.io/ingress.class: "nginx"
-
-    # --------------------------------------------------------------------------
-    # 0. SSL-REDIRECT: DISABILITAZIONE REDIRECT 308 PER COLLAUDO LOCALE E BENCHMARK
-    # --------------------------------------------------------------------------
-    # MOTIVAZIONE: Di default, quando e presente la sezione 'spec.tls', Ingress-NGINX
-    # forza un redirect HTTP 308 (Permanent Redirect) da porta 80 a porta 443 (HTTPS).
-    # Nello sviluppo locale e nei benchmark prestazionali:
-    # 1. 'wrk' e 'curl' verso 'http://localhost' riceverebbero immediatamente un 308
-    #    senza mai interrogare il modello ONNX, producendo un falso PASS allo stress test SLA.
-    # 2. Impostando ssl-redirect: "false", NGINX consente sia l'accesso diretto in chiaro su HTTP (porta 80)
-    #    per test e monitoraggio interno, sia l'accesso crittografato end-to-end su HTTPS (porta 443).
-    nginx.ingress.kubernetes.io/ssl-redirect: "false"
-
-    # --------------------------------------------------------------------------
-    # 1. RATE LIMITING (Prevenzione attacchi Denial of Service - DoS)
-    # --------------------------------------------------------------------------
-    # MOTIVAZIONE ARCHITETTURALE & DIMENSIONAMENTO SLA:
-    # L'SLA richiede un throughput di picco di 5.000 req/min (~83.33 RPS aggregate).
-    # Poiche in scenari clinici reali (ospedali, cliniche, o proxy aziendali) centinaia di sensori
-    # o operatori possono uscire su internet condividendo il medesimo indirizzo IP pubblico (NAT),
-    # impostare un limite troppo basso (es. 50-80 RPS per IP) causerebbe falsi positivi (HTTP 429).
-    # Allo stesso tempo, durante lo stress test con wrk da singola macchina (localhost),
-    # tutte le richieste provengono da un singolo IP.
-    # - limit-rps: "1000" -> In un'infrastruttura di produzione distribuita, il rate limiting
-    #   viene dimensionato a 100-150 RPS per singolo indirizzo IP sorgente. Tuttavia, durante lo
-    #   stress test di conformita SLA condotto con il tool 'wrk' in ambiente di collaudo/sviluppo locale,
-    #   tutte le 100 connessioni simultanee su 4 thread provengono dal medesimo indirizzo IP sorgente
-    #   ('localhost' / gateway Docker bridge). Poiche le 3 repliche del pod basate su ONNX Runtime C++
-    #   sono altamente ottimizzate e capaci di servire cumulativamente oltre 300-600 richieste al secondo,
-    #   un limite troppo restrittivo (es. 150 RPS) genererebbe falsi positivi con codice HTTP 429
-    #   (Too Many Requests), violando il vincolo di SLA (errori non-2xx < 0.5%).
-    #   Impostando '1000' RPS manteniamo una solida protezione attiva contro attacchi volumetrici DoS,
-    #   permettendo al contempo a wrk di validare a pieno carico l'infrastruttura.
-    # - limit-burst-multiplier: "5" -> Permette una coda di assorbimento (Leaky Bucket) fino a 5000
-    #   richieste (1000 * 5) per picchi transitori di traffico senza scartare pacchetti con 429.
-    nginx.ingress.kubernetes.io/limit-rps: "1000"
-    nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
-
-    # --------------------------------------------------------------------------
-    # 2. CONNECTION LIMITING (Prevenzione attacchi Slowloris)
-    # --------------------------------------------------------------------------
-    # MOTIVAZIONE: Negli attacchi Slowloris, un aggressore apre migliaia di connessioni TCP
-    # inviando dati con estrema lentezza per esaurire la tabella dei file descriptor del sistema operativo.
-    # - limit-connections: "150" -> Limita a 150 connessioni TCP contemporanee per singolo IP.
-    #   Garantisce ampio margine per lo stress test con wrk (100 connessioni simultanee)
-    #   senza generare falsi positivi 503, prevenendo al contempo exploit DoS.
-    nginx.ingress.kubernetes.io/limit-connections: "150"
-
-    # --------------------------------------------------------------------------
-    # 3. BUFFER OVERFLOW E MEMORY STARVATION PROTECTION
-    # --------------------------------------------------------------------------
-    # MOTIVAZIONE: Il payload JSON di una serie temporale clinica OhioT1DM (13 campioni di glucosio + 14 esogeni) pesa meno di 2 KB.
-    # Se un client inviasse un payload da 100 MB, i worker node potrebbero andare in Out-Of-Memory (OOM).
-    # - proxy-body-size: "1m" -> Limita la dimensione massima del corpo della richiesta HTTP a 1 Megabyte.
-    #   Richieste superiori a 1 MB vengono rifiutate all'istante da NGINX con errore HTTP 413 Payload Too Large!
-    # - proxy-buffer-size: "16k" -> Buffer dedicato all'elaborazione degli header HTTP.
-    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
-    nginx.ingress.kubernetes.io/proxy-buffer-size: "16k"
-
-    # --------------------------------------------------------------------------
-    # 4. TIMEOUT RESTRITTIVI CONTRO CONNESSIONI APPESE
-    # --------------------------------------------------------------------------
-    # - proxy-connect-timeout: "5" -> Massimo 5 secondi per stabilire la connessione con i pod interni.
-    # - proxy-read-timeout: "10" -> Chiude la connessione se il backend non invia dati per 10 secondi.
-    # - proxy-send-timeout: "10" -> Chiude la connessione se il client non invia dati per 10 secondi.
-    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "10"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "10"
-
-    # --------------------------------------------------------------------------
-    # 5. WHITELIST DEI METODI HTTP (Minima Superficie d'Attacco)
-    # --------------------------------------------------------------------------
-    # MOTIVAZIONE & TRADE-OFF DI SICUREZZA (CVE-2021-25742):
-    # L'applicazione supporta solo GET (per monitoraggio /health e /ready) e POST (per /predict).
-    # Qualsiasi altro verbo HTTP (es. PUT, DELETE, TRACE, PATCH) e inutile e pericoloso.
-    # NOTA SULLA CVE-2021-25742: Ingress-NGINX disabilita di default 'server-snippet' e
-    # 'configuration-snippet' classificandoli 'Critical' per prevenire l'esecuzione di codice
-    # di configurazione arbitrario in cluster multi-tenant. Nel nostro cluster didattico monoutente,
-    # autorizziamo esplicitamente gli snippet nella ConfigMap (annotations-risk-level: Critical)
-    # per incapsulare il filtro HTTP e gli header OWASP direttamente nel manifest Ingress.
-    # In produzione multi-tenant, questo trade-off verrebbe gestito tramite direttive globali
-    # del controller o ConfigMap esterne per mantenere attiva la mitigazione nativa.
-    # server-snippet: Se il metodo non e GET, POST o HEAD, NGINX lo respinge con HTTP 405 Method Not Allowed!
-    nginx.ingress.kubernetes.io/server-snippet: |
-      if ($request_method !~ ^(GET|POST|HEAD)$ ) {
-          return 405;
-      }
-
-    # --------------------------------------------------------------------------
-    # 6. HEADER DI SICUREZZA HTTP (Defense in Depth)
-    # --------------------------------------------------------------------------
-    # configuration-snippet: Inietta direttive NGINX nel blocco location {} del reverse proxy:
-    nginx.ingress.kubernetes.io/configuration-snippet: |
-      # more_set_headers: Sostituisce o impone l'header nella risposta HTTP verso il client:
-      more_set_headers "X-Content-Type-Options: nosniff";
-      more_set_headers "X-Frame-Options: DENY";
-      more_set_headers "X-XSS-Protection: 1; mode=block";
-      more_set_headers "Strict-Transport-Security: max-age=31536000; includeSubDomains";
-      more_set_headers "Referrer-Policy: strict-origin-when-cross-origin";
-
-# spec: Regole di routing del traffico in ingresso
+  name: api-rate-limit
+  namespace: dmz
 spec:
-  # ingressClassName: "nginx" -> Standard moderno Kubernetes per associare la classe dell'Ingress
   ingressClassName: nginx
-
-  # ----------------------------------------------------------------------------
-  # TERMINAZIONE TLS / HTTPS (Cifratura in Transito dei Dati Clinici)
-  # ----------------------------------------------------------------------------
-  # MOTIVAZIONE: La trasmissione di serie temporali glicemiche e dosaggi di insulina
-  # su canali non cifrati (HTTP in chiaro) e severamente vietata dalle normative HIPAA e GDPR (Art. 32).
-  # La sezione 'tls' ordina a NGINX Ingress di terminare la connessione cifrata sulla porta 443
-  # utilizzando il certificato X.509 e la chiave privata definiti nel Secret 'diabetes-tls-cert'.
-  # Questo attiva nativamente il protocollo HTTPS e soddisfa appieno l'header di sicurezza HSTS
-  # (Strict-Transport-Security) configurato nelle annotazioni superiori.
+  rateLimit:
+    rate: 10r/s
+    burst: 50
+    key: ${binary_remote_addr}
+    rejectCode: 429
+    zoneSize: 10m
+---
+# POLICY: rate limit login (20 r/m, burst 20)
+# 20 attempts/min per IP, without bursts beyond the limit. The IAM adds
+# 12 attempts/min per IP and per username, shared across replicas through Redis.
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: login-rate-limit
+  namespace: dmz
+spec:
+  ingressClassName: nginx
+  rateLimit:
+    rate: 20r/m
+    burst: 20
+    key: ${binary_remote_addr}
+    rejectCode: 429
+    zoneSize: 10m
+---
+# POLICY: rate limit frontend (20 r/s, burst 100)
+# Static portal: a page loads 10-15 files, hence larger bursts.
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: frontend-rate-limit
+  namespace: dmz
+spec:
+  ingressClassName: nginx
+  rateLimit:
+    rate: 20r/s
+    burst: 100
+    key: ${binary_remote_addr}
+    rejectCode: 429
+    zoneSize: 10m
+---
+# POLICY: API and frontend connection limit (20 connections per IP)
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: api-conn-limit
+  namespace: dmz
+spec:
+  ingressClassName: nginx
+  connectionLimit:
+    connections: 20
+    key: ${binary_remote_addr}
+    rejectCode: 429
+---
+# POLICY: login connection limit (5 connections per IP)
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: login-conn-limit
+  namespace: dmz
+spec:
+  ingressClassName: nginx
+  connectionLimit:
+    connections: 5
+    key: ${binary_remote_addr}
+    rejectCode: 429
+---
+# POLICY: external auth patient
+# GET subrequest to the IAM: /api/auth/verify?role=patient with the cookie forwarded.
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: patient-auth
+  namespace: dmz
+spec:
+  ingressClassName: nginx
+  externalAuth:
+    authURI: /api/auth/verify?role=patient
+    authServiceName: identity/diabetes-iam-service
+    authServicePorts:
+      - 443
+    sslEnabled: true
+    sslVerify: false
+---
+# POLICY: external auth doctor
+# GET subrequest to the IAM: /api/auth/verify?role=doctor with the cookie forwarded.
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: doctor-auth
+  namespace: dmz
+spec:
+  ingressClassName: nginx
+  externalAuth:
+    authURI: /api/auth/verify?role=doctor
+    authServiceName: identity/diabetes-iam-service
+    authServicePorts:
+      - 443
+    sslEnabled: true
+    sslVerify: false
+---
+# POLICY: external auth manager
+# GET subrequest to the IAM: /api/auth/verify?role=manager with the cookie forwarded.
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: manager-auth
+  namespace: dmz
+spec:
+  ingressClassName: nginx
+  externalAuth:
+    authURI: /api/auth/verify?role=manager
+    authServiceName: identity/diabetes-iam-service
+    authServicePorts:
+      - 443
+    sslEnabled: true
+    sslVerify: false
+---
+# ---------------------------------------------------------------------------
+# VIRTUALSERVER (dmz): single gateway for the localhost host with TLS and per-zone routing.
+# /predict and /metrics are not exposed (no route defines them); /api/cgm/ingest
+# receives the transmissions of the CGM devices (device token verified by the ingestion endpoint).
+# ---------------------------------------------------------------------------
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServer
+metadata:
+  name: diabetes-gateway
+  namespace: dmz
+spec:
+  host: localhost
+  ingressClassName: nginx
   tls:
-    - hosts:
-        - localhost
-      secretName: diabetes-tls-cert
-
-  rules:
-    # http: Regole per il traffico web
-    - http:
-        paths:
-          # path: / -> Qualsiasi richiesta HTTP che inizia con '/' (es. http://localhost/predict o /health)
-          - path: /
-            # pathType: Prefix -> Match per prefisso: cattura tutti i sotto-percorsi (/health, /ready, /predict)
-            pathType: Prefix
-            # backend: Destinazione interna del traffico
-            backend:
-              service:
-                # name: Il nome esatto del Kubernetes Service creato in k8s/service.yaml
-                name: diabetes-forecasting-service
-                port:
-                  # number: 80 -> La porta su cui il Service accetta connessioni
-                  number: 80
+    secret: diabetes-tls-cert
+    redirect:
+      enable: true
+      code: 308
+  upstreams:
+    # Ingestion endpoint: device samples, small body.
+    - name: ingest
+      service: diabetes-ingest-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+    # Frontend: / (HTTP:80, body 1m, timeout default).
+    - name: frontend
+      service: diabetes-frontend-service
+      port: 80
+      client-max-body-size: 1m
+  routes:
+    # Device CGM samples: per-address limit here, per-device limit in the service.
+    - path: =/api/cgm/ingest
+      policies:
+        - name: api-rate-limit
+        - name: api-conn-limit
+      action:
+        pass: ingest
+    # Identity zone: login, sessions, token verification, health and ready of the service.
+    - path: /api/auth
+      route: identity/iam-auth
+    - path: /api/health
+      route: identity/iam-health
+    - path: /api/ready
+      route: identity/iam-ready
+    # App zone: each role has its own service and its own role check.
+    - path: /api/patient
+      route: app/patient-api
+    - path: /api/doctor
+      route: app/doctor-api
+    - path: /api/manager
+      route: app/manager-api
+    # Frontend: prefix match for / (static portal, larger rate limit).
+    - path: /
+      policies:
+        - name: frontend-rate-limit
+        - name: api-conn-limit
+      action:
+        pass: frontend
+---
+# IDENTITY — /api/auth routes delegated by the dmz VirtualServer.
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: iam-auth
+  namespace: identity
+spec:
+  host: localhost
+  ingressClassName: nginx
+  upstreams:
+    - name: iam
+      service: diabetes-iam-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      # proxy_buffers consistent with buffer-size: with the default (8x4k) NGINX rejects the config.
+      buffers:
+        number: 4
+        size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+    # Login: 16k body (more restrictive). Separate upstream for a different client-max-body-size
+    # on the same service:port.
+    - name: iam-login
+      service: diabetes-iam-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+  subroutes:
+    # Login: stricter limit (20/min, 5 connections). The delegated subroutes must all use
+    # the same match type: with prefix matching NGINX picks the longest prefix,
+    # so /api/auth/login wins over /api/auth.
+    - path: /api/auth/login
+      policies:
+        - name: login-rate-limit
+          namespace: dmz
+        - name: login-conn-limit
+          namespace: dmz
+      action:
+        pass: iam-login
+    # Rest of /api/auth (refresh, logout, verify, MFA): the IAM verifies session and token itself.
+    - path: /api/auth
+      policies:
+        - name: api-rate-limit
+          namespace: dmz
+        - name: api-conn-limit
+          namespace: dmz
+      action:
+        pass: iam
+---
+# IDENTITY — /api/health of the IAM service, standard API rate limit.
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: iam-health
+  namespace: identity
+spec:
+  host: localhost
+  ingressClassName: nginx
+  upstreams:
+    - name: iam
+      service: diabetes-iam-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      # proxy_buffers consistent with buffer-size: with the default (8x4k) NGINX rejects the config.
+      buffers:
+        number: 4
+        size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+  subroutes:
+    - path: /api/health
+      policies:
+        - name: api-rate-limit
+          namespace: dmz
+        - name: api-conn-limit
+          namespace: dmz
+      action:
+        pass: iam
+---
+# IDENTITY — /api/ready of the IAM service, standard API rate limit.
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: iam-ready
+  namespace: identity
+spec:
+  host: localhost
+  ingressClassName: nginx
+  upstreams:
+    - name: iam
+      service: diabetes-iam-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      # proxy_buffers consistent with buffer-size: with the default (8x4k) NGINX rejects the config.
+      buffers:
+        number: 4
+        size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+  subroutes:
+    - path: /api/ready
+      policies:
+        - name: api-rate-limit
+          namespace: dmz
+        - name: api-conn-limit
+          namespace: dmz
+      action:
+        pass: iam
+---
+# APP — /api/patient: before forwarding, the IAM verifies session, account and the patient role
+# (externalAuth); a cookie of another role receives 403 and does not reach the service.
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: patient-api
+  namespace: app
+spec:
+  host: localhost
+  ingressClassName: nginx
+  upstreams:
+    - name: patient
+      service: diabetes-patient-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      # proxy_buffers consistent with buffer-size: with the default (8x4k) NGINX rejects the config.
+      buffers:
+        number: 4
+        size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+  subroutes:
+    - path: /api/patient
+      policies:
+        - name: patient-auth
+          namespace: dmz
+        - name: api-rate-limit
+          namespace: dmz
+        - name: api-conn-limit
+          namespace: dmz
+      # NGINX turns every answer of the identity check other than 2xx, 401 and 403 into a 500: the 503
+      # of the IAM when the identity store cannot be reached, or the IAM without ready pods. Here it
+      # becomes a 503, so the client knows the service is temporarily unavailable and retries.
+      # The mapping also covers a 500 of the service itself, whose details stay in its own log.
+      errorPages:
+        - codes: [500]
+          return:
+            code: 503
+            type: application/json
+            body: '{\"detail\":\"Service temporarily unavailable. Try again in a few minutes.\"}'
+      action:
+        pass: patient
+---
+# APP — /api/doctor: before forwarding, the IAM verifies session, account and the doctor role
+# (externalAuth); a cookie of another role receives 403 and does not reach the service.
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: doctor-api
+  namespace: app
+spec:
+  host: localhost
+  ingressClassName: nginx
+  upstreams:
+    - name: doctor
+      service: diabetes-doctor-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      # proxy_buffers consistent with buffer-size: with the default (8x4k) NGINX rejects the config.
+      buffers:
+        number: 4
+        size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+  subroutes:
+    - path: /api/doctor
+      policies:
+        - name: doctor-auth
+          namespace: dmz
+        - name: api-rate-limit
+          namespace: dmz
+        - name: api-conn-limit
+          namespace: dmz
+      # 500 of the identity check or of the service -> 503, as on the patient route.
+      errorPages:
+        - codes: [500]
+          return:
+            code: 503
+            type: application/json
+            body: '{\"detail\":\"Service temporarily unavailable. Try again in a few minutes.\"}'
+      action:
+        pass: doctor
+---
+# APP — /api/manager: before forwarding, the IAM verifies session, account and the manager role
+# (externalAuth); a cookie of another role receives 403 and does not reach the service.
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: manager-api
+  namespace: app
+spec:
+  host: localhost
+  ingressClassName: nginx
+  upstreams:
+    - name: manager
+      service: diabetes-manager-service
+      port: 443
+      tls:
+        enable: true
+      client-max-body-size: 1m
+      buffer-size: 16k
+      # proxy_buffers consistent with buffer-size: with the default (8x4k) NGINX rejects the config.
+      buffers:
+        number: 4
+        size: 16k
+      connect-timeout: 5s
+      read-timeout: 10s
+      send-timeout: 10s
+  subroutes:
+    - path: /api/manager
+      policies:
+        - name: manager-auth
+          namespace: dmz
+        - name: api-rate-limit
+          namespace: dmz
+        - name: api-conn-limit
+          namespace: dmz
+      # 500 of the identity check or of the service -> 503, as on the patient route.
+      errorPages:
+        - codes: [500]
+          return:
+            code: 503
+            type: application/json
+            body: '{\"detail\":\"Service temporarily unavailable. Try again in a few minutes.\"}'
+      action:
+        pass: manager

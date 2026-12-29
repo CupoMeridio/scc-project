@@ -1,0 +1,80 @@
+# FILE: k8s/retention-cronjob.yaml
+# PURPOSE: Daily retention job: data past the retention period, patients who withdrew consent, expired tokens.
+#        DB role saas_retention: only DELETE (and the columns to pick the rows) and INSERT into the audit log.
+
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: diabetes-retention
+  namespace: data
+  labels:
+    app: diabetes-retention
+spec:
+  schedule: "30 1 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app: diabetes-retention
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: retention
+              image: diabetes-saas-api:1.0.0
+              imagePullPolicy: IfNotPresent
+              command: ["python3", "-m", "saas_app.retention"]
+              env:
+                - name: SAAS_ENV
+                  value: "production"
+                # Retention period agreed with the center (before the 03:00 backup).
+                - name: RETENTION_DAYS
+                  value: "365"
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: retention-secrets
+                      key: DATABASE_URL
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp-volume
+                  mountPath: /tmp
+                - name: pg-ca
+                  mountPath: /etc/pg-ca
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: "50m"
+                  memory: "96Mi"
+                limits:
+                  cpu: "300m"
+                  memory: "192Mi"
+          volumes:
+            - name: tmp-volume
+              emptyDir: {}
+            - name: pg-ca
+              secret:
+                secretName: diabetes-pg-ca
+                items:
+                  - key: ca.crt
+                    path: ca.crt
