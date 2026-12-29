@@ -11,7 +11,7 @@ Stesso portatile, due sistemi in dual boot: 16 CPU logiche, 16 GB di RAM.
 | | Windows (ambiente di riferimento) | Debian (ambiente di confronto) |
 |---|---|---|
 | Sistema | Windows 11 Pro, Docker Desktop 29.10.2 su WSL2 (11 GB assegnati) | Debian 13, Docker Engine |
-| Disco | SSD NVMe | disco rigido interno da 5.400 giri/min (fdatasync: circa 40 operazioni/s, 24,6 ms ciascuna) |
+| Disco | SSD NVMe interno (fdatasync: circa 2.860 operazioni/s, 0,35 ms ciascuna) | disco rigido da 5.400 giri/min in un case USB 3.0 (fdatasync: circa 40 operazioni/s, 24,6 ms ciascuna) |
 | Cluster | kind 0.33, 3 nodi (1 control plane, 2 worker), Kubernetes 1.34.11 | uguale |
 | Componenti | F5 NGINX Ingress 5.8.1, CloudNativePG 1.30.2 (PostgreSQL 18.7, 2 istanze, replica sincrona) | uguale |
 
@@ -130,7 +130,7 @@ Report grezzi: `netpol_20261229-022010.txt`, `db_roles_20261229-022259Z.txt`, `c
 | Esito | 6 criteri su 6 | 5 su 6 (p99 non rispettata) | |
 
 Su Debian l'autoscaler porta il servizio paziente da 2 a 4 repliche, il servizio di previsione a 6 e l'IAM a 4.
-Il servizio di previsione da solo è veloce su entrambi (non scrive su disco): la differenza del percorso completo viene dal commit sincrono di ogni pasto
+Il servizio di previsione da solo è veloce su entrambi (non scrive su disco): la differenza del percorso completo viene, con ogni probabilità (sezione 5.5), dal commit sincrono di ogni pasto
 su PostgreSQL, che sul disco rigido aspetta le scritture di primario e standby sullo stesso disco, insieme a etcd e alle letture dei sensori.
 Report grezzi: `wrk_internal_20261229-022519Z.txt`, `wrk_fullpath_20261229-022635Z.txt`.
 
@@ -162,8 +162,38 @@ Report grezzo: `fault_tests_20261229-025904Z.md`.
 
 ### 5.4 Conclusione
 
-L'architettura rispetta lo SLA. Il solo criterio non rispettato su Debian (p99 del percorso completo, 1,38 s) è un limite del disco di prova e non del progetto:
-con lo stesso cluster su SSD la p99 è 73 ms. In un'installazione reale primario e standby di PostgreSQL stanno su nodi e dischi diversi, di norma SSD.
+L'architettura rispetta lo SLA. Il solo criterio non rispettato su Debian (p99 del percorso completo, 1,38 s) dipende con ogni probabilità dal disco di prova e non dal progetto:
+con la stessa configurazione del cluster su SSD la p99 è 73 ms. La sezione 5.5 spiega su cosa si basa questa conclusione e che cosa comporta nel cloud. In un'installazione reale primario e standby di PostgreSQL stanno su nodi e dischi diversi, di norma SSD.
+
+### 5.5 Requisiti di storage e implicazioni nel cloud
+
+**Misura.** Scritture sincrone da 8 kB con fdatasync, il metodo che PostgreSQL usa per il WAL (`wal_sync_method = fdatasync`):
+
+| | Windows (SSD NVMe) | Debian (disco rigido) |
+|---|---:|---:|
+| Operazioni/s | 2.862 (tre prove: 2.757, 2.849, 2.982) | circa 40 |
+| Tempo per operazione | 0,35 ms | 24,6 ms |
+
+Su Windows la misura è del 29/12, con `pg_test_fsync` nel pod del primario, sul volume dei dati e con il cluster acceso ma senza carico di prova: comprende quindi il disco virtuale di WSL2.
+Il rapporto è di circa 70 volte.
+
+**Che cosa dicono i dati.** Il fattore che conta è con ogni probabilità il supporto fisico, non il sistema operativo:
+
+- il servizio di previsione da solo, che non scrive su disco, è più veloce su Debian (1.592 contro 1.371 richieste/s);
+- il percorso completo, che salva ogni pasto con un commit sincrono, è molto più lento su Debian (p99 1.375,6 contro 73,3 ms);
+- circa 88 pasti/s, più i sensori, superano le 40 scritture sincrone/s del disco rigido. Il throughput regge perché PostgreSQL può raggruppare più commit in una sola scrittura, ma le richieste aspettano in coda e la p99 sale.
+
+**Limite.** Tra le due prove cambiano insieme il disco e il sistema operativo, quindi la causa è molto probabile ma non isolata.
+La prova decisiva è ripetere lo stress test su Debian con i soli dati di PostgreSQL su un supporto veloce: non è stata eseguita.
+
+**Implicazioni in un'installazione cloud:**
+
+1. **Lo storage fa parte dello SLA.** La p99 di 1 s vale solo se il volume di PostgreSQL ha una latenza di scrittura adeguata. In Kubernetes il requisito si esprime con la StorageClass: in kind è `standard` (disco locale del nodo), nel cloud va scelta una classe su SSD con IOPS e latenza garantite, misurate con `pg_test_fsync` prima di andare in produzione.
+2. **Aggiungere pod non basta.** L'autoscaler aumenta le repliche dei servizi senza stato, ma tutte scrivono sullo stesso primario. Su Debian il servizio paziente era già a 4 repliche, il massimo, e la p99 non era rispettata.
+3. **Durabilità e latenza sono in tensione.** La replica sincrona conferma un pasto solo quando anche lo standby lo ha scritto: protegge i dati, ma ogni commit paga due scritture e un passaggio di rete. Con primario e standby in zone diverse si aggiunge la latenza tra le zone, che in kind non si vede.
+4. **Primario e standby vanno su dischi diversi.** In kind condividono il disco anche con etcd: si rallentano a vicenda e un guasto del disco li ferma entrambi. Nel cloud servono volumi separati, su nodi e possibilmente zone diverse.
+5. **Lo storage incide anche sul ripristino.** Il guasto del primario ha interrotto il servizio per 72,5 s su Debian e 0,5 s su Windows.
+6. **È una scelta di costo.** I volumi con prestazioni garantite costano di più: conviene riservarli a PostgreSQL e usare classi più economiche per backup e model repository, che non sono sul percorso di ogni richiesta.
 
 ## 6. Riaddestramento: un challenger uguale sulla media ma migliore sulle ipoglicemie
 
@@ -220,3 +250,4 @@ Le prime due restano nel testo dei documenti, che è congelato: sono dettagli de
 ## 9. Non provato
 
 - Uso manuale del portale dal browser durante i test di carico.
+- Stress test su Debian con i dati di PostgreSQL su un supporto veloce, per isolare l'effetto del disco (sezione 5.5).
