@@ -88,7 +88,7 @@ Il guasto arriva dopo 15 s, il carico continua per 30 s dopo il ripristino.
 | Coda di ingestione | 7,4 | 0,0 | 0/196 | 0,137 % | nessun paziente con serie incompleta: superato |
 | Model repository | 7,3 | 0,0 | 0/105 | 0 % | |
 | Nodo worker fermato | 82,5 | 82,4 | 24/357 | 32,0 % | |
-| Rolling update del servizio di previsione | 17,8 | 0,0 | 0/132 | 0,051 % | |
+| Rolling update del servizio di previsione (stessa versione) | 17,8 | 0,0 | 0/132 | 0,051 % | |
 
 - Interruzione massima 82,4 s (SLA: al massimo 30 minuti); media sui 10 casi 9,1 s (SLA: 3 minuti). **Superato.**
 - Mean-time to switchover di PostgreSQL: 1,5 s per la promozione dello standby, 0,5 s di servizio interrotto.
@@ -151,7 +151,7 @@ Tutti i casi con 900 pazienti in wrk e 100 nella sonda.
 | Coda di ingestione | 7,4 / 0 | 16,4 / 0 | 0/213 (controllo superato) |
 | Model repository | 7,3 / 0 | 14,0 / 0 | 0/118 |
 | Nodo worker fermato | 82,5 / 82,4 | 59,9 / 119,4 | 239/272 |
-| Rolling update | 17,8 / 0 | 61,4 / 0 | 0/220 |
+| Rolling update (stessa versione) | 17,8 / 0 | 61,4 / 0 | 0/220 |
 | **Massimo / media del servizio interrotto** | 82,4 / 9,1 | 119,4 / 21,0 | SLA: 1.800 / 180 |
 
 Lo SLA è rispettato anche su Debian. I tempi più lunghi sono quelli che dipendono dal disco: promozione dello standby (53 s contro 1,5 s), ripartenza dei pod con volume, rolling update.
@@ -165,15 +165,58 @@ Report grezzo: `fault_tests_20261229-025904Z.md`.
 L'architettura rispetta lo SLA. Il solo criterio non rispettato su Debian (p99 del percorso completo, 1,38 s) è un limite del disco di prova e non del progetto:
 con lo stesso cluster su SSD la p99 è 73 ms. In un'installazione reale primario e standby di PostgreSQL stanno su nodi e dischi diversi, di norma SSD.
 
-## 6. Differenze tra documenti e prove
+## 6. Riaddestramento: un challenger uguale sulla media ma migliore sulle ipoglicemie
 
-Da decidere se correggere il testo dei documenti o le prove:
+Il riaddestramento è stato eseguito su Windows (28/12) e su Debian (29/12, `retrain_20261229-031211Z.txt`), con lo stesso risultato.
+Prima del riaddestramento il controllo di qualità in servizio segnala un allarme sul champion: accuratezza delle fasce 60,9 % su 92 previsioni, contro il 74,4 % del manifest.
+
+Valori di Debian, 4.658 finestre di test:
+
+| | Champion 1.0.0 | Challenger 1.0.1 |
+|---|---:|---:|
+| RMSE | 1,0204 mmol/L | 1,0209 mmol/L (differenza −0,0005, IC 95 % [−0,0084; +0,0070]) |
+| Accuratezza delle fasce di rischio | 71,64 % | 72,50 % (differenza +0,86 punti, IC 95 % [+0,22; +1,66]) |
+| Ipoglicemie riconosciute (234 finestre) | 61 (26,1 %) | 106 (45,3 %) |
+| Allarmi di ipoglicemia / di cui falsi | 70 / 9 | 131 / 25 |
+| Precisione degli allarmi | 87,1 % | 80,9 % |
+| Ipoglicemie riconosciute da uno solo dei due | 1 | 46 (McNemar esatto, p ≈ 7·10⁻¹³) |
+
+Il controllo non lo promuove: richiede che l'RMSE migliori di almeno 0,005 mmol/L con l'intervallo di confidenza, e l'RMSE è uguale.
+L'accuratezza e le ipoglicemie entrano nel controllo solo come "non deve peggiorare".
+Il challenger però riconosce 45 ipoglicemie in più al prezzo di 16 falsi allarmi in più, e la differenza non è dovuta al caso.
+L'RMSE è una media dominata dalle letture in fascia normale, dove un errore conta poco; sulle ipoglicemie conta molto di più.
+
+Scelta: il controllo automatico resta prudente e promuove da solo solo i miglioramenti netti; i casi come questo vanno all'amministratore,
+che vede nel manifest firmato anche i falsi allarmi, la precisione degli allarmi e il test di McNemar (informazioni aggiunte il 29/12, non usate dal controllo)
+e può forzare la promozione con una motivazione scritta, che resta nel log del repository.
+
+Limiti di queste misure: le finestre consecutive dello stesso episodio non sono indipendenti, quindi gli intervalli di confidenza e il p-value sono ottimistici;
+con il 45 % il modello perde ancora più della metà delle ipoglicemie a 30 minuti, quindi le previsioni restano un aiuto e non sostituiscono gli allarmi del sensore.
+Un controllo che promuova anche un modello non peggiore sulla media e migliore su una metrica clinica è un possibile sviluppo.
+
+## 7. Promozione e rollback del modello sotto carico (Debian, 29/12)
+
+Il caso `rolling-update` dei test di guasto ora fa ciò che descrive `k8s_sla.tex`: promuove la versione in attesa nel model repository,
+esegue il rolling update, poi torna alla versione precedente con il rollback e un secondo rolling update, con wrk, sensori e sonda in funzione.
+Una versione che non ha superato il controllo è promossa solo con una motivazione (`make fault-tests CASES=rolling-update REASON="..."`).
+
+| Passo | Durata | Versione servita dai 3 pod dopo il passo |
+|---|---:|---|
+| Promozione forzata 1.0.0 → 1.0.1 e rolling update | 90,5 s | 1.0.1, 1.0.1, 1.0.1 |
+| Rollback 1.0.1 → 1.0.0 e rolling update | 48,7 s | 1.0.0, 1.0.0, 1.0.0 |
+
+Servizio interrotto 0 s; sonda 0 errori su 404; wrk 1 risposta non 2xx su 6.066 (6.065 previsioni); sensori 3.377 trasmissioni, tutte accettate.
+Il log del repository registra la promozione come forzata, con la motivazione, e il rollback.
+Report grezzo: `fault_tests_20261229-033021Z.md`.
+
+## 8. Differenze tra documenti e prove
+
+Le prime due restano nel testo dei documenti, che è congelato: sono dettagli del metodo di prova, spiegati qui.
 
 1. **Pasti al minuto per paziente** (`k8s_sla.tex`, "Stress test"): il testo dice 5 pasti al minuto su 1.000 pazienti. Lo script usa circa 88 richieste/s su 950 pazienti (uno su venti è riservato alle richieste ripetute da wrk), cioè circa 5,6 al minuto: sempre sotto il limite di 6.
 2. **Nodo worker fermato** (`k8s_sla.tex`, "Fault tests"): il testo prevede che identity store e coda tornino sull'altro nodo "within about a minute". Misurato: 82,5 s (Windows) e 59,9 s (Debian, 29/12; 71-77 s nelle prove del 28/12). Il tempo dipende da quando Kubernetes dichiara il nodo non raggiungibile e sposta i pod, non dal disco.
-3. **Rolling update** (`k8s_sla.tex`, "Fault tests"): il testo parla di una nuova versione del modello; lo script fa `kubectl rollout restart` con la stessa versione, perché nell'ambiente di prova non c'è un challenger promosso.
+3. ~~**Rolling update**~~: risolto il 29/12, il test ora promuove una nuova versione del modello e la riporta indietro (sezione 7).
 
-## 7. Non provato
+## 9. Non provato
 
 - Uso manuale del portale dal browser durante i test di carico.
-- Promozione e rollback del modello sotto carico.

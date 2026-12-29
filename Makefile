@@ -261,6 +261,9 @@ stress-test-full:
 
 # Fault tests (k8s_sla.tex): pods, PostgreSQL primary and standby, identity store, queue, model
 # repository, a worker node and a rolling update, each with wrk and the device simulator running.
+# The rolling-update case promotes the version awaiting in the model repository and then rolls it
+# back; a version that did not pass the gate needs REASON="reason", kept in the repository log.
+fault-tests: export PROMOTE_REASON = $(REASON)
 fault-tests:
 	$(PYTHON) scripts/run_fault_tests.py $(if $(CASES),--cases $(CASES))
 

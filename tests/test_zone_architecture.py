@@ -625,6 +625,44 @@ def test_backup_asymmetric_encryption_and_tamper_rejection(tmp_path):
     bad_enc.write_bytes(bytes(corrupted))
     with pytest.raises(InvalidTag):
         open_file(bad_enc, tmp_path / "bad2.dump", priv_b64)
+    # The frames before the tampered one were authentic, but no partial dump is left behind.
+    assert not (tmp_path / "bad2.dump").exists()
+    assert not (tmp_path / "bad2.dump.part").exists()
+
+    # Truncated backup (terminator missing): refused, and an existing dump is not overwritten.
+    truncated = tmp_path / "truncated.dump.enc"
+    truncated.write_bytes(sealed.read_bytes()[: len(sealed.read_bytes()) // 2])
+    with pytest.raises(ValueError):
+        open_file(truncated, restored, priv_b64)
+    assert restored.read_bytes() == payload
+    assert not (tmp_path / "restored.dump.part").exists()
+
+
+def test_hypoglycemia_alert_stats_report_false_alerts_and_mcnemar():
+    """Information for the administrator next to the gate: false alerts and paired McNemar test."""
+    pytest.importorskip("torch")
+    import numpy as np
+
+    from model.retrain_pipeline import _mcnemar_exact_p, build_gate_record, hypoglycemia_alert_stats
+
+    # 10 true hypoglycemia windows, 10 in range. The Champion detects 2 of them and raises no
+    # false alert; the Challenger detects 8 and raises 3 false alerts.
+    target = np.array([1] * 10 + [4] * 10)
+    champ = np.array([3.0] * 2 + [5.0] * 8 + [6.5] * 10)
+    chal = np.array([3.0] * 8 + [5.0] * 2 + [3.0] * 3 + [6.5] * 7)
+    stats = hypoglycemia_alert_stats(champ, chal, target)
+    assert stats["hypo_alerts_champion"] == 2 and stats["hypo_false_alerts_champion"] == 0
+    assert stats["hypo_alerts_challenger"] == 11 and stats["hypo_false_alerts_challenger"] == 3
+    assert stats["hypo_alert_precision_challenger"] == 8 / 11
+    assert stats["hypo_detected_only_challenger"] == 6 and stats["hypo_detected_only_champion"] == 0
+    # 6 discordant pairs all in favour of the Challenger: p = 2 / 2**6.
+    assert stats["hypo_mcnemar_p"] == 2 / 64
+    assert _mcnemar_exact_p(0, 0) == 1.0
+    assert _mcnemar_exact_p(3, 3) == 1.0
+    # In the signed manifest a very small p-value is not rounded to 0.
+    record = build_gate_record(False, {"hypo_mcnemar_p": _mcnemar_exact_p(46, 1), "rmse_gain": 0.000123}, "1.0.0", 0.005, 0.01)
+    assert 0 < record["results"]["hypo_mcnemar_p"] < 1e-11
+    assert record["results"]["rmse_gain"] == 0.0001
 
 
 def test_training_zone_splits_champion_eval_and_promotion_gate():

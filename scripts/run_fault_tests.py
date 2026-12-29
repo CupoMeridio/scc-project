@@ -28,6 +28,7 @@ Usage:
 import argparse
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -377,14 +378,79 @@ def restart_worker_node(ctx: Context, result: dict) -> None:
     ctx.stopped_node = ""
 
 
-def inject_rolling_update(ctx: Context) -> dict:
-    versions = kubectl("exec", "-n", NS_DATA, "deploy/diabetes-model-repo", "--",
-                       "python", "-m", "saas_app.model_repo", "versions", check=False)
+def _model_repo(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["kubectl", "exec", "-n", NS_DATA, "deploy/diabetes-model-repo", "--",
+                           "python", "-m", "saas_app.model_repo", *args],
+                          capture_output=True, text=True, timeout=120, check=False)
+
+
+def _versions() -> Tuple[str, str, bool]:
+    """(version in service, version awaiting promotion or "", whether the latter passed the gate)."""
+    active, pending, passed = "", "", False
+    for line in _model_repo("versions").stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == "*":
+            active = parts[1]
+        elif len(parts) >= 2 and parts[0] == "?":
+            pending, passed = parts[1], "gate passed" in line
+    return active, pending, passed
+
+
+def _served_versions() -> List[str]:
+    """Model version loaded by every ready prediction pod, from the line it logs at startup."""
+    served = []
+    for pod in pods(NS_APP, "app=diabetes-forecasting-api"):
+        if pod_ready(pod):
+            out = kubectl("logs", "-n", NS_APP, pod["metadata"]["name"], check=False)
+            found = re.findall(r"loaded: version (\S+)", out)
+            served.append(found[-1] if found else "unknown")
+    return sorted(served)
+
+
+def _rolling_update(label: str) -> float:
     kubectl("rollout", "restart", "deployment/diabetes-forecasting-api", "-n", NS_APP)
     started = time.monotonic()
-    log("Rolling update of the prediction service started.")
+    log(f"Rolling update of the prediction service started ({label}).")
     kubectl("rollout", "status", "deployment/diabetes-forecasting-api", "-n", NS_APP, "--timeout=600s", timeout=620)
-    return {"component_recovery_s": round(time.monotonic() - started, 1), "model_versions": versions}
+    return round(time.monotonic() - started, 1)
+
+
+def inject_rolling_update(ctx: Context) -> dict:
+    """
+    Promotion of the version awaiting in the model repository and rolling update, then rollback to
+    the previous version and a second rolling update. A version that did not pass the gate is
+    promoted only with --promote-reason, as the administrator would do. Without a version
+    awaiting, the pods are restarted with the version in service.
+    """
+    active, pending, passed = _versions()
+    result: dict = {"version_before": active, "version_promoted": pending, "gate_passed": passed}
+    reason = ctx.args.promote_reason.strip()
+    if not pending or not (passed or reason):
+        why = "no version awaiting promotion" if not pending else "gate not passed and no --promote-reason"
+        log(f"[!] Restart with the version in service only: {why}.")
+        result["component_recovery_s"] = _rolling_update("same version")
+        result["served_after"] = _served_versions()
+        return result
+    promote = ["promote", "--to", pending] + ([] if passed else ["--force", "--reason", reason])
+    out = _model_repo(*promote)
+    if out.returncode != 0:
+        raise RuntimeError(f"Promotion refused: {out.stderr.strip() or out.stdout.strip()}")
+    promotion_s = _rolling_update(f"{active} -> {pending}")
+    served_promoted = _served_versions()
+    out = _model_repo("rollback")
+    if out.returncode != 0:
+        raise RuntimeError(f"Rollback refused: {out.stderr.strip() or out.stdout.strip()}")
+    rollback_s = _rolling_update(f"rollback {pending} -> {active}")
+    served_rollback = _served_versions()
+    result.update({
+        "promotion_rollout_s": promotion_s, "served_after_promotion": served_promoted,
+        "rollback_rollout_s": rollback_s, "served_after_rollback": served_rollback,
+        "version_after": _versions()[0],
+        "component_recovery_s": max(promotion_s, rollback_s),
+        "check_passed": bool(served_promoted) and set(served_promoted) == {pending}
+        and bool(served_rollback) and set(served_rollback) == {active},
+    })
+    return result
 
 
 CASES: Dict[str, Case] = {c.name: c for c in (
@@ -397,7 +463,7 @@ CASES: Dict[str, Case] = {c.name: c for c in (
     Case("queue", "Deletion of the ingestion queue pod", inject_queue),
     Case("model-repo", "Deletion of the model repository pod", inject_model_repo),
     Case("worker-node", "Stop of the worker node with the identity store", inject_worker_node),
-    Case("rolling-update", "Rolling update of the prediction service", inject_rolling_update),
+    Case("rolling-update", "Promotion and rollback of a model version (rolling updates)", inject_rolling_update),
 )}
 
 
@@ -496,6 +562,8 @@ def main() -> int:
     parser.add_argument("--probe-interval", type=float, default=0.5)
     parser.add_argument("--before", type=int, default=15)
     parser.add_argument("--after", type=int, default=30)
+    parser.add_argument("--promote-reason", default=os.getenv("PROMOTE_REASON", ""),
+                        help="Reason for promoting, in the rolling-update case, a version that did not pass the gate.")
     args = parser.parse_args()
     names = [n.strip() for n in args.cases.split(",") if n.strip()]
     unknown = [n for n in names if n not in CASES]
