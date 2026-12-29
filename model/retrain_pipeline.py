@@ -29,6 +29,7 @@ import argparse
 import datetime
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -261,6 +262,47 @@ def hypoglycemia_sensitivity(pred_glucose: np.ndarray, target_classes: np.ndarra
     return n_hypo, float(np.mean(to_class(np.asarray(pred_glucose)[hypo]) <= 2))
 
 
+def hypoglycemia_alert_stats(
+    champ_pred: np.ndarray, chal_pred: np.ndarray, target_classes: np.ndarray
+) -> Dict[str, float]:
+    """
+    Information for the administrator, not part of the gate: a model that predicts lower values
+    detects more hypoglycemia only by raising more alerts, so the false alerts are reported
+    next to the sensitivity. An alert is a window predicted as hypoglycemia (class 1 or 2); it is
+    false if the class at +30 min is not. The paired difference in detection is assessed with
+    the exact McNemar test on the true hypoglycemia windows detected by only one of the two
+    models. Consecutive windows of the same episode are not independent, so the p-value is
+    optimistic.
+    """
+    hypo = np.asarray(target_classes) <= 2
+    champ_alert = to_class(np.asarray(champ_pred)) <= 2
+    chal_alert = to_class(np.asarray(chal_pred)) <= 2
+    stats: Dict[str, float] = {}
+    for name, alert in (("champion", champ_alert), ("challenger", chal_alert)):
+        n_alerts = int(alert.sum())
+        stats[f"hypo_alerts_{name}"] = float(n_alerts)
+        stats[f"hypo_false_alerts_{name}"] = float(int((alert & ~hypo).sum()))
+        stats[f"hypo_alert_precision_{name}"] = (
+            float((alert & hypo).sum()) / n_alerts if n_alerts else float("nan")
+        )
+    only_chal = int((hypo & chal_alert & ~champ_alert).sum())
+    only_champ = int((hypo & champ_alert & ~chal_alert).sum())
+    stats["hypo_detected_only_challenger"] = float(only_chal)
+    stats["hypo_detected_only_champion"] = float(only_champ)
+    stats["hypo_mcnemar_p"] = _mcnemar_exact_p(only_chal, only_champ)
+    return stats
+
+
+def _mcnemar_exact_p(b: int, c: int) -> float:
+    """Two-sided exact McNemar p-value: binomial test of b successes out of b + c at 1/2."""
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / 2.0 ** n
+    return min(1.0, 2.0 * tail)
+
+
 def bootstrap_promotion_decision(
     g_true: np.ndarray,
     champ_pred: np.ndarray,
@@ -291,6 +333,7 @@ def bootstrap_promotion_decision(
         "hypo_windows": float(hypo_n),
         "hypo_sensitivity_champion": champ_sens,
         "hypo_sensitivity_challenger": chal_sens,
+        **hypoglycemia_alert_stats(champ_pred, chal_pred, target_classes),
     }
     champ_rmse = float(np.sqrt(np.mean((champ_pred - g_true) ** 2)))
     chal_rmse = float(np.sqrt(np.mean((chal_pred - g_true) ** 2)))
@@ -362,8 +405,13 @@ def build_gate_record(
             "max_hypo_sensitivity_drop": MAX_HYPO_SENSITIVITY_DROP,
             "min_hypo_windows": MIN_HYPO_WINDOWS,
         },
-        "results": {k: (round(float(v), 4) if np.isfinite(v) else None) for k, v in stats.items()},
+        # p-values keep 3 significant digits: rounded to 4 decimals a strong result would read 0.0.
+        "results": {k: (_round_stat(k, float(v)) if np.isfinite(v) else None) for k, v in stats.items()},
     }
+
+
+def _round_stat(name: str, value: float) -> float:
+    return float(f"{value:.3g}") if name.endswith("_p") else round(value, 4)
 
 
 def _bump_patch_version(current_version: str) -> str:
@@ -831,6 +879,14 @@ def _train_and_publish_challenger(
         ci["hypo_sensitivity_champion"] * 100.0,
         ci["hypo_sensitivity_challenger"] * 100.0,
         MAX_HYPO_SENSITIVITY_DROP * 100.0,
+    )
+    logger.info(
+        "Hypoglycemia alerts: Champion %d (false %d) | Challenger %d (false %d); detected by only one: "
+        "Challenger %d, Champion %d, McNemar p=%.4g (not part of the gate)",
+        int(ci["hypo_alerts_champion"]), int(ci["hypo_false_alerts_champion"]),
+        int(ci["hypo_alerts_challenger"]), int(ci["hypo_false_alerts_challenger"]),
+        int(ci["hypo_detected_only_challenger"]), int(ci["hypo_detected_only_champion"]),
+        ci["hypo_mcnemar_p"],
     )
 
     # The Challenger is always published, with the gate outcome in the signed manifest:
