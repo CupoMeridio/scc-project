@@ -1,0 +1,25 @@
+=== wrk Stress Test Report ===
+Date (UTC): 2026-12-28T18:52:42.1899154Z
+Command: wrk -t4 -c100 -d30s -s test_predict.lua --latency https://diabetes-forecasting-service/predict
+--- ML Deployment & Pods ---
+NAME                       READY   UP-TO-DATE   AVAILABLE   AGE     CONTAINERS   IMAGES               SELECTOR
+diabetes-forecasting-api   3/3     3            3           8m28s   api          diabetes-api:1.0.0   app=diabetes-forecasting-api
+NAME                                        READY   STATUS    RESTARTS   AGE     IP            NODE                  NOMINATED NODE   READINESS GATES
+diabetes-forecasting-api-7884b7df4d-5bh77   1/1     Running   0          8m6s    10.244.2.24   scc-cluster-worker    <none>           <none>
+diabetes-forecasting-api-7884b7df4d-btp8v   1/1     Running   0          8m12s   10.244.1.24   scc-cluster-worker2   <none>           <none>
+diabetes-forecasting-api-7884b7df4d-z597p   1/1     Running   0          8m19s   10.244.2.17   scc-cluster-worker    <none>           <none>
+--- Raw wrk Output ---
+Running 30s test @ https://diabetes-forecasting-service/predict
+  4 threads and 100 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency    78.98ms   68.28ms   1.02s    97.62%
+    Req/Sec   345.26     67.12   505.00     73.16%
+  Latency Distribution
+     50%   79.70ms
+     75%   91.35ms
+     90%   97.88ms
+     99%  393.15ms
+  41177 requests in 30.03s, 30.63MB read
+Requests/sec:   1371.04
+Transfer/sec:      1.02MB
+pod "wrk-bench" deleted from app namespace
