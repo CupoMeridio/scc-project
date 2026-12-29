@@ -79,9 +79,24 @@ def seal_file(in_path: Path, out_path: Path, public_key_b64: str) -> None:
 
 
 def open_file(in_path: Path, out_path: Path, private_key_b64: str) -> None:
+    """Decrypts and authenticates a backup into out_path.
+
+    The plaintext is written to a temporary file next to out_path, which takes its name only
+    after the authenticated terminator: a truncated or tampered backup leaves no partial dump
+    that could be restored by mistake.
+    """
     priv_raw = base64.b64decode(private_key_b64.strip(), validate=True)
     priv = X25519PrivateKey.from_private_bytes(priv_raw)
+    tmp_path = out_path.with_name(out_path.name + ".part")
+    try:
+        _decrypt_to(in_path, tmp_path, priv)
+        os.replace(tmp_path, out_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
+
+def _decrypt_to(in_path: Path, out_path: Path, priv: X25519PrivateKey) -> None:
     with in_path.open("rb") as src, out_path.open("wb") as dst:
         header = src.read(64)
         if len(header) != 64 or header[:8] != _MAGIC:
